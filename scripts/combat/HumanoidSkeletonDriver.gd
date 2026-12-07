@@ -242,7 +242,10 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 		return
 
 	var target_corr_y: float = 0.0
-	if _stickman.is_upright_grounded():
+	if _stickman.is_parkour_airborne():
+		# En vuelo de parkour / voltereta / back-vault: desactivar anclaje al piso para que el giro/salto sea 100% libre y limpio
+		_ground_offset_y = lerpf(_ground_offset_y, 0.0, 1.0 - exp(-22.0 * dt))
+	elif _stickman.is_upright_grounded():
 		var fl_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_foot_bone_l).origin
 		var fr_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_foot_bone_r).origin
 		target_corr_y = maxf(_foot_rest_y_char - fl_char.y, _foot_rest_y_char - fr_char.y)

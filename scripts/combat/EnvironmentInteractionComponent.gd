@@ -7,6 +7,7 @@ signal wall_slam_occurred(victim: Node3D, wall_node: Node, bonus_hp: float, bonu
 signal ledge_throw_executed(attacker: Node3D, victim: Node3D, ledge_node: Node)
 signal vault_started(obstacle: Node)
 signal vault_finished(obstacle: Node)
+signal obstacle_bumped(obstacle: Node3D, bump_dir: Vector3, obstacle_shattered: bool)
 signal throwable_launched(prop: ThrowableProp, target_pos: Vector3)
 signal weapon_thrown(weapon_name: String, projectile: ThrowableProp, target_pos: Vector3)
 signal weapon_equipped(weapon_name: String, moveset: MovesetResource, durability: int)
@@ -42,19 +43,38 @@ var equipped_weapon_durability: int = 0
 var equipped_weapon_max_durability: int = 0
 var is_vaulting: bool = false
 var is_interacting_env: bool = false
+var active_vault_style: StringName = &""
 var _throw_cooldown: float = 0.0
 var _env_action_timer: float = 0.0
+var _bump_cooldown: float = 0.0
 var _active_grabbed_prop: ThrowableProp = null
 var _active_grab_socket: StringName = &"hand_r"
+
+var _vault_obstacle: Node3D = null
+var _vault_start_pos: Vector3 = Vector3.ZERO
+var _vault_apex_pos: Vector3 = Vector3.ZERO
+var _vault_end_pos: Vector3 = Vector3.ZERO
+var _vault_dir: Vector3 = Vector3.FORWARD
+var _vault_elapsed: float = 0.0
+var _vault_total_duration: float = 0.42
+var _vault_start_yaw: float = 0.0
+var _vault_target_yaw: float = 0.0
+var _vault_keep_combat_facing: bool = false
+var _vault_style_cycle: int = 0
+var _vault_push_reacted: bool = false
 
 
 func _physics_process(delta: float) -> void:
 	if _throw_cooldown > 0.0:
 		_throw_cooldown = maxf(0.0, _throw_cooldown - delta)
+	if _bump_cooldown > 0.0:
+		_bump_cooldown = maxf(0.0, _bump_cooldown - delta)
 	if _env_action_timer > 0.0:
 		_env_action_timer = maxf(0.0, _env_action_timer - delta)
 		if _env_action_timer <= 0.0:
 			is_interacting_env = false
+	if is_vaulting:
+		_step_active_vault(delta)
 	if _active_grabbed_prop != null:
 		if is_instance_valid(_active_grabbed_prop) and owner_body != null:
 			var hand_pos: Vector3 = _get_hand_socket_world_pos(_active_grab_socket)
@@ -89,7 +109,7 @@ func consume_weapon_durability(amount: int = 1) -> bool:
 ## Evalúa automáticamente la mejor interacción contextual al pulsar Interact (`E`):
 ## Prioridad: 1) Lanzar enemigo aturdido por `env_ledge`, 2) Recoger `env_weapon`,
 ## 3) Patear/Arrojar `env_throwable`, 4) Hacer Vault sobre `env_low_obstacle`.
-func try_contextual_interact(preferred_target: Node3D) -> StringName:
+func try_contextual_interact(preferred_target: Node3D, preferred_move_dir: Vector3 = Vector3.ZERO) -> StringName:
 	if owner_body == null or is_vaulting or is_interacting_env:
 		return &""
 
@@ -102,7 +122,7 @@ func try_contextual_interact(preferred_target: Node3D) -> StringName:
 	if try_use_nearest_throwable(preferred_target):
 		return GROUP_THROWABLE
 
-	if try_vault_low_obstacle():
+	if try_vault_low_obstacle(preferred_move_dir, false, false):
 		return GROUP_LOW_OBSTACLE
 
 	return &""
@@ -452,31 +472,367 @@ func try_ledge_throw(victim: Node3D) -> bool:
 	return true
 
 
-func try_vault_low_obstacle() -> bool:
+func try_vault_low_obstacle(preferred_world_dir: Vector3 = Vector3.ZERO, from_dodge: bool = false, is_sprinting_in: bool = false) -> bool:
+	var res: Dictionary = try_parkour_vault(preferred_world_dir, from_dodge, is_sprinting_in)
+	return bool(res.get("vaulted", false))
+
+
+## Detecta un obstáculo bajo (`env_low_obstacle`) en cualquier dirección 360° (frente, costado o ESPALDA).
+func detect_obstacle_in_direction(world_dir: Vector3, max_dist: float = 1.48) -> Dictionary:
+	if owner_body == null:
+		return {"found": false}
+	var flat_dir: Vector3 = Vector3(world_dir.x, 0.0, world_dir.z)
+	if flat_dir.length_squared() < 0.001:
+		flat_dir = _get_forward_dir()
+	else:
+		flat_dir = flat_dir.normalized()
+
+	var space_state: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
+	if space_state == null:
+		return {"found": false}
+	var right_dir: Vector3 = flat_dir.cross(Vector3.UP).normalized()
+
+	# Probar centro + bordes laterales a altura de espinilla y cintura para capturar cajas y mesas con precisión
+	var offsets: Array[Vector3] = [
+		Vector3(0.0, 0.56, 0.0),
+		Vector3(0.0, 0.34, 0.0),
+		right_dir * 0.24 + Vector3(0.0, 0.52, 0.0),
+		-right_dir * 0.24 + Vector3(0.0, 0.52, 0.0),
+	]
+	var best_dist: float = max_dist + 1.0
+	var best_hit: Dictionary = {"found": false}
+	for off: Vector3 in offsets:
+		var origin: Vector3 = owner_body.global_position + off
+		var target: Vector3 = origin + flat_dir * max_dist
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, target, 1)
+		q.exclude = [owner_body.get_rid()]
+		var hit: Dictionary = space_state.intersect_ray(q)
+		if hit.is_empty():
+			continue
+		var col: Object = hit.get("collider", null)
+		if col is Node3D and (col as Node3D).is_in_group(GROUP_LOW_OBSTACLE):
+			var hp: Vector3 = hit["position"] as Vector3
+			var d: float = origin.distance_to(hp)
+			if d < best_dist:
+				best_dist = d
+				best_hit = {
+					"found": true,
+					"obstacle": col as Node3D,
+					"hit_pos": hp,
+					"hit_normal": hit.get("normal", -flat_dir) as Vector3,
+					"dist": d,
+					"dir": flat_dir,
+				}
+	return best_hit
+
+
+## Sistema fluido de Parkour Multi-Estilo (5 estilos automáticos según situación y orientación):
+##   1. `parkour_speed_vault`: salto ágil a 1 mano (izq/der) cruzando en carrera o caminando.
+##   2. `parkour_kong_vault`: salto explosivo de tigre a 2 manos en carrera o sobre caja ancha.
+##   3. `parkour_combat_roll`: voltereta/rueda táctica de 360° sobre la caja al esquivar o con impulso.
+##   4. `parkour_side_slide`: deslizamiento lateral de cadera al esquivar o cruzar de costado.
+##   5. `parkour_back_vault`: de ESPALDAS al objeto -> se monta atrás y gira/rueda hacia atrás aterrizando listo para pelear.
+## Si el otro lado está bloqueado (pared/radiador pegado), devuelve `blocked=true` y puede disparar choque físico realista.
+func try_parkour_vault(preferred_world_dir: Vector3 = Vector3.ZERO, from_dodge: bool = false, is_sprinting_in: bool = false) -> Dictionary:
 	if owner_body == null or is_vaulting:
-		return false
-
-	var obstacle: Node3D = _detect_low_obstacle_ahead()
-	if obstacle == null:
-		return false
-
-	is_vaulting = true
-	vault_started.emit(obstacle)
+		return {"vaulted": false, "blocked": false}
 
 	var fwd: Vector3 = _get_forward_dir()
-	var vault_height: float = float(obstacle.get_meta(&"env_vault_height", 1.0))
-	var start_pos: Vector3 = owner_body.global_position
-	var mid_pos: Vector3 = start_pos + fwd * 1.15 + Vector3(0.0, vault_height + 0.25, 0.0)
-	var end_pos: Vector3 = start_pos + fwd * 2.35
+	var right_dir: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var search_dir: Vector3 = Vector3(preferred_world_dir.x, 0.0, preferred_world_dir.z)
+	if search_dir.length_squared() < 0.01:
+		var vel_flat: Vector3 = Vector3(owner_body.velocity.x, 0.0, owner_body.velocity.z)
+		search_dir = vel_flat.normalized() if vel_flat.length() > 0.35 else fwd
+	else:
+		search_dir = search_dir.normalized()
 
-	var tween: Tween = create_tween()
-	tween.tween_property(owner_body, "global_position", mid_pos, vault_duration * 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tween.tween_property(owner_body, "global_position", end_pos, vault_duration * 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tween.finished.connect(func() -> void:
-		is_vaulting = false
-		vault_finished.emit(obstacle)
+	var probe_dist: float = 1.58 if from_dodge else vault_check_distance + 0.15
+	var hit_info: Dictionary = detect_obstacle_in_direction(search_dir, probe_dist)
+	# Si pulsó [E] quieto pero tiene una caja justo pegada detrás de la espalda, permitir montarse y dar la vuelta atrás!
+	if not bool(hit_info.get("found", false)) and not from_dodge and preferred_world_dir.length_squared() < 0.01:
+		var back_hit: Dictionary = detect_obstacle_in_direction(-fwd, 1.22)
+		if bool(back_hit.get("found", false)):
+			hit_info = back_hit
+			search_dir = -fwd
+
+	if not bool(hit_info.get("found", false)):
+		return {"vaulted": false, "blocked": false}
+
+	var obstacle: Node3D = hit_info["obstacle"] as Node3D
+	if obstacle == null or not is_instance_valid(obstacle):
+		return {"vaulted": false, "blocked": false}
+
+	var hit_normal: Vector3 = hit_info.get("hit_normal", -search_dir) as Vector3
+	hit_normal.y = 0.0
+	var vault_dir: Vector3 = search_dir
+	if hit_normal.length_squared() > 0.01:
+		# Alinear ligeramente el cruce con la cara del objeto para no rozar esquinas en diagonal extrema
+		vault_dir = (search_dir * 0.65 + (-hit_normal.normalized()) * 0.35).normalized()
+
+	var obs_size: Vector3 = _get_obstacle_box_size(obstacle)
+	var top_y: float = obstacle.global_position.y + obs_size.y * 0.5
+	var rel_top_h: float = top_y - owner_body.global_position.y
+	if rel_top_h < 0.25 or rel_top_h > 1.38:
+		return {"vaulted": false, "blocked": true, "obstacle": obstacle, "dir": vault_dir}
+
+	# Calcular anchura real del obstáculo proyectada sobre `vault_dir` (respetando rotación del objeto)
+	var local_vdir: Vector3 = obstacle.global_transform.basis.inverse() * vault_dir
+	var half_span: float = (
+		absf(local_vdir.x) * obs_size.x * 0.5
+		+ absf(local_vdir.z) * obs_size.z * 0.5
 	)
+	var to_center: Vector3 = obstacle.global_position - owner_body.global_position
+	to_center.y = 0.0
+	var dist_to_center: float = maxf(0.35, to_center.dot(vault_dir))
+	var far_travel: float = clampf(dist_to_center + half_span + 0.58, 1.55, 3.05)
+
+	var start_pos: Vector3 = owner_body.global_position
+	var apex_pos: Vector3 = start_pos + vault_dir * (dist_to_center * 0.92) + Vector3(0.0, maxf(0.65, rel_top_h + 0.14), 0.0)
+	var end_pos: Vector3 = start_pos + vault_dir * far_travel
+
+	# Verificar físicamente que el aterrizaje esté despejado y tenga suelo debajo
+	var landing_check: Dictionary = _validate_vault_landing(obstacle, apex_pos, end_pos, start_pos.y)
+	if not bool(landing_check.get("valid", false)):
+		return {"vaulted": false, "blocked": true, "obstacle": obstacle, "dir": vault_dir}
+	end_pos.y = float(landing_check.get("ground_y", start_pos.y))
+
+	# Elegir estilo de Parkour fluido según orientación, velocidad, dodge y variedad orgánica
+	var facing_dot: float = fwd.dot(vault_dir)
+	var side_dot: float = right_dir.dot(vault_dir)
+	var planar_speed: float = Vector2(owner_body.velocity.x, owner_body.velocity.z).length()
+	var style: StringName = _choose_parkour_style(facing_dot, side_dot, planar_speed, half_span * 2.0, from_dodge, is_sprinting_in)
+
+	var duration: float = 0.40
+	match style:
+		&"parkour_speed_vault_l", &"parkour_speed_vault_r":
+			duration = 0.36
+		&"parkour_kong_vault":
+			duration = 0.42
+		&"parkour_combat_roll":
+			duration = 0.48
+		&"parkour_side_slide_l", &"parkour_side_slide_r":
+			duration = 0.40
+		&"parkour_back_vault":
+			duration = 0.50
+
+	is_vaulting = true
+	active_vault_style = style
+	_vault_obstacle = obstacle
+	_vault_start_pos = start_pos
+	_vault_apex_pos = apex_pos
+	_vault_end_pos = end_pos
+	_vault_dir = vault_dir
+	_vault_elapsed = 0.0
+	_vault_total_duration = duration
+	_vault_push_reacted = false
+	_vault_start_yaw = visual_root.rotation.y if visual_root != null else owner_body.rotation.y
+	_vault_keep_combat_facing = (style == &"parkour_back_vault" or style == &"parkour_side_slide_l" or style == &"parkour_side_slide_r")
+	if _vault_keep_combat_facing:
+		_vault_target_yaw = _vault_start_yaw
+	else:
+		_vault_target_yaw = atan2(-vault_dir.x, -vault_dir.z)
+
+	if obstacle is PhysicsBody3D:
+		owner_body.add_collision_exception_with(obstacle as PhysicsBody3D)
+
+	var anim: ProceduralStickmanAnimator = _get_stickman_animator()
+	if anim != null:
+		anim.play_env_interaction(style, duration)
+
+	# Conceder i-frames breves al hacer parkour en combate para esquivar golpes saltando cajas
+	var dodge_c: AdaptiveDodgeComponent = owner_body.get_node_or_null("Components/AdaptiveDodgeComponent") as AdaptiveDodgeComponent
+	if dodge_c != null:
+		dodge_c.is_evade_iframe_active = true
+
+	SoundManager.play_sfx_3d(&"dodge_slip", start_pos + Vector3(0.0, 1.0, 0.0), 0.5, 1.04, 90)
+	SoundManager.play_sfx_3d(&"exert_light", start_pos + Vector3(0.0, 1.45, 0.0), -1.2, 1.0, 180)
+
+	vault_started.emit(obstacle)
+	return {"vaulted": true, "blocked": false, "style": style, "obstacle": obstacle, "duration": duration}
+
+
+func _choose_parkour_style(
+	facing_dot: float,
+	side_dot: float,
+	planar_speed: float,
+	obstacle_depth: float,
+	from_dodge: bool,
+	is_sprinting_in: bool
+) -> StringName:
+	_vault_style_cycle += 1
+
+	# 1. DE ESPALDAS AL OBJETO -> Back-Vault (se monta atrás y gira/rueda hacia atrás mirando al combate)
+	if facing_dot < -0.32:
+		return &"parkour_back_vault"
+
+	# 2. LATERAL / ESQUIVE DE COSTADO -> Deslizamiento lateral fluido de cadera (Lazy/Side Slide)
+	if absf(side_dot) > 0.52:
+		return &"parkour_side_slide_r" if side_dot > 0.0 else &"parkour_side_slide_l"
+
+	# 3. ESQUIVE FRONTAL / IMPULSO DE COMBATE -> Rueda táctica 360° o Kong Vault alternando
+	if from_dodge:
+		if (_vault_style_cycle % 2) == 0:
+			return &"parkour_combat_roll"
+		return &"parkour_kong_vault"
+
+	# 4. CARRERA O CAJA ANCHA -> Kong Vault (2 manos), Combat Roll o Speed Vault dinámico
+	if is_sprinting_in or planar_speed > 2.25 or obstacle_depth > 1.35:
+		var pick_fast: int = _vault_style_cycle % 3
+		if pick_fast == 0:
+			return &"parkour_kong_vault"
+		if pick_fast == 1:
+			return &"parkour_combat_roll"
+		return &"parkour_speed_vault_r" if side_dot >= 0.0 else &"parkour_speed_vault_l"
+
+	# 5. NORMAL / EXPLORACIÓN -> Variedad orgánica entre Speed Vault (izq/der), Kong y Roll
+	var pick: int = _vault_style_cycle % 4
+	match pick:
+		0:
+			return &"parkour_speed_vault_r"
+		1:
+			return &"parkour_kong_vault"
+		2:
+			return &"parkour_speed_vault_l"
+		_:
+			return &"parkour_combat_roll"
+
+
+func _step_active_vault(delta: float) -> void:
+	if owner_body == null:
+		is_vaulting = false
+		return
+
+	_vault_elapsed += delta
+	var u: float = clampf(_vault_elapsed / maxf(0.10, _vault_total_duration), 0.0, 1.0)
+	# Curva cuadrática suave (acelera al impulsarse, flota sobre la caja y aterriza firme)
+	var t: float = smoothstep(0.0, 1.0, u)
+	var omt: float = 1.0 - t
+	var next_pos: Vector3 = (omt * omt) * _vault_start_pos + (2.0 * omt * t) * _vault_apex_pos + (t * t) * _vault_end_pos
+	owner_body.global_position = next_pos
+	owner_body.velocity = _vault_dir * 2.2
+
+	# Reacción física real de la caja justo cuando las manos/cadera se apoyan encima (u ~ 0.28)
+	if not _vault_push_reacted and u >= 0.24:
+		_vault_push_reacted = true
+		if _vault_obstacle != null and is_instance_valid(_vault_obstacle):
+			var obs_ctrl: InteractiveObstacle = InteractiveObstacle.get_controller(_vault_obstacle)
+			if obs_ctrl != null:
+				var push_str: float = 1.35 if active_vault_style in [&"parkour_kong_vault", &"parkour_combat_roll"] else 1.0
+				obs_ctrl.react_to_vault(_vault_dir, push_str)
+
+	if visual_root != null and not _vault_keep_combat_facing:
+		visual_root.rotation.y = lerp_angle(visual_root.rotation.y, _vault_target_yaw, clampf(14.0 * delta, 0.0, 1.0))
+
+	if u >= 1.0:
+		var finished_obs: Node3D = _vault_obstacle
+		if finished_obs != null and is_instance_valid(finished_obs) and finished_obs is PhysicsBody3D:
+			owner_body.remove_collision_exception_with(finished_obs as PhysicsBody3D)
+		var dodge_c: AdaptiveDodgeComponent = owner_body.get_node_or_null("Components/AdaptiveDodgeComponent") as AdaptiveDodgeComponent
+		if dodge_c != null:
+			dodge_c.is_evade_iframe_active = false
+		owner_body.global_position = _vault_end_pos
+		owner_body.velocity = _vault_dir * 1.4
+		SoundManager.play_sfx_3d(&"footstep_wet", _vault_end_pos, 0.2, 0.92, 70)
+		is_vaulting = false
+		active_vault_style = &""
+		_vault_obstacle = null
+		vault_finished.emit(finished_obs)
+
+
+## Choque físico realista contra un obstáculo (cuando el otro lado está bloqueado o se golpea la caja en pleno dodge/carrera):
+## el luchador amortigua/tropieza contra el mueble y la caja se desliza, sacude y puede incluso romperse.
+func trigger_obstacle_bump(obstacle: Node3D, move_dir: Vector3, impact_strength: float = 1.0) -> bool:
+	if owner_body == null or obstacle == null or not is_instance_valid(obstacle) or _bump_cooldown > 0.0:
+		return false
+	_bump_cooldown = 0.42
+
+	var flat_dir: Vector3 = Vector3(move_dir.x, 0.0, move_dir.z)
+	if flat_dir.length_squared() < 0.001:
+		flat_dir = _get_forward_dir()
+	else:
+		flat_dir = flat_dir.normalized()
+
+	var shattered: bool = false
+	var obs_ctrl: InteractiveObstacle = InteractiveObstacle.get_controller(obstacle)
+	if obs_ctrl != null:
+		shattered = obs_ctrl.apply_physical_impact(flat_dir, impact_strength, 26.0 * impact_strength)
+	else:
+		SoundManager.play_sfx_3d(&"wall_slam", obstacle.global_position + Vector3(0.0, 0.5, 0.0), -2.5, 1.05, 80)
+
+	# Pequeño rebote físico y pose de tropiezo/apoyo contra el objeto
+	owner_body.velocity.x = -flat_dir.x * (2.6 * clampf(impact_strength, 0.7, 1.4))
+	owner_body.velocity.z = -flat_dir.z * (2.6 * clampf(impact_strength, 0.7, 1.4))
+	var anim: ProceduralStickmanAnimator = _get_stickman_animator()
+	if anim != null:
+		anim.play_env_interaction(&"env_obstacle_bump", 0.28)
+	SoundManager.play_sfx_3d(&"shove_impact", owner_body.global_position + Vector3(0.0, 0.95, 0.0), -2.2, 1.06, 90)
+	obstacle_bumped.emit(obstacle, flat_dir, shattered)
 	return true
+
+
+func _get_obstacle_box_size(obstacle: Node3D) -> Vector3:
+	if obstacle == null:
+		return Vector3(1.2, 0.9, 1.2)
+	var obs_ctrl: InteractiveObstacle = InteractiveObstacle.get_controller(obstacle)
+	if obs_ctrl != null:
+		return obs_ctrl.box_size
+	if obstacle.has_meta(&"env_box_size"):
+		var sv: Variant = obstacle.get_meta(&"env_box_size")
+		if sv is Vector3:
+			return sv as Vector3
+	for child: Node in obstacle.get_children():
+		if child is CollisionShape3D:
+			var cs: CollisionShape3D = child as CollisionShape3D
+			if cs.shape is BoxShape3D:
+				return (cs.shape as BoxShape3D).size
+	return Vector3(1.2, float(obstacle.get_meta(&"env_vault_height", 0.92)), 1.2)
+
+
+func _validate_vault_landing(obstacle: Node3D, apex_pos: Vector3, end_pos: Vector3, start_y: float) -> Dictionary:
+	if owner_body == null:
+		return {"valid": false}
+	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
+	if space == null:
+		return {"valid": true, "ground_y": start_y}
+
+	var excl: Array[RID] = [owner_body.get_rid()]
+	if obstacle is CollisionObject3D:
+		excl.append((obstacle as CollisionObject3D).get_rid())
+
+	# 1. Comprobar que el arco superior hacia la zona de aterrizaje no golpea una pared/puerta
+	var q_arc: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		apex_pos + Vector3(0.0, 0.35, 0.0),
+		end_pos + Vector3(0.0, 0.95, 0.0),
+		1
+	)
+	q_arc.exclude = excl
+	if not space.intersect_ray(q_arc).is_empty():
+		return {"valid": false}
+
+	# 2. Comprobar que el punto de aterrizaje no esté pegado dentro de un muro u otra caja
+	var q_low: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		apex_pos + Vector3(0.0, 0.15, 0.0),
+		end_pos + Vector3(0.0, 0.35, 0.0),
+		1
+	)
+	q_low.exclude = excl
+	if not space.intersect_ray(q_low).is_empty():
+		return {"valid": false}
+
+	# 3. Comprobar que exista suelo firme bajo `end_pos` (sin saltar al vacío)
+	var q_floor: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		end_pos + Vector3(0.0, 1.0, 0.0),
+		end_pos - Vector3(0.0, 1.35, 0.0),
+		1
+	)
+	q_floor.exclude = excl
+	var floor_hit: Dictionary = space.intersect_ray(q_floor)
+	if floor_hit.is_empty():
+		return {"valid": false}
+	var gy: float = (floor_hit["position"] as Vector3).y
+	if absf(gy - start_y) > 0.85:
+		return {"valid": false}
+	return {"valid": true, "ground_y": gy}
 
 
 ## Evalúa colisiones del último `move_and_slide()` cuando el dueño recibe knockback, tambaleo o desequilibrio.
@@ -527,10 +883,14 @@ func check_knockback_environment_collision(knockback_speed: float, knockback_dir
 				"hard_slam": knockback_speed >= 2.1,
 			}
 
-		# 3. OBSTÁCULO / MOBILIARIO (`env_low_obstacle`): tropiezo y golpe contra radiador, caja o mueble
+		# 3. OBSTÁCULO / MOBILIARIO (`env_low_obstacle`): choque físico real con caja, mesa o radiador (se mueve, astilla y puede romperse!)
 		if col_node.is_in_group(GROUP_LOW_OBSTACLE):
-			var hp_obs: float = 6.0 * clampf(impact_scale, 0.6, 1.3)
-			var st_bonus_obs: float = float(col_node.get_meta(&"env_structure_bonus", default_obstacle_structure_bonus)) * clampf(impact_scale, 0.7, 1.3)
+			var shattered_obs: bool = false
+			var obs_ctrl: InteractiveObstacle = InteractiveObstacle.get_controller(col_node)
+			if obs_ctrl != null:
+				shattered_obs = obs_ctrl.apply_physical_impact(impact_dir, impact_scale * 1.35, 38.0 * impact_scale)
+			var hp_obs: float = (10.5 if shattered_obs else 6.5) * clampf(impact_scale, 0.6, 1.35)
+			var st_bonus_obs: float = (float(col_node.get_meta(&"env_structure_bonus", default_obstacle_structure_bonus)) + (12.0 if shattered_obs else 0.0)) * clampf(impact_scale, 0.7, 1.35)
 			wall_slam_occurred.emit(owner_body, col_node, hp_obs, st_bonus_obs)
 			return {
 				"hit": true,
@@ -538,7 +898,7 @@ func check_knockback_environment_collision(knockback_speed: float, knockback_dir
 				"hp_bonus": hp_obs,
 				"structure_bonus": st_bonus_obs,
 				"node": col_node,
-				"hard_slam": knockback_speed >= 2.4,
+				"hard_slam": knockback_speed >= 2.2 or shattered_obs,
 			}
 
 		# 4. PROP ARROJABLE FÍSICO (`RigidBody3D`): sale volando por el impacto y hace tropezar al luchador

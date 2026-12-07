@@ -423,13 +423,21 @@ func get_hand_grip_target(is_left: bool) -> float:
 		var push_is_left: bool = _door_push_side < 0.0
 		if push_is_left == is_left:
 			return lerpf(0.18, 0.0, _door_push_weight)
-	# Interacción física con armas/objetos (abrir mano al bajar -> cerrar al sujetar; abrir al soltar tiro)
+	# Interacción física con armas/objetos (abrir mano al bajar -> cerrar al sujetar; abrir al soltar tiro o apoyar en parkour)
 	if _env_action_type != &"":
 		var eu: float = clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0)
 		if (_env_action_type == &"pickup_ground" or _env_action_type == &"pickup_mid") and not is_left:
 			return 0.12 if eu < 0.48 else 0.96
 		if (_env_action_type == &"prop_throw_r" and not is_left) or (_env_action_type == &"prop_throw_l" and is_left):
 			return 0.84 if eu < 0.50 else 0.06
+		if _env_action_type == &"parkour_kong_vault" or _env_action_type == &"parkour_back_vault" or _env_action_type == &"env_obstacle_bump":
+			return 0.04 if eu < 0.78 else 0.72
+		if (_env_action_type == &"parkour_speed_vault_r" or _env_action_type == &"parkour_side_slide_r") and not is_left:
+			return 0.04 if eu < 0.75 else 0.72
+		if (_env_action_type == &"parkour_speed_vault_l" or _env_action_type == &"parkour_side_slide_l") and is_left:
+			return 0.04 if eu < 0.75 else 0.72
+		if _env_action_type == &"parkour_combat_roll":
+			return 0.18 if eu < 0.75 else 0.85
 	# Muerto, derribado o aturdido al aire -> dedos semi-abiertos relajados
 	if _combat_state in [CombatEnums.CombatState.DEAD, CombatEnums.CombatState.KNOCKED_DOWN]:
 		return 0.10
@@ -455,6 +463,8 @@ func get_hand_splay_target(is_left: bool) -> float:
 		var push_is_left: bool = _door_push_side < 0.0
 		if push_is_left == is_left:
 			return _door_push_weight * 0.85
+	if is_parkour_airborne() or _env_action_type == &"env_obstacle_bump":
+		return 0.78
 	if _active_attack_state == &"npc_chest_shove" and _combat_state in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE]:
 		return 0.80
 	if _combat_state == CombatEnums.CombatState.COUNTER_WHIFF:
@@ -493,7 +503,21 @@ func get_combat_readiness() -> float:
 	return _combat_readiness
 
 
+func is_parkour_airborne() -> bool:
+	return _env_action_type in [
+		&"parkour_speed_vault_l",
+		&"parkour_speed_vault_r",
+		&"parkour_kong_vault",
+		&"parkour_combat_roll",
+		&"parkour_side_slide_l",
+		&"parkour_side_slide_r",
+		&"parkour_back_vault",
+	]
+
+
 func is_upright_grounded() -> bool:
+	if is_parkour_airborne():
+		return false
 	return _combat_state not in [
 		CombatEnums.CombatState.DEAD,
 		CombatEnums.CombatState.KNOCKED_DOWN,
@@ -962,6 +986,10 @@ func _compute_target_pose(move_ratio: float, delta: float) -> Dictionary:
 			return _pose_planted_head_movement(_planted_lean)
 
 		CombatEnums.CombatState.DODGING:
+			if is_parkour_airborne() or _env_action_type == &"env_obstacle_bump":
+				var pk_pose: Dictionary = _pose_env_interaction(base_pose, _env_action_type, clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0))
+				_apply_vital_condition_overlay(pk_pose)
+				return pk_pose
 			if _combat_dash_active:
 				return _pose_combat_step_dash(_combat_dash_local_dir, _combat_dash_progress)
 			return _pose_boxing_evasion(_active_dodge)
@@ -1108,6 +1136,171 @@ func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: fl
 				p[t_wr] = Vector3(-34.0 * whip, sgn * 18.0 * whip, 0.0)
 				p[o_sh] = Vector3(24.0, -sgn * 16.0, -sgn * 24.0)
 				p[o_el] = Vector3(104.0, 0.0, 0.0)
+			return p
+
+		&"parkour_speed_vault_r", &"parkour_speed_vault_l":
+			# 1. SPEED VAULT (Salto Parkour a 1 mano: apoya palma en la caja y pasa ambas piernas de costado en vuelo)
+			var use_left_hand: bool = (action_type == &"parkour_speed_vault_l")
+			var sgn: float = -1.0 if use_left_hand else 1.0
+			var h_sh: String = "shoulder_l" if use_left_hand else "shoulder_r"
+			var h_el: String = "elbow_l" if use_left_hand else "elbow_r"
+			var h_wr: String = "wrist_l" if use_left_hand else "wrist_r"
+			var f_sh: String = "shoulder_r" if use_left_hand else "shoulder_l"
+			var f_el: String = "elbow_r" if use_left_hand else "elbow_l"
+			var air_w: float = sin(clampf(u, 0.0, 1.0) * PI)
+			var land_w: float = smoothstep(0.72, 1.0, u)
+			p["pelvis_pos"] = Vector3(-sgn * 0.14 * air_w, lerpf(0.84, 0.96, air_w) - 0.16 * land_w, -0.08 * air_w)
+			p["pelvis"] = Vector3(-34.0 * air_w, sgn * 36.0 * air_w, -sgn * 46.0 * air_w)
+			p["waist"] = Vector3(-24.0 * air_w, -sgn * 18.0 * air_w, -sgn * 16.0 * air_w)
+			p["chest"] = Vector3(-18.0 * air_w, -sgn * 14.0 * air_w, -sgn * 10.0 * air_w)
+			p["neck"] = Vector3(18.0 * air_w, 0.0, sgn * 16.0 * air_w)
+			p["head"] = Vector3(16.0 * air_w, 0.0, sgn * 18.0 * air_w)
+			# Mano de apoyo plantada firme hacia la caja, brazo libre equilibrando arriba
+			p[h_sh] = Vector3(lerpf(36.0, 26.0, air_w), -sgn * 14.0 * air_w, sgn * 28.0 * air_w)
+			p[h_el] = Vector3(lerpf(72.0, 10.0, air_w), 0.0, 0.0)
+			p[h_wr] = Vector3(-54.0 * air_w, 0.0, 0.0)
+			p[f_sh] = Vector3(72.0 * air_w + 26.0 * (1.0 - air_w), sgn * 20.0 * air_w, -sgn * 54.0 * air_w)
+			p[f_el] = Vector3(68.0, 0.0, 0.0)
+			# Piernas recogidas cruzando en diagonal por encima de la superficie
+			p["hip_l"] = Vector3(lerpf(22.0, 76.0, air_w), -sgn * 22.0 * air_w, -sgn * 28.0 * air_w)
+			p["knee_l"] = Vector3(lerpf(-28.0, -98.0, air_w), 0.0, 0.0)
+			p["ankle_l"] = Vector3(-18.0 * air_w, 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(-10.0, 62.0, air_w), -sgn * 26.0 * air_w, -sgn * 24.0 * air_w)
+			p["knee_r"] = Vector3(lerpf(-24.0, -106.0, air_w), 0.0, 0.0)
+			p["ankle_r"] = Vector3(-14.0 * air_w, 0.0, 0.0)
+			return p
+
+		&"parkour_kong_vault":
+			# 2. KONG / DIVE VAULT (Salto de tigre explosivo a 2 manos con rodillas recogidas entre los brazos)
+			var dive_w: float = smoothstep(0.0, 0.34, u) * (1.0 - smoothstep(0.36, 0.72, u))
+			var tuck_w: float = sin(clampf((u - 0.16) / 0.74, 0.0, 1.0) * PI)
+			var land_w: float = smoothstep(0.74, 1.0, u)
+			p["pelvis_pos"] = Vector3(0.0, 0.88 + 0.12 * tuck_w - 0.22 * land_w, -0.14 * dive_w)
+			p["pelvis"] = Vector3(-62.0 * dive_w - 22.0 * tuck_w, 0.0, 0.0)
+			p["waist"] = Vector3(-28.0 * (dive_w + tuck_w * 0.6), 0.0, 0.0)
+			p["chest"] = Vector3(-24.0 * (dive_w + tuck_w * 0.5), 0.0, 0.0)
+			p["neck"] = Vector3(26.0 * (dive_w + tuck_w * 0.4), 0.0, 0.0)
+			p["head"] = Vector3(24.0 * (dive_w + tuck_w * 0.4), 0.0, 0.0)
+			# Ambas manos empujan fuerte hacia abajo y atrás sobre el borde superior
+			var arm_pitch: float = lerpf(86.0, -18.0, smoothstep(0.28, 0.72, u))
+			p["shoulder_l"] = Vector3(arm_pitch, 10.0, -14.0)
+			p["elbow_l"] = Vector3(lerpf(14.0, 62.0, land_w), 0.0, 0.0)
+			p["wrist_l"] = Vector3(-56.0 * dive_w, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(arm_pitch, -10.0, 14.0)
+			p["elbow_r"] = Vector3(lerpf(14.0, 62.0, land_w), 0.0, 0.0)
+			p["wrist_r"] = Vector3(-56.0 * dive_w, 0.0, 0.0)
+			# Piernas primero atrás en plancha (dive) -> luego rodillas pegadas al pecho (tuck) -> aterrizaje elástico
+			var hip_ang: float = lerpf(-38.0, 108.0, smoothstep(0.20, 0.58, u))
+			hip_ang = lerpf(hip_ang, 48.0, land_w)
+			var knee_ang: float = lerpf(-34.0, -124.0, tuck_w)
+			p["hip_l"] = Vector3(hip_ang, 6.0, -10.0)
+			p["knee_l"] = Vector3(knee_ang, 0.0, 0.0)
+			p["ankle_l"] = Vector3(14.0 * land_w - 16.0 * tuck_w, 0.0, 0.0)
+			p["hip_r"] = Vector3(hip_ang - 6.0, -6.0, 10.0)
+			p["knee_r"] = Vector3(knee_ang, 0.0, 0.0)
+			p["ankle_r"] = Vector3(14.0 * land_w - 16.0 * tuck_w, 0.0, 0.0)
+			return p
+
+		&"parkour_combat_roll":
+			# 3. COMBAT PARKOUR ROLL (Voltereta / rueda diagonal 360° sobre la caja o caída táctica en guardia)
+			var roll_u: float = smoothstep(0.06, 0.90, u)
+			var tuck_w: float = sin(clampf(u, 0.0, 1.0) * PI)
+			var roll_deg: float = -360.0 * roll_u
+			p["pelvis_pos"] = Vector3(0.06 * tuck_w, lerpf(0.84, 0.56, tuck_w), -0.06 * tuck_w)
+			p["pelvis"] = Vector3(roll_deg, 16.0 * tuck_w, 22.0 * tuck_w)
+			p["waist"] = Vector3(-34.0 * tuck_w, 8.0 * tuck_w, 10.0 * tuck_w)
+			p["chest"] = Vector3(-30.0 * tuck_w, 10.0 * tuck_w, 12.0 * tuck_w)
+			p["neck"] = Vector3(-28.0 * tuck_w, -14.0 * tuck_w, 0.0)
+			p["head"] = Vector3(-32.0 * tuck_w, -16.0 * tuck_w, 0.0)
+			p["shoulder_l"] = Vector3(lerpf(56.0, 96.0, tuck_w), 26.0 * tuck_w, -16.0)
+			p["elbow_l"] = Vector3(lerpf(92.0, 118.0, tuck_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(lerpf(48.0, 74.0, tuck_w), -22.0 * tuck_w, 18.0)
+			p["elbow_r"] = Vector3(lerpf(86.0, 104.0, tuck_w), 0.0, 0.0)
+			p["hip_l"] = Vector3(lerpf(22.0, 106.0, tuck_w), 8.0, -10.0)
+			p["knee_l"] = Vector3(lerpf(-26.0, -124.0, tuck_w), 0.0, 0.0)
+			p["ankle_l"] = Vector3(-16.0 * tuck_w, 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(14.0, 98.0, tuck_w), -8.0, 10.0)
+			p["knee_r"] = Vector3(lerpf(-22.0, -118.0, tuck_w), 0.0, 0.0)
+			p["ankle_r"] = Vector3(-16.0 * tuck_w, 0.0, 0.0)
+			return p
+
+		&"parkour_side_slide_r", &"parkour_side_slide_l":
+			# 4. LAZY / SIDE SLIDE VAULT (Deslizamiento lateral de cadera manteniendo la mirada al combate)
+			var to_right: bool = (action_type == &"parkour_side_slide_r")
+			var sgn: float = 1.0 if to_right else -1.0
+			var plant_sh: String = "shoulder_r" if to_right else "shoulder_l"
+			var plant_el: String = "elbow_r" if to_right else "elbow_l"
+			var plant_wr: String = "wrist_r" if to_right else "wrist_l"
+			var guard_sh: String = "shoulder_l" if to_right else "shoulder_r"
+			var guard_el: String = "elbow_l" if to_right else "elbow_r"
+			var slide_w: float = sin(clampf(u, 0.0, 1.0) * PI)
+			p["pelvis_pos"] = Vector3(sgn * 0.14 * slide_w, 0.86 + 0.06 * slide_w, -0.04 * slide_w)
+			p["pelvis"] = Vector3(10.0 * slide_w, -sgn * 28.0 * slide_w, sgn * 38.0 * slide_w)
+			p["waist"] = Vector3(-12.0 * slide_w, sgn * 16.0 * slide_w, -sgn * 14.0 * slide_w)
+			p["chest"] = Vector3(-10.0 * slide_w, sgn * 18.0 * slide_w, -sgn * 12.0 * slide_w)
+			p["head"] = Vector3(-6.0 * slide_w, -sgn * 14.0 * slide_w, -sgn * 10.0 * slide_w)
+			p[plant_sh] = Vector3(32.0, -sgn * 18.0 * slide_w, sgn * 48.0 * slide_w)
+			p[plant_el] = Vector3(lerpf(74.0, 12.0, slide_w), 0.0, 0.0)
+			p[plant_wr] = Vector3(-48.0 * slide_w, 0.0, 0.0)
+			p[guard_sh] = Vector3(68.0, sgn * 14.0, -sgn * 16.0)
+			p[guard_el] = Vector3(102.0, 0.0, 0.0)
+			# Ambas piernas barren juntas por encima de la caja hacia el flanco
+			p["hip_l"] = Vector3(lerpf(18.0, 74.0, slide_w), sgn * 18.0 * slide_w, sgn * 32.0 * slide_w)
+			p["knee_l"] = Vector3(lerpf(-24.0, -78.0, slide_w), 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(10.0, 66.0, slide_w), sgn * 22.0 * slide_w, sgn * 28.0 * slide_w)
+			p["knee_r"] = Vector3(lerpf(-20.0, -86.0, slide_w), 0.0, 0.0)
+			return p
+
+		&"parkour_back_vault":
+			# 5. BACK-VAULT / MONTE DE ESPALDAS + VUELTA HACIA ATRÁS:
+			# Se monta de espaldas sobre el objeto, apoya manos atrás y da la vuelta/rodada hacia atrás
+			# aterrizando del otro lado con la vista y la guardia listas hacia el combate.
+			var mount_w: float = smoothstep(0.0, 0.28, u) * (1.0 - smoothstep(0.28, 0.50, u))
+			var flip_u: float = smoothstep(0.18, 0.88, u)
+			var tuck_w: float = sin(clampf((u - 0.12) / 0.78, 0.0, 1.0) * PI)
+			var land_w: float = smoothstep(0.76, 1.0, u)
+			var back_roll_deg: float = 360.0 * flip_u
+			p["pelvis_pos"] = Vector3(0.0, 0.86 + 0.08 * mount_w - 0.18 * land_w, 0.12 * mount_w)
+			p["pelvis"] = Vector3(back_roll_deg, 18.0 * tuck_w, -14.0 * tuck_w)
+			p["waist"] = Vector3(18.0 * mount_w - 22.0 * tuck_w, 10.0 * tuck_w, 0.0)
+			p["chest"] = Vector3(14.0 * mount_w - 20.0 * tuck_w, 12.0 * tuck_w, 0.0)
+			p["neck"] = Vector3(-18.0 * tuck_w, 0.0, 0.0)
+			p["head"] = Vector3(-22.0 * tuck_w, 0.0, 0.0)
+			# Manos se apoyan detrás de la cadera al montarse y luego empujan para completar la vuelta atrás
+			var sh_x: float = lerpf(-34.0, 68.0, smoothstep(0.26, 0.84, u))
+			p["shoulder_l"] = Vector3(sh_x, 12.0, -24.0 * (1.0 - land_w))
+			p["elbow_l"] = Vector3(lerpf(18.0, 96.0, land_w), 0.0, 0.0)
+			p["wrist_l"] = Vector3(-42.0 * mount_w, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(sh_x, -12.0, 24.0 * (1.0 - land_w))
+			p["elbow_r"] = Vector3(lerpf(18.0, 96.0, land_w), 0.0, 0.0)
+			p["wrist_r"] = Vector3(-42.0 * mount_w, 0.0, 0.0)
+			# Rodillas se elevan al pecho al girar hacia atrás y aterrizan flexionadas en guardia
+			p["hip_l"] = Vector3(lerpf(36.0, 104.0, tuck_w), 8.0, -10.0)
+			p["knee_l"] = Vector3(lerpf(-44.0, -118.0, tuck_w), 0.0, 0.0)
+			p["ankle_l"] = Vector3(-12.0 * tuck_w + 14.0 * land_w, 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(28.0, 98.0, tuck_w), -8.0, 10.0)
+			p["knee_r"] = Vector3(lerpf(-40.0, -114.0, tuck_w), 0.0, 0.0)
+			p["ankle_r"] = Vector3(-12.0 * tuck_w + 14.0 * land_w, 0.0, 0.0)
+			return p
+
+		&"env_obstacle_bump":
+			# Choque/tropiezo físico contra caja/mesa (amortigua el golpe con manos y hombro y rebota el torso)
+			var hit_w: float = sin(clampf(u, 0.0, 1.0) * PI)
+			p["pelvis_pos"] = (p.get("pelvis_pos", Vector3(0.0, 0.86, 0.0)) as Vector3) + Vector3(0.04 * hit_w, -0.10 * hit_w, 0.14 * hit_w)
+			p["pelvis"] = Vector3(12.0 * hit_w, -14.0 * hit_w, 10.0 * hit_w)
+			p["waist"] = Vector3(18.0 * hit_w, -10.0 * hit_w, 8.0 * hit_w)
+			p["chest"] = Vector3(14.0 * hit_w, -12.0 * hit_w, 6.0 * hit_w)
+			p["head"] = Vector3(-16.0 * hit_w, 10.0 * hit_w, 0.0)
+			p["shoulder_l"] = Vector3(74.0, 16.0, -24.0 * hit_w)
+			p["elbow_l"] = Vector3(lerpf(86.0, 32.0, hit_w), 0.0, 0.0)
+			p["wrist_l"] = Vector3(-42.0 * hit_w, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(68.0, -16.0, 24.0 * hit_w)
+			p["elbow_r"] = Vector3(lerpf(86.0, 28.0, hit_w), 0.0, 0.0)
+			p["wrist_r"] = Vector3(-42.0 * hit_w, 0.0, 0.0)
+			p["hip_l"] = Vector3(36.0 * hit_w + 14.0, 6.0, -8.0)
+			p["knee_l"] = Vector3(-56.0 * hit_w - 22.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(24.0 * hit_w - 8.0, -6.0, 8.0)
+			p["knee_r"] = Vector3(-48.0 * hit_w - 18.0, 0.0, 0.0)
 			return p
 	return p
 

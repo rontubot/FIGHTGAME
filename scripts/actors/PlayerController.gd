@@ -84,6 +84,8 @@ func _ready() -> void:
 	if combat_component != null:
 		combat_component.camera_impact_impulse.connect(_on_camera_impact_impulse)
 		combat_component.counter_slowmo_triggered.connect(_on_counter_slowmo_triggered)
+	if env_component != null:
+		env_component.obstacle_bumped.connect(_on_obstacle_bumped)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -132,20 +134,40 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed(&"interact_pickup"):
 		if not combat_component.try_arkham_counter():
 			var visible_target: Node3D = combat_component.find_soft_lock_target(aim_dir, 7.0)
-			var action: StringName = env_component.try_contextual_interact(visible_target)
+			var action: StringName = env_component.try_contextual_interact(visible_target, _get_camera_relative_input())
 			if action != &"":
 				environment_action_performed.emit(action)
 			elif CombatDirector.get_active_enemy_count() > 0:
 				# Penaliza spamear [E] al vacío en combate: consume estamina y deja breve apertura
 				combat_component.trigger_counter_whiff()
 	elif event.is_action_pressed(&"dodge"):
-		# Toque rápido de [ESPACIO]: esquive situacional inteligente / finta instantánea (sin avisos en pantalla).
-		# Mantener [ESPACIO] > 0.22s entra suavemente en Guardia Plantada (cubrirse + movimiento manual de cabeza).
+		# Toque rápido de [ESPACIO]:
+		# 1) Si te mueves/esquivas hacia una caja/mesa (de frente, costado o DE ESPALDAS) -> Parkour fluido (salto/rueda/vuelta atrás)!
+		# 2) Si no hay obstáculo -> esquive situacional inteligente / finta instantánea.
+		# Mantener [ESPACIO] > 0.22s entra suavemente en Guardia Plantada.
 		if is_stealthing:
 			_exit_stealth()
 		_space_hold_time = 0.0
 		var raw_wasd: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_backward")
-		combat_component.request_smart_tap_dodge(raw_wasd)
+		var did_parkour: bool = false
+		if env_component != null and not env_component.is_vaulting and combat_component.can_move() and combat_component.has_stamina(4.0):
+			var move_world: Vector3 = _get_camera_relative_input()
+			var probe_dir: Vector3 = move_world if move_world.length_squared() > 0.04 else (aim_dir if is_sprinting else Vector3.ZERO)
+			if probe_dir.length_squared() > 0.04:
+				var pk: Dictionary = env_component.try_parkour_vault(probe_dir, true, is_sprinting)
+				if bool(pk.get("vaulted", false)):
+					did_parkour = true
+					is_sprinting = false
+					combat_component.drain_stamina(4.5)
+					environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
+				elif bool(pk.get("blocked", false)) and (dodge_component == null or not dodge_component.has_active_incoming_threat()):
+					var blk_obs: Node3D = pk.get("obstacle", null) as Node3D
+					var blk_dir: Vector3 = pk.get("dir", probe_dir) as Vector3
+					if blk_obs != null and env_component.trigger_obstacle_bump(blk_obs, blk_dir, 1.0):
+						did_parkour = true
+						combat_component.drain_stamina(3.0)
+		if not did_parkour:
+			combat_component.request_smart_tap_dodge(raw_wasd)
 	elif event.is_action_pressed(&"dodge_duck"):
 		# Si no hay combate activo detectado, C/Ctrl alterna Modo Sigilo real;
 		# en combate activo ejecuta Bob & Weave (Duck) de boxeo.
@@ -220,8 +242,13 @@ func _physics_process(delta: float) -> void:
 
 	_apply_proximity_threat_focus_assist(delta)
 
-	# El cuerpo del jugador sigue hacia donde apunta el mouse (salvo durante sprint, llave o remate)
-	if not is_sprinting and combat_component.current_state not in [
+	# El cuerpo del jugador sigue hacia donde apunta el mouse (salvo durante sprint, parkour frontal, llave o remate)
+	var vault_locks_facing: bool = (
+		env_component != null
+		and env_component.is_vaulting
+		and env_component.active_vault_style not in [&"parkour_back_vault", &"parkour_side_slide_l", &"parkour_side_slide_r"]
+	)
+	if not is_sprinting and not vault_locks_facing and combat_component.current_state not in [
 		CombatEnums.CombatState.TAKEDOWN_ATTACKER,
 		CombatEnums.CombatState.COUNTERING,
 		CombatEnums.CombatState.GRAPPLED_VICTIM,
@@ -277,6 +304,7 @@ func _physics_process(delta: float) -> void:
 			velocity.z = dash_vel.z
 			update_door_push_interaction(dash_vel, delta)
 			move_and_slide()
+			_handle_dynamic_object_collisions(dash_vel, true)
 			update_locomotion_animation(velocity)
 			if stickman_animator != null:
 				stickman_animator.set_sprinting(false)
@@ -333,6 +361,7 @@ func _physics_process(delta: float) -> void:
 				velocity.z = move_toward(velocity.z, desired_vel.z, blend * delta)
 
 				move_and_slide()
+				_handle_dynamic_object_collisions(desired_vel, false)
 				update_locomotion_animation(velocity)
 			elif combat_component.can_stagger_move():
 				is_sprinting = false
@@ -345,6 +374,7 @@ func _physics_process(delta: float) -> void:
 				velocity.x = move_toward(velocity.x, desired_vel.x, 14.0 * delta)
 				velocity.z = move_toward(velocity.z, desired_vel.z, 14.0 * delta)
 				move_and_slide()
+				_handle_dynamic_object_collisions(desired_vel, false)
 				update_locomotion_animation(velocity)
 			else:
 				is_sprinting = false
@@ -412,6 +442,27 @@ func _try_start_combat_dash() -> bool:
 		dash_dir = Vector3.FORWARD
 	else:
 		dash_dir = dash_dir.normalized()
+
+	# Si hay una caja/mesa justo en la dirección del dodge [Shift] (adelante, costado o DE ESPALDAS):
+	# ejecutar automáticamente el movimiento Parkour fluido (speed vault / roll / side slide / vuelta atrás)!
+	if env_component != null and combat_component.has_stamina(5.0) and combat_component.can_move():
+		var pk_dash: Dictionary = env_component.try_parkour_vault(dash_dir, true, is_sprinting)
+		if bool(pk_dash.get("vaulted", false)):
+			_exit_stealth()
+			is_sprinting = false
+			combat_component.drain_stamina(5.5)
+			_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.35, _injury_intensity)
+			environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
+			return true
+		elif bool(pk_dash.get("blocked", false)) and (dodge_component == null or not dodge_component.has_active_incoming_threat()):
+			var blk_obs: Node3D = pk_dash.get("obstacle", null) as Node3D
+			var blk_dir: Vector3 = pk_dash.get("dir", dash_dir) as Vector3
+			if blk_obs != null and env_component.trigger_obstacle_bump(blk_obs, blk_dir, 1.15):
+				_exit_stealth()
+				is_sprinting = false
+				combat_component.drain_stamina(4.0)
+				_combat_dash_cooldown_timer = 0.34
+				return true
 
 	var look_right: Vector3 = look_fwd.cross(Vector3.UP)
 	if look_right.length_squared() < 0.001:
@@ -662,6 +713,61 @@ func transition_camera_spring(target_length: float, duration: float = 0.75, targ
 
 func _on_camera_impact_impulse(strength: float) -> void:
 	_camera_shake = maxf(_camera_shake, clampf(strength * 0.14, 0.02, 0.14))
+
+
+func _on_obstacle_bumped(_obstacle: Node3D, _bump_dir: Vector3, obstacle_shattered: bool) -> void:
+	_camera_shake = maxf(_camera_shake, 0.085 if obstacle_shattered else 0.048)
+
+
+## Gestiona colisiones físicas en vivo al correr o hacer dodge contra cajas, mesas y props sueltos:
+## - Si haces dodge [Shift] hacia una caja alcanzándola en movimiento -> salta/rueda/da la vuelta automáticamente sobre ella;
+##   si el otro lado está bloqueado -> choque físico real que sacude/desliza el objeto.
+## - Los props sueltos (`ThrowableProp`) se desplazan/patean levemente al rozarlos con los pies.
+func _handle_dynamic_object_collisions(intended_vel: Vector3, is_combat_dash: bool) -> void:
+	if env_component == null or env_component.is_vaulting:
+		return
+	var speed_h: float = Vector2(intended_vel.x, intended_vel.z).length()
+	if speed_h < 0.45:
+		return
+	var move_dir: Vector3 = Vector3(intended_vel.x, 0.0, intended_vel.z) / maxf(0.01, speed_h)
+
+	var count: int = get_slide_collision_count()
+	for i: int in range(count):
+		var col: KinematicCollision3D = get_slide_collision(i)
+		var collider: Object = col.get_collider()
+		if not (collider is Node):
+			continue
+		var col_node: Node = collider as Node
+
+		if col_node.is_in_group(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE) and col_node is Node3D:
+			var obs_node: Node3D = col_node as Node3D
+			if is_combat_dash:
+				# Alcanzó una caja a mitad del Shift-dodge: encadenar Parkour fluido sobre ella o chocar físicamente si está bloqueada
+				var pk_mid: Dictionary = env_component.try_parkour_vault(move_dir, true, true)
+				if bool(pk_mid.get("vaulted", false)):
+					_combat_dash_timer = 0.0
+					if stickman_animator != null:
+						stickman_animator.set_combat_dash_pose(false, Vector2.ZERO, 0.0)
+					environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
+					return
+				else:
+					_combat_dash_timer = 0.0
+					if stickman_animator != null:
+						stickman_animator.set_combat_dash_pose(false, Vector2.ZERO, 0.0)
+					env_component.trigger_obstacle_bump(obs_node, move_dir, 1.25)
+					return
+			elif is_sprinting and speed_h >= 2.2:
+				var obs_ctrl: InteractiveObstacle = InteractiveObstacle.get_controller(obs_node)
+				if obs_ctrl != null:
+					obs_ctrl.apply_physical_impact(move_dir, 0.52, 0.0)
+				return
+
+		elif col_node is ThrowableProp:
+			var prop: ThrowableProp = col_node as ThrowableProp
+			if not prop.is_thrown and not prop.freeze:
+				var kick_str: float = clampf(speed_h * (1.25 if is_combat_dash else 0.72), 0.9, 4.4)
+				prop.apply_central_impulse((move_dir + Vector3(0.0, 0.24, 0.0)).normalized() * kick_str)
+				prop.apply_torque_impulse(Vector3(randf_range(-2.2, 2.2), randf_range(-2.2, 2.2), randf_range(-2.2, 2.2)))
 
 
 func _on_counter_slowmo_triggered(duration_sec: float) -> void:

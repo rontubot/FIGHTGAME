@@ -39,6 +39,9 @@ func _ready() -> void:
 
 	CombatDirector.tokens_changed.connect(_on_director_state_changed)
 
+	# Actualizar automáticamente todas las cajas, mesas y obstáculos (`env_low_obstacle`) con físicas y detalle 3D
+	InteractiveObstacle.upgrade_scene_obstacles.call_deferred(get_tree())
+
 	# Fase 1: Exploración / Tensión en el callejón
 	_enter_phase_exploration()
 
