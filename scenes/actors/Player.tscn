@@ -1,0 +1,109 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://scripts/actors/PlayerController.gd" id="1_player_script"]
+[ext_resource type="Resource" path="res://resources/stats_player_default.tres" id="2_player_stats"]
+[ext_resource type="Script" path="res://scripts/combat/CombatComponent.gd" id="3_combat_comp"]
+[ext_resource type="Script" path="res://scripts/combat/AdaptiveDodgeComponent.gd" id="4_dodge_comp"]
+[ext_resource type="Script" path="res://scripts/combat/EnvironmentInteractionComponent.gd" id="5_env_comp"]
+[ext_resource type="Script" path="res://scripts/combat/ProceduralStickmanAnimator.gd" id="6_stickman"]
+[ext_resource type="Script" path="res://scripts/combat/ThreatPerceptionComponent.gd" id="7_threat_comp"]
+[ext_resource type="Script" path="res://scripts/combat/SituationalCombatDetector.gd" id="8_situational"]
+[ext_resource type="Script" path="res://scripts/combat/FloatingDefensePrompt3D.gd" id="9_floating_prompt"]
+[ext_resource type="Script" path="res://scripts/ui/FloatingFighterStatusCard3D.gd" id="10_status_card"]
+[ext_resource type="Script" path="res://scripts/combat/HumanoidSkeletonDriver.gd" id="11_humanoid_driver"]
+[ext_resource type="PackedScene" path="res://models/david.glb" id="12_david_model"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.38
+height = 1.8
+
+[node name="Player" type="CharacterBody3D" groups=["player"]]
+collision_layer = 2
+collision_mask = 13
+script = ExtResource("1_player_script")
+stats = ExtResource("2_player_stats")
+actor_group = &"player"
+opponent_group = &"enemies"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_player")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="StickmanAnimator" type="Node3D" parent="VisualRoot"]
+script = ExtResource("6_stickman")
+body_color = Color(0.2, 0.52, 0.96, 1)
+glove_color = Color(0.95, 0.85, 0.25, 1)
+
+[node name="HumanoidModel" type="Node3D" parent="VisualRoot"]
+script = ExtResource("11_humanoid_driver")
+model_scene = ExtResource("12_david_model")
+model_yaw_offset_deg = 180.0
+apply_wet_rain_sheen = true
+
+[node name="DodgeSensors" type="Node3D" parent="."]
+
+[node name="RayLeft" type="RayCast3D" parent="DodgeSensors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+target_position = Vector3(-1.35, 0, 0)
+collision_mask = 1
+
+[node name="RayRight" type="RayCast3D" parent="DodgeSensors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+target_position = Vector3(1.35, 0, 0)
+collision_mask = 1
+
+[node name="RayBack" type="RayCast3D" parent="DodgeSensors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+target_position = Vector3(0, 0, 1.5)
+collision_mask = 1
+
+[node name="RayDown" type="RayCast3D" parent="DodgeSensors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, 0)
+target_position = Vector3(0, -1.6, 0)
+collision_mask = 1
+
+[node name="FloatingDefensePrompt3D" type="Node3D" parent="."]
+script = ExtResource("9_floating_prompt")
+
+[node name="FloatingFighterStatusCard3D" type="Node3D" parent="."]
+script = ExtResource("10_status_card")
+is_player_card = true
+
+[node name="Components" type="Node" parent="."]
+
+[node name="CombatComponent" type="Node" parent="Components"]
+script = ExtResource("3_combat_comp")
+
+[node name="AdaptiveDodgeComponent" type="Node" parent="Components"]
+script = ExtResource("4_dodge_comp")
+ray_left_path = NodePath("../../DodgeSensors/RayLeft")
+ray_right_path = NodePath("../../DodgeSensors/RayRight")
+ray_back_path = NodePath("../../DodgeSensors/RayBack")
+ray_down_path = NodePath("../../DodgeSensors/RayDown")
+
+[node name="EnvironmentInteractionComponent" type="Node" parent="Components"]
+script = ExtResource("5_env_comp")
+
+[node name="ThreatPerceptionComponent" type="Node" parent="Components"]
+script = ExtResource("7_threat_comp")
+
+[node name="SituationalCombatDetector" type="Node" parent="Components"]
+script = ExtResource("8_situational")
+ray_left_path = NodePath("../../DodgeSensors/RayLeft")
+ray_right_path = NodePath("../../DodgeSensors/RayRight")
+ray_back_path = NodePath("../../DodgeSensors/RayBack")
+ray_down_path = NodePath("../../DodgeSensors/RayDown")
+
+[node name="CameraPivot" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, 1.52, 0)
+
+[node name="SpringArm3D" type="SpringArm3D" parent="CameraPivot"]
+collision_mask = 1
+spring_length = 2.35
+margin = 0.2
+
+[node name="Camera3D" type="Camera3D" parent="CameraPivot/SpringArm3D"]
+current = true
+fov = 62.0

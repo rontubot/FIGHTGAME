@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/CharacterStatsResource.gd" id="1_stats"]
+
+[resource]
+script = ExtResource("1_stats")
+character_id = &"enemy_heavy_leader"
+display_name = "Heavy Leader"
+archetype = 2
+max_hp = 145.0
+max_structure = 115.0
+structure_regen_rate = 9.0
+structure_regen_delay = 3.2
+exploration_walk_speed = 1.35
+move_speed = 2.35
+weight = 120.0
+rotation_speed = 9.0
+base_moveset_path = "res://data/movesets/protagonist_unarmed.json"
+visual_tint = Color(0.55, 0.16, 0.68, 1)
+visual_scale = 1.24
+aggression_level = 1.45
+threat_weight_multiplier = 1.5

@@ -1,0 +1,35 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/props/ThrowableProp.gd" id="1_throwable"]
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_bottle"]
+height = 0.42
+radius = 0.14
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_bottle"]
+resource_local_to_scene = true
+albedo_color = Color(0.14, 0.78, 0.88, 1)
+roughness = 0.25
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_bottle"]
+material = SubResource("StandardMaterial3D_bottle")
+top_radius = 0.08
+bottom_radius = 0.13
+height = 0.42
+
+[node name="ThrowableProp" type="RigidBody3D" groups=["env_throwable"]]
+collision_layer = 8
+collision_mask = 7
+mass = 1.6
+script = ExtResource("1_throwable")
+display_name = "Glass Bottle"
+metadata/throw_damage = 18.0
+metadata/throw_structure_damage = 32.0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.21, 0)
+shape = SubResource("CylinderShape3D_bottle")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.21, 0)
+mesh = SubResource("CylinderMesh_bottle")

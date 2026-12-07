@@ -1,0 +1,21 @@
+:{$PORT:8080} {
+	root * /srv
+	encode zstd gzip
+
+	header {
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Embedder-Policy "require-corp"
+		X-Content-Type-Options "nosniff"
+	}
+
+	@wasm path *.wasm
+	header @wasm Content-Type "application/wasm"
+
+	@immutable path *.wasm *.pck *.js
+	header @immutable Cache-Control "public, max-age=3600"
+
+	@html path / *.html
+	header @html Cache-Control "no-cache"
+
+	file_server
+}

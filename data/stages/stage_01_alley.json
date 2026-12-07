@@ -1,0 +1,78 @@
+{
+  "stage_id": "stage_01_alley",
+  "stage_name": "Stage 1: El Callejón",
+  "next_stage_scene": "res://scenes/stages/daredevil_hallway_stage_02.tscn",
+  "camera": {
+    "exploration_spring_length": 2.35,
+    "combat_spring_length": 2.65,
+    "escalation_spring_length": 2.95,
+    "transition_duration": 0.75
+  },
+  "combat_director": {
+    "ignition_max_tokens": 2,
+    "escalation_max_tokens": 3
+  },
+  "ignition_spawns": [
+    {
+      "spawner_id": "alley_ignition_left",
+      "archetype": "BRAWLER",
+      "stats_path": "res://resources/stats_enemy_brawler.tres"
+    },
+    {
+      "spawner_id": "alley_ignition_right",
+      "archetype": "BRAWLER",
+      "stats_path": "res://resources/stats_enemy_brawler.tres"
+    }
+  ],
+  "escalation_waves": [
+    {
+      "wave_name": "Emboscada del Callejón",
+      "trigger_when_alive_lte": 1,
+      "delay": 0.65,
+      "spawns": [
+        {
+          "spawner_id": "alley_north_exit",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "alley_side_door",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "alley_south_rear",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "El Líder y la Banda Completa",
+      "trigger_when_alive_lte": 4,
+      "delay": 4.2,
+      "spawns": [
+        {
+          "spawner_id": "alley_north_exit",
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_heavy.tres"
+        },
+        {
+          "spawner_id": "alley_side_door",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "alley_south_rear",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "alley_north_exit",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        }
+      ]
+    }
+  ]
+}

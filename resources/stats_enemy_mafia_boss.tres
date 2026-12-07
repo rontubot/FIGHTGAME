@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/CharacterStatsResource.gd" id="1_stats"]
+
+[resource]
+script = ExtResource("1_stats")
+character_id = &"enemy_boss_don_moretti"
+display_name = "DON MORETTI"
+archetype = 2
+max_hp = 275.0
+max_stamina = 200.0
+stamina_regen_rate = 32.0
+stamina_regen_delay = 0.60
+max_structure = 150.0
+structure_regen_rate = 9.5
+structure_regen_delay = 3.0
+exploration_walk_speed = 1.9
+move_speed = 3.7
+weight = 98.0
+rotation_speed = 17.0
+base_moveset_path = "res://data/movesets/protagonist_unarmed.json"
+visual_tint = Color(0.56, 0.08, 0.14, 1)
+visual_scale = 1.15
+aggression_level = 2.05
+threat_weight_multiplier = 2.2

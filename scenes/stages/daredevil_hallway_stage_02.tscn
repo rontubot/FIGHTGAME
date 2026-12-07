@@ -1,0 +1,366 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/actors/Player.tscn" id="1_player_scene"]
+[ext_resource type="PackedScene" path="res://scenes/props/ThrowableProp.tscn" id="2_throwable_scene"]
+[ext_resource type="PackedScene" path="res://scenes/props/WeaponPickup.tscn" id="3_weapon_scene"]
+[ext_resource type="Script" path="res://scripts/stage/StageFlowManager.gd" id="4_stage_flow"]
+[ext_resource type="Script" path="res://scripts/stage/StageTriggerZone.gd" id="5_trigger_zone"]
+[ext_resource type="Script" path="res://scripts/stage/EnemySpawner.gd" id="6_enemy_spawner"]
+[ext_resource type="Script" path="res://scripts/ui/CombatHUD.gd" id="7_combat_hud"]
+[ext_resource type="Script" path="res://scripts/ui/StagePauseMenu.gd" id="8_pause_menu"]
+[ext_resource type="Script" path="res://scripts/stage/HallwayAtmosphereBuilder.gd" id="9_hallway_builder"]
+
+[sub_resource type="Environment" id="Environment_hallway"]
+background_mode = 1
+background_color = Color(0.035, 0.03, 0.022, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.24, 0.20, 0.14, 1)
+ambient_light_energy = 0.44
+tonemap_mode = 3
+tonemap_exposure = 1.08
+tonemap_white = 6.0
+ssr_enabled = true
+ssr_max_steps = 40
+ssr_fade_in = 0.15
+ssr_fade_out = 2.0
+ssao_enabled = true
+ssao_radius = 0.8
+ssao_intensity = 1.45
+glow_enabled = true
+glow_intensity = 0.65
+glow_strength = 0.9
+glow_bloom = 0.24
+glow_blend_mode = 1
+glow_hdr_threshold = 1.15
+fog_enabled = true
+fog_light_color = Color(0.11, 0.095, 0.065, 1)
+fog_density = 0.011
+volumetric_fog_enabled = true
+volumetric_fog_density = 0.013
+volumetric_fog_albedo = Color(0.45, 0.39, 0.26, 1)
+volumetric_fog_emission = Color(0.02, 0.016, 0.008, 1)
+volumetric_fog_length = 42.0
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_trigger"]
+size = Vector3(3.6, 3.0, 2.2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_floor2_trigger"]
+size = Vector3(4.2, 3.2, 3.0)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_floor3_trigger"]
+size = Vector3(5.2, 3.8, 3.0)
+
+[node name="DaredevilHallwayStage02" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_hallway")
+
+[node name="Environment" type="Node3D" parent="."]
+
+[node name="HallwayAtmosphereBuilder" type="Node3D" parent="Environment"]
+script = ExtResource("9_hallway_builder")
+player_path = NodePath("../../Actors/Player")
+enemies_container_path = NodePath("../../Actors/Enemies")
+
+[node name="InteractiveProps" type="Node3D" parent="."]
+
+[node name="Microwave_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.55, 0.45, 0.5)
+display_name = "Microondas"
+throw_damage = 22.0
+throw_structure_damage = 55.0
+
+[node name="Toolbox_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.25, 0.25, 1.4)
+display_name = "Caja de Herramientas"
+
+[node name="Extinguisher_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.25, 0.25, -4.6)
+display_name = "Extintor"
+throw_damage = 18.0
+throw_structure_damage = 46.0
+
+[node name="Crate_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.25, 0.25, -11.2)
+display_name = "Caja Metálica"
+
+[node name="LeadPipe_01" parent="InteractiveProps" instance=ExtResource("3_weapon_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.35, 0.05, 5.1)
+
+[node name="LeadPipe_02" parent="InteractiveProps" instance=ExtResource("3_weapon_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.35, 0.05, -7.8)
+
+[node name="Extinguisher_F2" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.6, 3.85, -35.2)
+display_name = "Extintor"
+throw_damage = 18.0
+throw_structure_damage = 46.0
+
+[node name="Toolbox_F2" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.55, 3.85, -34.0)
+display_name = "Caja de Herramientas"
+
+[node name="LeadPipe_F2" parent="InteractiveProps" instance=ExtResource("3_weapon_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.25, 3.65, -30.5)
+
+[node name="Crate_F3_West" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.45, 7.45, -62.5)
+display_name = "Caja Metálica"
+throw_damage = 20.0
+throw_structure_damage = 50.0
+
+[node name="Extinguisher_F3_East" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.45, 7.45, -62.5)
+display_name = "Extintor"
+throw_damage = 20.0
+throw_structure_damage = 50.0
+
+[node name="LeadPipe_F3" parent="InteractiveProps" instance=ExtResource("3_weapon_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.15, 7.25, -56.2)
+
+[node name="Actors" type="Node3D" parent="."]
+
+[node name="Player" parent="Actors" instance=ExtResource("1_player_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 9.2)
+
+[node name="Enemies" type="Node3D" parent="Actors"]
+
+[node name="StageSystems" type="Node3D" parent="."]
+
+[node name="StageFlowManager" type="Node" parent="StageSystems"]
+script = ExtResource("4_stage_flow")
+stage_config_path = "res://data/stages/stage_02_daredevil.json"
+player_path = NodePath("../../Actors/Player")
+enemies_container_path = NodePath("../../Actors/Enemies")
+spawners_container_path = NodePath("../Spawners")
+ignition_trigger_path = NodePath("../HallwayIgnitionTrigger")
+
+[node name="HallwayIgnitionTrigger" type="Area3D" parent="StageSystems"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 4.4)
+collision_layer = 32
+collision_mask = 2
+script = ExtResource("5_trigger_zone")
+trigger_id = &"hallway_ignition_trigger"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StageSystems/HallwayIgnitionTrigger"]
+shape = SubResource("BoxShape3D_trigger")
+
+[node name="Floor2Trigger" type="Area3D" parent="StageSystems"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.1, -25.4)
+collision_layer = 32
+collision_mask = 2
+script = ExtResource("5_trigger_zone")
+trigger_id = &"floor2_trigger"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StageSystems/Floor2Trigger"]
+shape = SubResource("BoxShape3D_floor2_trigger")
+
+[node name="Floor3BossTrigger" type="Area3D" parent="StageSystems"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8.9, -55.2)
+collision_layer = 32
+collision_mask = 2
+script = ExtResource("5_trigger_zone")
+trigger_id = &"floor3_boss_trigger"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StageSystems/Floor3BossTrigger"]
+shape = SubResource("BoxShape3D_floor3_trigger")
+
+[node name="Spawners" type="Node3D" parent="StageSystems"]
+
+[node name="hall_ignition_left" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.65, 0.05, 0.6)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"hall_ignition_left"
+spawn_scatter_radius = 0.05
+
+[node name="hall_ignition_right" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.65, 0.05, -0.3)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"hall_ignition_right"
+spawn_scatter_radius = 0.05
+
+[node name="hall_door_left_mid" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.55, 0.05, -3.0)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"hall_door_left_mid"
+spawn_scatter_radius = 0.25
+
+[node name="hall_door_right_mid" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.55, 0.05, -6.0)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"hall_door_right_mid"
+spawn_scatter_radius = 0.25
+
+[node name="hall_door_left_far" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.55, 0.05, -9.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"hall_door_left_far"
+spawn_scatter_radius = 0.25
+
+[node name="hall_door_right_far" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.55, 0.05, -12.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"hall_door_right_far"
+spawn_scatter_radius = 0.25
+
+[node name="f2_door_left_south" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.55, 3.65, -28.0)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"f2_door_left_south"
+spawn_scatter_radius = 0.22
+
+[node name="f2_door_right_south" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.55, 3.65, -28.0)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"f2_door_right_south"
+spawn_scatter_radius = 0.22
+
+[node name="f2_lounge_center" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 3.65, -36.2)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"f2_lounge_center"
+spawn_scatter_radius = 0.45
+
+[node name="f2_door_left_north" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.55, 3.65, -42.8)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"f2_door_left_north"
+spawn_scatter_radius = 0.22
+
+[node name="f2_door_right_north" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.55, 3.65, -42.8)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"f2_door_right_north"
+spawn_scatter_radius = 0.22
+
+[node name="f3_guard_left" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.55, 7.25, -60.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"f3_guard_left"
+spawn_scatter_radius = 0.22
+
+[node name="f3_guard_right" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.55, 7.25, -60.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"f3_guard_right"
+spawn_scatter_radius = 0.22
+
+[node name="f3_guard_front" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 7.25, -61.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"f3_guard_front"
+spawn_scatter_radius = 0.35
+
+[node name="f3_boss_throne" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 7.25, -67.8)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"f3_boss_throne"
+spawn_scatter_radius = 0.05
+
+[node name="CombatHUD" type="CanvasLayer" parent="."]
+script = ExtResource("7_combat_hud")
+player_path = NodePath("../Actors/Player")
+stage_manager_path = NodePath("../StageSystems/StageFlowManager")
+
+[node name="MarginContainer" type="MarginContainer" parent="CombatHUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 16
+
+[node name="TopLeftVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 0
+
+[node name="HPLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "SALUD (HP)"
+
+[node name="HPBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 20)
+layout_mode = 2
+modulate = Color(0.25, 0.88, 0.42, 1)
+value = 100.0
+show_percentage = false
+
+[node name="StaminaLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "ESTAMINA"
+
+[node name="StaminaBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 16)
+layout_mode = 2
+modulate = Color(0.24, 0.8, 1, 1)
+value = 100.0
+show_percentage = false
+
+[node name="StructureLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "EQUILIBRIO (BALANCE)"
+
+[node name="StructureBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 16)
+layout_mode = 2
+modulate = Color(0.95, 0.78, 0.2, 1)
+value = 100.0
+show_percentage = false
+
+[node name="DamageStatusLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+modulate = Color(0.24, 0.92, 0.48, 1)
+text = "Estado Físico: COMO NUEVO"
+
+[node name="WeaponLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "Estilo: Boxeo Ortodoxo"
+
+[node name="ThreatLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "Amenaza a la Vista: Ninguna"
+
+[node name="SituationLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+modulate = Color(0.75, 0.92, 1, 0.92)
+text = "Situación: Sin rival fijado"
+
+[node name="TopCenterVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 4
+size_flags_vertical = 0
+
+[node name="PhaseLabel" type="Label" parent="CombatHUD/MarginContainer/TopCenterVBox"]
+layout_mode = 2
+text = "STAGE 2: PASILLOS — 3 Pisos, escaleras, puertas y Jefe Adaptativo"
+horizontal_alignment = 1
+
+[node name="FeedbackLabel" type="Label" parent="CombatHUD/MarginContainer/TopCenterVBox"]
+layout_mode = 2
+horizontal_alignment = 1
+
+[node name="TopRightVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 8
+size_flags_vertical = 0
+
+[node name="DirectorLabel" type="Label" parent="CombatHUD/MarginContainer/TopRightVBox"]
+layout_mode = 2
+text = "CombatDirector Tokens: 0 / 2"
+horizontal_alignment = 2
+
+[node name="ControlsHint" type="Label" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 8
+modulate = Color(0.85, 0.88, 0.95, 0.82)
+text = "[WASD] Mover | [Shift] Correr | [Espacio] Esquivar / Mantener Guardia | [LMB/RMB] Boxeo | [MMB] Lanzar Arma | [E] Contra/Puerta | [C] Sigilo | [F] Remate | [ESC] Pausa"
+
+[node name="StagePauseMenu" type="CanvasLayer" parent="."]
+script = ExtResource("8_pause_menu")
+player_path = NodePath("../Actors/Player")
+stage_manager_path = NodePath("../StageSystems/StageFlowManager")

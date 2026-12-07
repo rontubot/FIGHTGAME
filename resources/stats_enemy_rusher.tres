@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/CharacterStatsResource.gd" id="1_stats"]
+
+[resource]
+script = ExtResource("1_stats")
+character_id = &"enemy_rusher"
+display_name = "Rusher"
+archetype = 1
+max_hp = 58.0
+max_structure = 50.0
+structure_regen_rate = 10.0
+structure_regen_delay = 2.6
+exploration_walk_speed = 1.85
+move_speed = 3.35
+weight = 62.0
+rotation_speed = 15.0
+base_moveset_path = "res://data/movesets/protagonist_unarmed.json"
+visual_tint = Color(0.95, 0.52, 0.14, 1)
+visual_scale = 0.92
+aggression_level = 1.7
+threat_weight_multiplier = 1.15

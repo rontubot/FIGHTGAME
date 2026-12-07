@@ -1,0 +1,477 @@
+class_name AlleyAtmosphereBuilder
+extends Node3D
+## Construye y gestiona la atmósfera nocturna lluviosa de "El Callejón":
+## - Cartel neón `BirraVerde` con brillo emisivo y luz verde sobre persiana metálica.
+## - Farola fría de contraluz al fondo con haz de niebla volumétrico simulado.
+## - Props urbanos mojados (botes de basura, bolsas negras brillantes, contenedor metálico, cajas, pallets, tuberías y escalera de incendios).
+## - Lluvia 3D ligera siguiendo al jugador + ReflectionProbe.
+## - Salpicaduras físicas de agua/spray (`GPUParticles3D`) en cada golpe conectado y caída en charcos.
+
+@export var player_path: NodePath
+@export var enemies_container_path: NodePath
+
+var _player: Node3D = null
+var _enemies_container: Node = null
+var _rain_particles: GPUParticles3D = null
+var _neon_light: OmniLight3D = null
+var _neon_label: Label3D = null
+var _time: float = 0.0
+var _neon_flicker_played: bool = false
+
+var _splash_mesh: QuadMesh = null
+var _splash_mat: StandardMaterial3D = null
+
+
+func _ready() -> void:
+	_player = get_node_or_null(player_path) as Node3D
+	_enemies_container = get_node_or_null(enemies_container_path)
+
+	_prepare_splash_assets()
+	_build_birra_verde_storefront()
+	_build_back_streetlight_and_horizon()
+	_build_urban_wet_props()
+	_build_reflection_probe()
+	_build_rain_system()
+	_hook_combat_splashes()
+
+	var neon_pos: Vector3 = _neon_label.global_position if _neon_label != null else Vector3(-4.46, 3.92, 1.6)
+	SoundManager.start_alley_ambience(neon_pos, Vector3(0.0, 1.4, -18.5))
+
+
+func _exit_tree() -> void:
+	if SoundManager != null:
+		SoundManager.stop_alley_ambience()
+
+
+func _process(delta: float) -> void:
+	_time += delta
+
+	# Seguir suavemente al jugador con el volumen local de lluvia (máxima densidad, mínimo costo GPU)
+	if _rain_particles != null and _player != null and is_instance_valid(_player):
+		_rain_particles.global_position = _player.global_position + Vector3(0.0, 5.4, -1.2)
+
+	# Parpadeo eléctrico natural del neón BirraVerde sincronizado con chispazo de audio 3D
+	if _neon_light != null:
+		var hum: float = sin(_time * 18.0) * 0.06
+		var flicker: float = 0.0
+		var in_flicker: bool = fmod(_time, 5.7) > 5.56
+		if in_flicker:
+			flicker = -0.95 * absf(sin(_time * 85.0))
+			if not _neon_flicker_played:
+				_neon_flicker_played = true
+				SoundManager.trigger_neon_flicker_buzz(_neon_light.global_position)
+		else:
+			_neon_flicker_played = false
+		_neon_light.light_energy = maxf(2.6, 4.8 + hum + flicker)
+
+
+func _prepare_splash_assets() -> void:
+	_splash_mat = StandardMaterial3D.new()
+	_splash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_splash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_splash_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	_splash_mat.albedo_color = Color(0.82, 0.94, 0.92, 0.72)
+	_splash_mat.no_depth_test = false
+
+	_splash_mesh = QuadMesh.new()
+	_splash_mesh.size = Vector2(0.055, 0.055)
+	_splash_mesh.material = _splash_mat
+
+
+## Dispara un estallido físico de gotas de agua/spray en el punto de impacto o en los charcos del suelo.
+func spawn_impact_splash(world_pos: Vector3, spray_dir: Vector3, intensity: float = 1.0, ground_puddle: bool = false) -> void:
+	var particles: GPUParticles3D = GPUParticles3D.new()
+	particles.one_shot = true
+	particles.explosiveness = 0.92
+	particles.amount = clampi(int(round(26.0 * intensity)), 16, 56)
+	particles.lifetime = 0.52 if ground_puddle else 0.42
+	particles.draw_pass_1 = _splash_mesh
+
+	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	var dir_n: Vector3 = spray_dir.normalized() if spray_dir.length_squared() > 0.01 else Vector3.UP
+	if ground_puddle:
+		pmat.direction = Vector3(0.0, 1.0, 0.0)
+		pmat.spread = 72.0
+		pmat.initial_velocity_min = 1.8 * intensity
+		pmat.initial_velocity_max = 4.4 * intensity
+		pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+		pmat.emission_ring_radius = 0.35
+		pmat.emission_ring_inner_radius = 0.08
+		pmat.emission_ring_height = 0.05
+	else:
+		pmat.direction = (dir_n + Vector3(0.0, 0.35, 0.0)).normalized()
+		pmat.spread = 48.0
+		pmat.initial_velocity_min = 2.4 * intensity
+		pmat.initial_velocity_max = 6.2 * intensity
+		pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		pmat.emission_sphere_radius = 0.14
+	pmat.gravity = Vector3(0.0, -11.5, 0.0)
+	pmat.scale_min = 0.55
+	pmat.scale_max = 1.35
+	pmat.damping_min = 1.2
+	pmat.damping_max = 2.6
+	particles.process_material = pmat
+
+	add_child(particles)
+	particles.global_position = world_pos
+	particles.emitting = true
+
+	get_tree().create_timer(particles.lifetime + 0.25).timeout.connect(func() -> void:
+		if is_instance_valid(particles):
+			particles.queue_free()
+	)
+
+
+func _hook_combat_splashes() -> void:
+	if _player != null:
+		_connect_fighter_splashes(_player)
+	if _enemies_container != null:
+		for child: Node in _enemies_container.get_children():
+			_connect_fighter_splashes(child)
+		_enemies_container.child_entered_tree.connect(_connect_fighter_splashes)
+
+
+func _connect_fighter_splashes(node: Node) -> void:
+	if not (node is Node3D):
+		return
+	var fighter: Node3D = node as Node3D
+	var combat: CombatComponent = fighter.get_node_or_null("Components/CombatComponent") as CombatComponent
+	if combat == null:
+		return
+
+	if not combat.hit_received.is_connected(_on_any_hit_received.bind(fighter)):
+		combat.hit_received.connect(_on_any_hit_received.bind(fighter))
+	if not combat.state_changed.is_connected(_on_any_state_changed.bind(fighter)):
+		combat.state_changed.connect(_on_any_state_changed.bind(fighter))
+
+	var stickman: ProceduralStickmanAnimator = fighter.get_node_or_null("VisualRoot/StickmanAnimator") as ProceduralStickmanAnimator
+	if stickman != null and not stickman.footstep_planted.is_connected(_on_fighter_footstep.bind(fighter)):
+		stickman.footstep_planted.connect(_on_fighter_footstep.bind(fighter))
+
+
+func _on_fighter_footstep(is_left: bool, intensity: float, fighter: Node3D) -> void:
+	if not is_instance_valid(fighter):
+		return
+	var foot_pos: Vector3 = fighter.global_position + Vector3(0.0, 0.04, 0.0)
+	if fighter.has_method(&"get_socket_global_position"):
+		var s_var: Variant = fighter.call(&"get_socket_global_position", &"foot_l" if is_left else &"foot_r")
+		if s_var is Vector3:
+			foot_pos = s_var as Vector3
+			foot_pos.y = fighter.global_position.y + 0.04
+	if intensity >= 0.22:
+		var vol_adj: float = lerpf(-9.0, 2.5, clampf(intensity / 1.35, 0.0, 1.0))
+		SoundManager.play_sfx_3d(&"footstep_wet", foot_pos, vol_adj, 1.0, 95)
+	if intensity < 0.65:
+		return
+	spawn_impact_splash(foot_pos, Vector3.UP, clampf(intensity * 0.52, 0.35, 0.85), true)
+
+
+func _on_any_hit_received(attacker: Node3D, attack_data: AttackData, hp_dmg: float, _st_dmg: float, was_blocked: bool, victim: Node3D) -> void:
+	if not is_instance_valid(victim):
+		return
+	var hit_h: float = 1.38 if (attack_data != null and attack_data.attack_height == CombatEnums.AttackHeight.HIGH) else 1.05
+	var pos: Vector3 = victim.global_position + Vector3(0.0, hit_h, 0.0)
+	var dir: Vector3 = Vector3.UP
+	if attacker != null and is_instance_valid(attacker):
+		dir = (victim.global_position - attacker.global_position).normalized()
+	var intensity: float = 0.65 if was_blocked else clampf(0.85 + hp_dmg * 0.032, 0.85, 1.95)
+	spawn_impact_splash(pos, dir, intensity, false)
+	# Pequeña salpicadura en el charco bajo los pies en golpes fuertes
+	if not was_blocked and hp_dmg >= 14.0:
+		spawn_impact_splash(victim.global_position + Vector3(0.0, 0.06, 0.0), Vector3.UP, 0.85, true)
+
+
+func _on_any_state_changed(_old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState, fighter: Node3D) -> void:
+	if not is_instance_valid(fighter):
+		return
+	if new_state in [CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.DEAD]:
+		spawn_impact_splash(fighter.global_position + Vector3(0.0, 0.08, 0.0), Vector3.UP, 1.45, true)
+		SoundManager.play_sfx_3d(&"body_fall_wet", fighter.global_position + Vector3(0.0, 0.15, 0.0), 0.0, 1.0, 140)
+
+
+func _build_birra_verde_storefront() -> void:
+	var store_root: Node3D = Node3D.new()
+	store_root.name = "BirraVerdeStorefront"
+	add_child(store_root)
+
+	# Materiales metálicos húmedos de fachada
+	var dark_metal: StandardMaterial3D = _make_wet_mat(Color(0.09, 0.11, 0.11, 1.0), 0.32, 0.68)
+	var shutter_mat: StandardMaterial3D = _make_wet_mat(Color(0.14, 0.16, 0.16, 1.0), 0.36, 0.72)
+	var neon_backing_mat: StandardMaterial3D = _make_wet_mat(Color(0.04, 0.14, 0.08, 1.0), 0.18, 0.35)
+	neon_backing_mat.emission_enabled = true
+	neon_backing_mat.emission = Color(0.10, 0.62, 0.28, 1.0)
+	neon_backing_mat.emission_energy_multiplier = 0.75
+
+	var neon_tube_mat: StandardMaterial3D = StandardMaterial3D.new()
+	neon_tube_mat.albedo_color = Color(0.70, 1.0, 0.80, 1.0)
+	neon_tube_mat.emission_enabled = true
+	neon_tube_mat.emission = Color(0.22, 1.0, 0.45, 1.0)
+	neon_tube_mat.emission_energy_multiplier = 3.8
+
+	# Persiana metálica cerrada corrugada en la pared izquierda (x = -4.92, z = 1.6)
+	_add_box(store_root, Vector3(-4.92, 1.55, 1.6), Vector3(0.18, 3.1, 4.4), shutter_mat)
+	for i: int in range(11):
+		var slat_y: float = 0.25 + float(i) * 0.26
+		_add_box(store_root, Vector3(-4.81, slat_y, 1.6), Vector3(0.05, 0.08, 4.3), dark_metal)
+
+	# Tejadillo metálico sobre la persiana
+	_add_box(store_root, Vector3(-4.68, 3.18, 1.6), Vector3(0.65, 0.12, 4.6), dark_metal)
+
+	# Caja del cartel neón "BirraVerde"
+	_add_box(store_root, Vector3(-4.72, 3.92, 1.6), Vector3(0.32, 1.18, 4.25), dark_metal)
+	_add_box(store_root, Vector3(-4.54, 3.92, 1.6), Vector3(0.06, 1.04, 4.08), neon_backing_mat)
+	# Tubos neón superior e inferior enmarcando el letrero
+	_add_box(store_root, Vector3(-4.50, 4.46, 1.6), Vector3(0.05, 0.05, 4.05), neon_tube_mat)
+	_add_box(store_root, Vector3(-4.50, 3.38, 1.6), Vector3(0.05, 0.05, 4.05), neon_tube_mat)
+
+	# Texto luminoso "BirraVerde" mirando hacia dentro del callejón (+X)
+	_neon_label = Label3D.new()
+	_neon_label.name = "BirraVerdeNeonText"
+	_neon_label.text = "BirraVerde"
+	_neon_label.position = Vector3(-4.46, 3.92, 1.6)
+	_neon_label.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	_neon_label.pixel_size = 0.0082
+	_neon_label.font_size = 112
+	_neon_label.outline_size = 14
+	_neon_label.outline_modulate = Color(0.06, 0.45, 0.20, 0.9)
+	_neon_label.modulate = Color(0.55, 1.0, 0.72, 1.0)
+	_neon_label.shaded = false
+	store_root.add_child(_neon_label)
+
+	# Luz principal verde neón proyectada sobre los luchadores y charcos reflectantes
+	_neon_light = OmniLight3D.new()
+	_neon_light.name = "BirraVerdeNeonLight"
+	_neon_light.position = Vector3(-3.65, 3.65, 1.6)
+	_neon_light.light_color = Color(0.24, 1.0, 0.46, 1.0)
+	_neon_light.light_energy = 4.8
+	_neon_light.omni_range = 14.5
+	_neon_light.omni_attenuation = 1.35
+	_neon_light.shadow_enabled = true
+	store_root.add_child(_neon_light)
+
+	# Rejilla de ventilación oscura a la izquierda (primer plano)
+	_add_box(store_root, Vector3(-4.90, 2.85, 6.2), Vector3(0.22, 1.15, 2.1), dark_metal)
+	for j: int in range(6):
+		_add_box(store_root, Vector3(-4.78, 2.42 + float(j) * 0.17, 6.2), Vector3(0.06, 0.05, 1.95), shutter_mat)
+
+	# Puerta metálica lateral interactiva del callejón (comparte el mismo sistema `InteractiveDoor` en todos los Stages)
+	var alley_door: InteractiveDoor = InteractiveDoor.new()
+	alley_door.name = "AlleySideServiceDoor"
+	alley_door.door_width = 1.08
+	alley_door.door_height = 2.24
+	alley_door.swing_sign = -1.0
+	alley_door.door_color = Color(0.16, 0.19, 0.18, 1.0)
+	alley_door.frame_color = Color(0.09, 0.10, 0.11, 1.0)
+	alley_door.position = Vector3(-4.92, 0.0, -8.5)
+	alley_door.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	store_root.add_child(alley_door)
+
+
+func _build_back_streetlight_and_horizon() -> void:
+	var lamp_root: Node3D = Node3D.new()
+	lamp_root.name = "BackStreetlight"
+	add_child(lamp_root)
+
+	var pole_mat: StandardMaterial3D = _make_wet_mat(Color(0.11, 0.12, 0.14, 1.0), 0.34, 0.75)
+	var bulb_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bulb_mat.albedo_color = Color(0.92, 0.97, 1.0, 1.0)
+	bulb_mat.emission_enabled = true
+	bulb_mat.emission = Color(0.72, 0.88, 1.0, 1.0)
+	bulb_mat.emission_energy_multiplier = 6.0
+
+	# Poste curvo de farola al fondo derecho proyectando contraluz hacia el centro
+	_add_cylinder(lamp_root, Vector3(4.35, 3.7, -14.2), 0.09, 0.11, 7.4, pole_mat)
+	_add_box(lamp_root, Vector3(3.15, 7.35, -14.2), Vector3(2.5, 0.10, 0.10), pole_mat)
+	_add_box(lamp_root, Vector3(2.05, 7.22, -14.2), Vector3(0.55, 0.14, 0.30), pole_mat)
+	_add_sphere(lamp_root, Vector3(2.05, 7.12, -14.2), 0.16, bulb_mat)
+
+	# Luz fría potente de contraluz (crea rim-light y silueta dramática en la lluvia)
+	var back_light: OmniLight3D = OmniLight3D.new()
+	back_light.name = "StreetlightBackKey"
+	back_light.position = Vector3(1.85, 6.65, -13.8)
+	back_light.light_color = Color(0.72, 0.86, 1.0, 1.0)
+	back_light.light_energy = 7.2
+	back_light.omni_range = 26.0
+	back_light.omni_attenuation = 1.25
+	back_light.shadow_enabled = true
+	lamp_root.add_child(back_light)
+
+	# Haz cónico suave translúcido bajo la farola para simular dispersión en lluvia
+	var cone_mat: StandardMaterial3D = StandardMaterial3D.new()
+	cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	cone_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	cone_mat.albedo_color = Color(0.46, 0.62, 0.78, 0.065)
+	_add_cylinder(lamp_root, Vector3(1.85, 3.85, -14.0), 0.25, 3.6, 6.5, cone_mat)
+
+	# Silueta de edificio cerrando el fondo del callejón (con ventanas tenues)
+	var bg_bldg_mat: StandardMaterial3D = _make_wet_mat(Color(0.05, 0.06, 0.08, 1.0), 0.65, 0.08)
+	_add_box(lamp_root, Vector3(0.0, 6.5, -21.5), Vector3(16.0, 14.0, 2.0), bg_bldg_mat)
+
+	var warm_win_mat: StandardMaterial3D = StandardMaterial3D.new()
+	warm_win_mat.albedo_color = Color(0.95, 0.75, 0.45, 1.0)
+	warm_win_mat.emission_enabled = true
+	warm_win_mat.emission = Color(0.92, 0.62, 0.28, 1.0)
+	warm_win_mat.emission_energy_multiplier = 1.15
+	_add_box(lamp_root, Vector3(4.85, 2.9, -6.8), Vector3(0.12, 0.9, 0.65), warm_win_mat)
+
+	var far_warm: OmniLight3D = OmniLight3D.new()
+	far_warm.position = Vector3(3.8, 2.8, -6.8)
+	far_warm.light_color = Color(1.0, 0.68, 0.34, 1.0)
+	far_warm.light_energy = 1.65
+	far_warm.omni_range = 7.5
+	far_warm.shadow_enabled = false
+	lamp_root.add_child(far_warm)
+
+
+func _build_urban_wet_props() -> void:
+	var props_root: Node3D = Node3D.new()
+	props_root.name = "UrbanWetProps"
+	add_child(props_root)
+
+	var trash_can_mat: StandardMaterial3D = _make_wet_mat(Color(0.11, 0.13, 0.15, 1.0), 0.28, 0.45)
+	var trash_bag_mat: StandardMaterial3D = _make_wet_mat(Color(0.04, 0.045, 0.05, 1.0), 0.18, 0.12)
+	var dumpster_mat: StandardMaterial3D = _make_wet_mat(Color(0.10, 0.15, 0.12, 1.0), 0.34, 0.55)
+	var cardboard_mat: StandardMaterial3D = _make_wet_mat(Color(0.24, 0.18, 0.12, 1.0), 0.62, 0.02)
+	var wood_pallet_mat: StandardMaterial3D = _make_wet_mat(Color(0.20, 0.14, 0.09, 1.0), 0.46, 0.04)
+	var pipe_mat: StandardMaterial3D = _make_wet_mat(Color(0.13, 0.14, 0.15, 1.0), 0.26, 0.72)
+
+	# LADO IZQUIERDO: 2 botes de basura + bolsas negras mojadas
+	_add_cylinder(props_root, Vector3(-4.35, 0.46, 6.8), 0.32, 0.27, 0.92, trash_can_mat)
+	_add_cylinder(props_root, Vector3(-4.35, 0.94, 6.8), 0.34, 0.34, 0.07, trash_can_mat)
+	_add_cylinder(props_root, Vector3(-4.30, 0.46, 7.65), 0.32, 0.27, 0.92, trash_can_mat)
+	_add_cylinder(props_root, Vector3(-4.30, 0.94, 7.65), 0.34, 0.34, 0.07, trash_can_mat)
+	_add_sphere(props_root, Vector3(-4.22, 0.26, 5.95), 0.32, trash_bag_mat)
+	_add_sphere(props_root, Vector3(-4.48, 0.22, 5.42), 0.26, trash_bag_mat)
+
+	# LADO DERECHO: Contenedor metálico (Dumpster) con tapa abierta + cajas mojadas + pallet de madera
+	_add_box(props_root, Vector3(4.25, 0.62, 2.4), Vector3(1.15, 1.24, 2.3), dumpster_mat)
+	var lid: MeshInstance3D = _add_box(props_root, Vector3(4.55, 1.38, 2.4), Vector3(1.15, 0.09, 2.26), trash_bag_mat)
+	lid.rotation_degrees = Vector3(0.0, 0.0, -34.0)
+	_add_sphere(props_root, Vector3(4.15, 1.20, 2.1), 0.34, trash_bag_mat)
+	_add_sphere(props_root, Vector3(4.18, 1.18, 2.7), 0.30, trash_bag_mat)
+
+	# Cajas de cartón mojadas al lado del dumpster
+	_add_box(props_root, Vector3(4.25, 0.28, 4.45), Vector3(0.68, 0.56, 0.65), cardboard_mat)
+	var tilted_box: MeshInstance3D = _add_box(props_root, Vector3(4.05, 0.24, 5.18), Vector3(0.62, 0.48, 0.58), cardboard_mat)
+	tilted_box.rotation_degrees = Vector3(0.0, 14.0, 0.0)
+
+	# Pallet de madera mojada en primer plano derecho
+	for s: int in range(4):
+		_add_box(props_root, Vector3(3.95, 0.13, 6.0 + float(s) * 0.32), Vector3(1.15, 0.04, 0.20), wood_pallet_mat)
+	_add_box(props_root, Vector3(3.52, 0.06, 6.48), Vector3(0.12, 0.10, 1.18), wood_pallet_mat)
+	_add_box(props_root, Vector3(4.38, 0.06, 6.48), Vector3(0.12, 0.10, 1.18), wood_pallet_mat)
+
+	# Tuberías industriales verticales en ambas paredes
+	for z_pipe: float in [-11.5, -4.2, 0.8, 5.4]:
+		_add_cylinder(props_root, Vector3(4.86, 3.6, z_pipe), 0.075, 0.075, 7.2, pipe_mat)
+		_add_cylinder(props_root, Vector3(-4.86, 3.6, z_pipe - 1.2), 0.065, 0.065, 7.2, pipe_mat)
+
+	# Escalera de incendios metálica elevada en la pared derecha
+	var fire_escape_y: float = 4.55
+	_add_box(props_root, Vector3(4.25, fire_escape_y, 1.8), Vector3(1.35, 0.09, 3.8), pipe_mat)
+	_add_box(props_root, Vector3(3.60, fire_escape_y + 0.55, 1.8), Vector3(0.06, 0.06, 3.8), pipe_mat)
+	for post_i: int in range(5):
+		_add_box(props_root, Vector3(3.60, fire_escape_y + 0.32, 0.0 + float(post_i) * 0.90), Vector3(0.06, 0.64, 0.06), pipe_mat)
+
+	# Ventanas oscuras altas en ambas paredes para romper el ladrillo
+	var dark_glass: StandardMaterial3D = _make_wet_mat(Color(0.04, 0.06, 0.09, 1.0), 0.08, 0.45)
+	for wz: float in [-9.0, -3.5, 4.5]:
+		_add_box(props_root, Vector3(-4.90, 5.2, wz), Vector3(0.18, 1.65, 1.15), dark_glass)
+		_add_box(props_root, Vector3(4.90, 5.2, wz - 1.0), Vector3(0.18, 1.65, 1.15), dark_glass)
+
+
+func _build_reflection_probe() -> void:
+	var probe: ReflectionProbe = ReflectionProbe.new()
+	probe.name = "AlleyReflectionProbe"
+	probe.position = Vector3(0.0, 3.2, -1.5)
+	probe.size = Vector3(13.0, 9.5, 38.0)
+	probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	probe.intensity = 1.15
+	probe.box_projection = true
+	probe.interior = false
+	add_child(probe)
+
+
+func _build_rain_system() -> void:
+	_rain_particles = GPUParticles3D.new()
+	_rain_particles.name = "NightRainParticles"
+	_rain_particles.amount = 540
+	_rain_particles.lifetime = 0.72
+	_rain_particles.preprocess = 0.72
+	_rain_particles.visibility_aabb = AABB(Vector3(-12.0, -8.0, -12.0), Vector3(24.0, 14.0, 24.0))
+
+	var rain_mat: StandardMaterial3D = StandardMaterial3D.new()
+	rain_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rain_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rain_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	rain_mat.albedo_color = Color(0.70, 0.84, 0.90, 0.24)
+
+	var streak: QuadMesh = QuadMesh.new()
+	streak.size = Vector2(0.012, 0.46)
+	streak.material = rain_mat
+	_rain_particles.draw_pass_1 = streak
+
+	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(7.5, 0.5, 9.0)
+	pmat.direction = Vector3(0.08, -1.0, 0.04).normalized()
+	pmat.spread = 2.0
+	pmat.initial_velocity_min = 14.5
+	pmat.initial_velocity_max = 18.5
+	pmat.gravity = Vector3(0.0, -4.0, 0.0)
+	_rain_particles.process_material = pmat
+
+	add_child(_rain_particles)
+	if _player != null:
+		_rain_particles.global_position = _player.global_position + Vector3(0.0, 5.4, -1.2)
+
+
+func _make_wet_mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = metal
+	m.specular = 0.75
+	return m
+
+
+func _add_box(parent_node: Node3D, pos: Vector3, sz: Vector3, mat: Material) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = sz
+	bm.material = mat
+	mi.mesh = bm
+	mi.position = pos
+	parent_node.add_child(mi)
+	return mi
+
+
+func _add_cylinder(parent_node: Node3D, pos: Vector3, top_r: float, bot_r: float, h: float, mat: Material) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = top_r
+	cm.bottom_radius = bot_r
+	cm.height = h
+	cm.radial_segments = 14
+	cm.material = mat
+	mi.mesh = cm
+	mi.position = pos
+	parent_node.add_child(mi)
+	return mi
+
+
+func _add_sphere(parent_node: Node3D, pos: Vector3, r: float, mat: Material) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var sm: SphereMesh = SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2.0
+	sm.radial_segments = 12
+	sm.rings = 6
+	sm.material = mat
+	mi.mesh = sm
+	mi.position = pos
+	parent_node.add_child(mi)
+	return mi

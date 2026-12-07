@@ -1,0 +1,391 @@
+[gd_scene load_steps=15 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/actors/Player.tscn" id="1_player_scene"]
+[ext_resource type="PackedScene" path="res://scenes/props/ThrowableProp.tscn" id="2_throwable_scene"]
+[ext_resource type="PackedScene" path="res://scenes/props/WeaponPickup.tscn" id="3_weapon_scene"]
+[ext_resource type="Script" path="res://scripts/stage/StageFlowManager.gd" id="4_stage_flow"]
+[ext_resource type="Script" path="res://scripts/stage/StageTriggerZone.gd" id="5_trigger_zone"]
+[ext_resource type="Script" path="res://scripts/stage/EnemySpawner.gd" id="6_enemy_spawner"]
+[ext_resource type="Script" path="res://scripts/ui/CombatHUD.gd" id="7_combat_hud"]
+[ext_resource type="Script" path="res://scripts/ui/StagePauseMenu.gd" id="8_pause_menu"]
+[ext_resource type="Script" path="res://scripts/stage/DocksAtmosphereBuilder.gd" id="9_docks_builder"]
+
+[sub_resource type="Environment" id="Environment_docks"]
+background_mode = 1
+background_color = Color(0.018, 0.028, 0.044, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.14, 0.20, 0.28, 1)
+ambient_light_energy = 0.44
+tonemap_mode = 3
+tonemap_exposure = 1.08
+tonemap_white = 6.0
+ssr_enabled = true
+ssr_max_steps = 44
+ssr_fade_in = 0.15
+ssr_fade_out = 2.0
+ssao_enabled = true
+ssao_radius = 0.85
+ssao_intensity = 1.35
+glow_enabled = true
+glow_intensity = 0.68
+glow_strength = 0.92
+glow_bloom = 0.24
+glow_blend_mode = 1
+glow_hdr_threshold = 1.15
+fog_enabled = true
+fog_light_color = Color(0.06, 0.095, 0.14, 1)
+fog_density = 0.0085
+volumetric_fog_enabled = true
+volumetric_fog_density = 0.010
+volumetric_fog_albedo = Color(0.28, 0.36, 0.46, 1)
+volumetric_fog_emission = Color(0.01, 0.016, 0.024, 1)
+volumetric_fog_length = 54.0
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_dock_ignition"]
+size = Vector3(11.0, 3.4, 2.8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_pier_mid"]
+size = Vector3(11.0, 3.6, 3.0)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ship_deck"]
+size = Vector3(10.0, 3.8, 3.0)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ship_bridge"]
+size = Vector3(8.0, 4.0, 3.0)
+
+[node name="DocksStage03" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_docks")
+
+[node name="MoonDirectionalLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866, -0.353, 0.353, 0, 0.707, 0.707, -0.5, -0.612, 0.612, 0, 18, 0)
+light_color = Color(0.55, 0.72, 0.94, 1)
+light_energy = 0.48
+shadow_enabled = false
+
+[node name="Environment" type="Node3D" parent="."]
+
+[node name="DocksAtmosphereBuilder" type="Node3D" parent="Environment"]
+script = ExtResource("9_docks_builder")
+player_path = NodePath("../../Actors/Player")
+enemies_container_path = NodePath("../../Actors/Enemies")
+
+[node name="InteractiveProps" type="Node3D" parent="."]
+
+[node name="Toolbox_Dock_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.2, 0.25, 6.4)
+display_name = "Caja de Herramientas"
+
+[node name="Crate_Dock_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.6, 0.25, -2.5)
+display_name = "Caja de Carga"
+
+[node name="LeadPipe_Dock_01" parent="InteractiveProps" instance=ExtResource("3_weapon_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.1, 0.05, 10.6)
+
+[node name="Extinguisher_Pier_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.4, 0.25, -23.0)
+display_name = "Extintor"
+throw_damage = 19.0
+throw_structure_damage = 48.0
+
+[node name="Crate_Pier_02" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.2, 0.25, -31.0)
+display_name = "Bidón Metálico"
+throw_damage = 20.0
+throw_structure_damage = 50.0
+
+[node name="LeadPipe_Pier_02" parent="InteractiveProps" instance=ExtResource("3_weapon_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.8, 0.05, -28.4)
+
+[node name="Extinguisher_Ship_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.2, 2.65, -57.5)
+display_name = "Extintor Naval"
+throw_damage = 20.0
+throw_structure_damage = 50.0
+
+[node name="Toolbox_Ship_02" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.8, 2.65, -65.0)
+display_name = "Caja de Herramientas"
+
+[node name="LeadPipe_Ship_01" parent="InteractiveProps" instance=ExtResource("3_weapon_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.4, 2.45, -51.5)
+
+[node name="Crate_Bridge_W" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.5, 5.65, -95.2)
+display_name = "Caja Metálica"
+throw_damage = 22.0
+throw_structure_damage = 52.0
+
+[node name="Extinguisher_Bridge_E" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.5, 5.65, -95.2)
+display_name = "Extintor Naval"
+throw_damage = 22.0
+throw_structure_damage = 52.0
+
+[node name="LeadPipe_Bridge" parent="InteractiveProps" instance=ExtResource("3_weapon_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2, 5.45, -89.5)
+
+[node name="Actors" type="Node3D" parent="."]
+
+[node name="Player" parent="Actors" instance=ExtResource("1_player_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 15.2)
+
+[node name="Enemies" type="Node3D" parent="Actors"]
+
+[node name="StageSystems" type="Node3D" parent="."]
+
+[node name="StageFlowManager" type="Node" parent="StageSystems"]
+script = ExtResource("4_stage_flow")
+stage_config_path = "res://data/stages/stage_03_docks.json"
+player_path = NodePath("../../Actors/Player")
+enemies_container_path = NodePath("../../Actors/Enemies")
+spawners_container_path = NodePath("../Spawners")
+ignition_trigger_path = NodePath("../DockDealTrigger")
+
+[node name="DockDealTrigger" type="Area3D" parent="StageSystems"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 8.8)
+collision_layer = 32
+collision_mask = 2
+script = ExtResource("5_trigger_zone")
+trigger_id = &"dock_deal_trigger"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StageSystems/DockDealTrigger"]
+shape = SubResource("BoxShape3D_dock_ignition")
+
+[node name="PierMidTrigger" type="Area3D" parent="StageSystems"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, -16.5)
+collision_layer = 32
+collision_mask = 2
+script = ExtResource("5_trigger_zone")
+trigger_id = &"pier_mid_trigger"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StageSystems/PierMidTrigger"]
+shape = SubResource("BoxShape3D_pier_mid")
+
+[node name="ShipDeckTrigger" type="Area3D" parent="StageSystems"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.1, -49.5)
+collision_layer = 32
+collision_mask = 2
+script = ExtResource("5_trigger_zone")
+trigger_id = &"ship_deck_trigger"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StageSystems/ShipDeckTrigger"]
+shape = SubResource("BoxShape3D_ship_deck")
+
+[node name="ShipBridgeBossTrigger" type="Area3D" parent="StageSystems"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7.2, -88.0)
+collision_layer = 32
+collision_mask = 2
+script = ExtResource("5_trigger_zone")
+trigger_id = &"ship_bridge_boss_trigger"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StageSystems/ShipBridgeBossTrigger"]
+shape = SubResource("BoxShape3D_ship_bridge")
+
+[node name="Spawners" type="Node3D" parent="StageSystems"]
+
+[node name="dock_deal_left" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.25, 0.05, 3.2)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"dock_deal_left"
+spawn_scatter_radius = 0.05
+
+[node name="dock_deal_right" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.25, 0.05, 3.2)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"dock_deal_right"
+spawn_scatter_radius = 0.05
+
+[node name="dock_cont_west" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.6, 0.05, -7.2)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"dock_cont_west"
+spawn_scatter_radius = 0.35
+
+[node name="dock_cont_east" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.8, 0.05, -11.8)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"dock_cont_east"
+spawn_scatter_radius = 0.35
+
+[node name="pier_shed_door" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.55, 0.05, -26.0)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"pier_shed_door"
+spawn_scatter_radius = 0.22
+
+[node name="pier_mid_center" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.8, 0.05, -24.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"pier_mid_center"
+spawn_scatter_radius = 0.35
+
+[node name="pier_north_heavy" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.2, 0.05, -35.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"pier_north_heavy"
+spawn_scatter_radius = 0.35
+
+[node name="ship_deck_west" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.9, 2.45, -56.8)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"ship_deck_west"
+spawn_scatter_radius = 0.35
+
+[node name="ship_deck_east" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.2, 2.45, -62.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"ship_deck_east"
+spawn_scatter_radius = 0.35
+
+[node name="ship_deck_north" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.2, 2.45, -70.8)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"ship_deck_north"
+spawn_scatter_radius = 0.35
+
+[node name="ship_corridor_guard" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 2.45, -77.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"ship_corridor_guard"
+spawn_scatter_radius = 0.25
+
+[node name="ship_deck_flank" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.6, 2.45, -71.5)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"ship_deck_flank"
+spawn_scatter_radius = 0.35
+
+[node name="bridge_guard_left" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.55, 5.45, -103.6)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"bridge_guard_left"
+spawn_scatter_radius = 0.20
+
+[node name="bridge_guard_right" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.55, 5.45, -103.6)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"bridge_guard_right"
+spawn_scatter_radius = 0.20
+
+[node name="bridge_guard_front" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 5.45, -94.2)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"bridge_guard_front"
+spawn_scatter_radius = 0.35
+
+[node name="bridge_mafia_boss" type="Marker3D" parent="StageSystems/Spawners"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 5.45, -99.4)
+script = ExtResource("6_enemy_spawner")
+spawner_id = &"bridge_mafia_boss"
+spawn_scatter_radius = 0.05
+
+[node name="CombatHUD" type="CanvasLayer" parent="."]
+script = ExtResource("7_combat_hud")
+player_path = NodePath("../Actors/Player")
+stage_manager_path = NodePath("../StageSystems/StageFlowManager")
+
+[node name="MarginContainer" type="MarginContainer" parent="CombatHUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 16
+
+[node name="TopLeftVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 0
+
+[node name="HPLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "SALUD (HP)"
+
+[node name="HPBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 20)
+layout_mode = 2
+modulate = Color(0.25, 0.88, 0.42, 1)
+value = 100.0
+show_percentage = false
+
+[node name="StaminaLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "ESTAMINA"
+
+[node name="StaminaBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 16)
+layout_mode = 2
+modulate = Color(0.24, 0.8, 1, 1)
+value = 100.0
+show_percentage = false
+
+[node name="StructureLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "EQUILIBRIO (BALANCE)"
+
+[node name="StructureBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 16)
+layout_mode = 2
+modulate = Color(0.95, 0.78, 0.2, 1)
+value = 100.0
+show_percentage = false
+
+[node name="DamageStatusLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+modulate = Color(0.24, 0.92, 0.48, 1)
+text = "Estado Físico: COMO NUEVO"
+
+[node name="WeaponLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "Estilo: Boxeo Ortodoxo"
+
+[node name="ThreatLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "Amenaza a la Vista: Ninguna"
+
+[node name="SituationLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+modulate = Color(0.75, 0.92, 1, 0.92)
+text = "Situación: Sin rival fijado"
+
+[node name="TopCenterVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 4
+size_flags_vertical = 0
+
+[node name="PhaseLabel" type="Label" parent="CombatHUD/MarginContainer/TopCenterVBox"]
+layout_mode = 2
+text = "STAGE 3: MUELLE NOCTURNO — Intercambio de droga, abordaje al S.S. Nocturno y duelo contra Don Moretti"
+horizontal_alignment = 1
+
+[node name="FeedbackLabel" type="Label" parent="CombatHUD/MarginContainer/TopCenterVBox"]
+layout_mode = 2
+horizontal_alignment = 1
+
+[node name="TopRightVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 8
+size_flags_vertical = 0
+
+[node name="DirectorLabel" type="Label" parent="CombatHUD/MarginContainer/TopRightVBox"]
+layout_mode = 2
+text = "CombatDirector Tokens: 0 / 2"
+horizontal_alignment = 2
+
+[node name="ControlsHint" type="Label" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 8
+modulate = Color(0.85, 0.88, 0.95, 0.82)
+text = "[WASD] Mover | [Shift] Correr | [Espacio] Esquivar / Mantener Guardia | [Q] Bloqueo/Parry | [LMB/RMB] Boxeo | [MMB] Lanzar Arma | [E] Contra/Puerta | [C] Sigilo | [F] Remate | [ESC] Pausa"
+
+[node name="StagePauseMenu" type="CanvasLayer" parent="."]
+script = ExtResource("8_pause_menu")
+player_path = NodePath("../Actors/Player")
+stage_manager_path = NodePath("../StageSystems/StageFlowManager")

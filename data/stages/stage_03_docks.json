@@ -1,0 +1,140 @@
+{
+  "stage_id": "stage_03_docks",
+  "stage_name": "Stage 3: Muelle Nocturno (S.S. Nocturno)",
+  "next_stage_scene": "",
+  "camera": {
+    "exploration_spring_length": 2.45,
+    "combat_spring_length": 2.65,
+    "escalation_spring_length": 2.85,
+    "transition_duration": 0.70
+  },
+  "combat_director": {
+    "ignition_max_tokens": 2,
+    "escalation_max_tokens": 3
+  },
+  "ignition_spawns": [
+    {
+      "spawner_id": "dock_deal_left",
+      "archetype": "BRAWLER",
+      "stats_path": "res://resources/stats_enemy_brawler.tres"
+    },
+    {
+      "spawner_id": "dock_deal_right",
+      "archetype": "BRAWLER",
+      "stats_path": "res://resources/stats_enemy_brawler.tres"
+    }
+  ],
+  "escalation_waves": [
+    {
+      "wave_name": "Patrulla entre Contenedores",
+      "trigger_when_alive_lte": 1,
+      "delay": 0.65,
+      "spawns": [
+        {
+          "spawner_id": "dock_cont_west",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "dock_cont_east",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "Muelle Puerto 04 — Contrabandistas",
+      "trigger_zone_id": "pier_mid_trigger",
+      "trigger_when_alive_lte": 4,
+      "delay": 0.35,
+      "spawns": [
+        {
+          "spawner_id": "pier_shed_door",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "pier_mid_center",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "pier_north_heavy",
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_heavy.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "Abordaje — Cubierta del S.S. Nocturno",
+      "trigger_zone_id": "ship_deck_trigger",
+      "trigger_when_alive_lte": 4,
+      "delay": 0.35,
+      "spawns": [
+        {
+          "spawner_id": "ship_deck_west",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "ship_deck_east",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "ship_deck_north",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "Tripulación Armada — Escotilla del Barco",
+      "trigger_zone_id": "ship_deck_trigger",
+      "trigger_when_alive_lte": 1,
+      "delay": 0.85,
+      "spawns": [
+        {
+          "spawner_id": "ship_corridor_guard",
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_heavy.tres"
+        },
+        {
+          "spawner_id": "ship_deck_flank",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "Puente Superior — Don Moretti y su Guardia",
+      "trigger_zone_id": "ship_bridge_boss_trigger",
+      "trigger_when_alive_lte": 4,
+      "delay": 0.25,
+      "spawns": [
+        {
+          "spawner_id": "bridge_guard_left",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "bridge_guard_right",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "bridge_guard_front",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "bridge_mafia_boss",
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_mafia_boss.tres",
+          "is_boss": true,
+          "boss_wait_for_henchmen": true
+        }
+      ]
+    }
+  ]
+}

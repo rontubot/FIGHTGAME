@@ -1,0 +1,2939 @@
+class_name CombatComponent
+extends Node
+## Pilar A: Sistema de Combate Fluido, Postura/Estructura, Soft-Lock Magnético y Remates (Takedown).
+## Desacoplado de animaciones y modelos 3D: consume MovesetResource y CharacterStatsResource.
+
+signal hp_changed(current: float, maximum: float)
+signal stamina_changed(current: float, maximum: float)
+signal structure_changed(current: float, maximum: float)
+signal damage_status_changed(new_status: CombatEnums.DamageStatus)
+signal state_changed(old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState)
+signal attack_telegraphed(attacker: Node3D, target: Node3D, attack_data: AttackData)
+signal attack_started(attack_data: AttackData, target: Node3D)
+signal attack_phase_changed(attack_data: AttackData, phase: CombatEnums.CombatState, phase_duration: float)
+signal attack_landed(target: Node3D, attack_data: AttackData, was_blocked: bool)
+signal hit_received(attacker: Node3D, attack_data: AttackData, hp_damage: float, structure_damage: float, was_blocked: bool)
+signal physical_impact_applied(hit_zone: CombatEnums.HitZone, local_hit_dir: Vector3, connection_magnitude: float, was_blocked: bool, balance_ratio: float, loss_dir: CombatEnums.BalanceLossDirection)
+signal balance_lost(direction: CombatEnums.BalanceLossDirection, caused_fall: bool)
+signal body_part_damaged(part: CombatEnums.BodyPart, integrity: float, max_integrity: float, impact_pos: Vector3)
+signal parry_executed(attacker: Node3D, attack_data: AttackData)
+signal critical_recovery_evade(maneuver: CombatEnums.DodgeManeuver, attacker: Node3D)
+signal blind_spot_hit_received(attacker: Node3D, attack_data: AttackData)
+signal counter_choreography_phase(style: CombatEnums.CounterStyle, phase: int)
+signal grapple_victim_phase_changed(phase: int)
+signal arkham_counter_executed(target: Node3D, plan: Dictionary)
+signal counter_slowmo_triggered(duration_sec: float)
+signal structure_broken(victim: Node3D)
+signal takedown_started(attacker: Node3D, victim: Node3D)
+signal takedown_finished(attacker: Node3D, victim: Node3D)
+signal stealth_takedown_executed(attacker: Node3D, victim: Node3D)
+signal camera_impact_impulse(strength: float)
+signal died(victim: Node3D)
+signal moveset_changed(new_moveset: MovesetResource)
+
+@export_group("Combat Tuning")
+@export var soft_lock_cone_degrees: float = 115.0
+## Combate plantado y preciso: pequeño paso de ajuste sin deslizarse grandes distancias.
+@export var magnetic_lunge_speed: float = 7.4
+@export var max_lunge_step: float = 0.96
+@export var takedown_range: float = 2.5
+@export var takedown_duration: float = 0.55
+@export var knockdown_duration: float = 1.35
+@export var structure_broken_duration: float = 3.2
+@export var wall_slam_stun_duration: float = 0.85
+@export var guard_hp_chip_ratio: float = 0.24
+@export var guard_structure_ratio: float = 0.65
+@export var blind_spot_hp_multiplier: float = 1.35
+@export var blind_spot_structure_multiplier: float = 1.5
+@export var enemy_telegraph_min_light: float = 0.22
+@export var enemy_telegraph_min_heavy: float = 0.48
+@export_group("Stamina Costs")
+@export var light_attack_stamina_cost: float = 4.5
+@export var heavy_attack_stamina_cost: float = 10.5
+@export var counter_lock_stamina_cost: float = 14.0
+@export var counter_whiff_stamina_cost: float = 7.0
+@export var guard_block_stamina_cost: float = 6.5
+@export_group("Counter Slow-Motion")
+@export var counter_slowmo_scale: float = 0.36
+@export var counter_slowmo_duration: float = 0.55
+
+var owner_body: CharacterBody3D = null
+var visual_root: Node3D = null
+var dodge_component: AdaptiveDodgeComponent = null
+var env_component: EnvironmentInteractionComponent = null
+var threat_perception: ThreatPerceptionComponent = null
+var situational_detector: SituationalCombatDetector = null
+var stats: CharacterStatsResource = null
+
+## Atributos activos en combate
+var max_hp: float = 120.0
+var current_hp: float = 120.0
+var max_stamina: float = 100.0
+var current_stamina: float = 100.0
+var max_structure: float = 100.0
+var current_structure: float = 100.0
+var move_speed: float = 5.4
+var weight: float = 75.0
+var target_group: StringName = &"enemies"
+
+var base_moveset: MovesetResource = null
+var current_moveset: MovesetResource = null
+var current_state: CombatEnums.CombatState = CombatEnums.CombatState.IDLE
+var active_attack: AttackData = null
+var soft_lock_target: Node3D = null
+var last_balance_loss_dir: CombatEnums.BalanceLossDirection = CombatEnums.BalanceLossDirection.NONE
+
+var _state_timer: float = 0.0
+var _stun_total_duration: float = 0.3
+var _combo_step_light: int = 0
+var _combo_step_heavy: int = 0
+var _combo_reset_timer: float = 0.0
+var _last_attack_id: StringName = &""
+var _last_anim_state: StringName = &""
+var _last_strike_hand: int = 0 # -1 = hand_l, +1 = hand_r, 0 = none
+var _structure_regen_delay_timer: float = 0.0
+var _stamina_regen_delay_timer: float = 0.0
+var _recent_damage_timer: float = 0.0
+var _buffered_attack_kind: int = 0 # 0=none, 1=light, 2=heavy
+var _buffered_attack_dir: Vector3 = Vector3.ZERO
+var _buffered_attack_timer: float = 0.0
+var _last_damage_status: CombatEnums.DamageStatus = CombatEnums.DamageStatus.INTACT
+var _telegraph_sent: bool = false
+var _hit_applied_this_attack: bool = false
+var _hit_victims_this_attack: Array[Node3D] = []
+var _prev_strike_socket_pos: Vector3 = Vector3.ZERO
+var _strike_query_sphere: SphereShape3D = null
+var _knockback_velocity: Vector3 = Vector3.ZERO
+## Resistencia localizada por zona anatómica del modelo 3D (Cara, Torso, Espalda, Brazos, Piernas)
+var body_integrity: Dictionary = {
+	CombatEnums.BodyPart.HEAD: 100.0,
+	CombatEnums.BodyPart.TORSO: 100.0,
+	CombatEnums.BodyPart.BACK: 100.0,
+	CombatEnums.BodyPart.LEFT_ARM: 100.0,
+	CombatEnums.BodyPart.RIGHT_ARM: 100.0,
+	CombatEnums.BodyPart.LEGS: 100.0,
+}
+var _wall_slam_checked: bool = false
+var _magnet_tween: Tween = null
+var _face_tween: Tween = null
+var _slowmo_tween: Tween = null
+var _is_counter_slowmo_active: bool = false
+## Recuperación crítica de equilibrio + Parry perfecto al bloquear justo a tiempo ([Q] / [ESPACIO])
+var _guard_pressed_at_msec: int = 0
+var _parry_window_msec: int = 260
+var _is_critical_recovery_dodge: bool = false
+var _critical_slowmo_used: bool = false
+var _critical_parry_guard_timer: float = 0.0
+
+
+func _exit_tree() -> void:
+	if _is_counter_slowmo_active:
+		_is_counter_slowmo_active = false
+		Engine.time_scale = 1.0
+
+
+func setup(
+	body: CharacterBody3D,
+	visual: Node3D,
+	character_stats: CharacterStatsResource,
+	dodge_comp: AdaptiveDodgeComponent,
+	env_comp: EnvironmentInteractionComponent,
+	enemy_target_group: StringName
+) -> void:
+	owner_body = body
+	visual_root = visual
+	stats = character_stats if character_stats != null else CharacterStatsResource.new()
+	dodge_component = dodge_comp
+	env_component = env_comp
+	target_group = enemy_target_group
+
+	max_hp = stats.max_hp
+	current_hp = max_hp
+	max_stamina = stats.max_stamina
+	current_stamina = max_stamina
+	max_structure = stats.max_structure
+	current_structure = max_structure
+	move_speed = stats.move_speed
+	weight = stats.weight
+
+	base_moveset = DataLoader.load_moveset(stats.base_moveset_path)
+	current_moveset = base_moveset
+
+	if dodge_component != null:
+		dodge_component.dodge_started.connect(_on_dodge_started)
+		dodge_component.dodge_finished.connect(_on_dodge_finished)
+		dodge_component.planted_evade_succeeded.connect(_on_planted_evade_reward)
+
+	if env_component != null:
+		env_component.weapon_equipped.connect(_on_weapon_equipped)
+		env_component.weapon_broken.connect(_on_weapon_broken)
+		env_component.vault_started.connect(_on_vault_started)
+		env_component.vault_finished.connect(_on_vault_finished)
+
+	_last_damage_status = get_damage_status()
+	_reset_body_integrity()
+	_strike_query_sphere = SphereShape3D.new()
+	_strike_query_sphere.radius = 0.165
+	hp_changed.emit(current_hp, max_hp)
+	stamina_changed.emit(current_stamina, max_stamina)
+	structure_changed.emit(current_structure, max_structure)
+	damage_status_changed.emit(_last_damage_status)
+	moveset_changed.emit(current_moveset)
+
+
+func _physics_process(delta: float) -> void:
+	if current_state == CombatEnums.CombatState.DEAD:
+		return
+
+	if _recent_damage_timer > 0.0:
+		_recent_damage_timer = maxf(0.0, _recent_damage_timer - delta)
+	if _critical_parry_guard_timer > 0.0:
+		_critical_parry_guard_timer -= delta
+		if _critical_parry_guard_timer <= 0.0 and current_state == CombatEnums.CombatState.GUARDING and current_structure <= 0.0:
+			_set_state(CombatEnums.CombatState.STRUCTURE_BROKEN)
+			_state_timer = maxf(_state_timer, 1.4)
+
+	# Procesar input buffer de ataque para encadenar combos fluidos sin perder clics
+	if _buffered_attack_timer > 0.0:
+		_buffered_attack_timer -= delta
+		if _buffered_attack_kind != 0 and can_attack():
+			var kind: int = _buffered_attack_kind
+			var bdir: Vector3 = _buffered_attack_dir
+			_buffered_attack_kind = 0
+			_buffered_attack_timer = 0.0
+			if kind == 1:
+				request_light_attack(bdir)
+			elif kind == 2:
+				request_heavy_attack(bdir)
+		elif _buffered_attack_timer <= 0.0:
+			_buffered_attack_kind = 0
+
+	# Regeneración gradual de Postura tras un periodo sin recibir impactos
+	if _structure_regen_delay_timer > 0.0:
+		_structure_regen_delay_timer = maxf(0.0, _structure_regen_delay_timer - delta)
+	elif current_state != CombatEnums.CombatState.STRUCTURE_BROKEN and current_structure < max_structure:
+		var regen_rate: float = stats.structure_regen_rate if stats != null else 10.0
+		_set_structure(current_structure + regen_rate * delta)
+
+	# Regeneración realista de Estamina (se pausa al atacar, bloquear o ejecutar llave)
+	if _stamina_regen_delay_timer > 0.0:
+		_stamina_regen_delay_timer = maxf(0.0, _stamina_regen_delay_timer - delta)
+	elif current_stamina < max_stamina and current_state in [
+		CombatEnums.CombatState.IDLE,
+		CombatEnums.CombatState.MOVING,
+		CombatEnums.CombatState.PLANTED_SLIP,
+		CombatEnums.CombatState.STUNNED,
+	]:
+		var stam_rate: float = stats.stamina_regen_rate if stats != null else 24.0
+		if current_state == CombatEnums.CombatState.MOVING:
+			stam_rate *= 0.72
+		elif current_state == CombatEnums.CombatState.PLANTED_SLIP:
+			stam_rate *= 0.45
+		elif current_state == CombatEnums.CombatState.STUNNED:
+			stam_rate *= 0.35
+		# Si el torso está castigado, cuesta más recuperar el aliento (regeneración de estamina más lenta)
+		var torso_ratio: float = get_body_part_ratio(CombatEnums.BodyPart.TORSO)
+		if torso_ratio < 0.70:
+			stam_rate *= lerpf(0.58, 1.0, torso_ratio / 0.70)
+		# Si está muy dañado, recupera estamina un poco más lento
+		if get_damage_status() == CombatEnums.DamageStatus.CRITICAL:
+			stam_rate *= 0.75
+		_set_stamina(current_stamina + stam_rate * delta)
+
+	# Reinicio del índice de combo si pasa demasiado tiempo entre golpes
+	if _combo_reset_timer > 0.0:
+		_combo_reset_timer -= delta
+		if _combo_reset_timer <= 0.0:
+			_combo_step_light = 0
+			_combo_step_heavy = 0
+			_last_attack_id = &""
+			_last_anim_state = &""
+			_last_strike_hand = 0
+
+	# Gestión de knockback físico y detección de impacto contra puertas (`env_door`), paredes (`env_wall`), props y otros cuerpos
+	if _knockback_velocity.length_squared() > 0.04 and owner_body != null:
+		owner_body.velocity.x = _knockback_velocity.x
+		owner_body.velocity.z = _knockback_velocity.z
+		owner_body.move_and_slide()
+		if not _wall_slam_checked and env_component != null:
+			var kb_spd: float = _knockback_velocity.length()
+			var slam_info: Dictionary = env_component.check_knockback_environment_collision(kb_spd, _knockback_velocity.normalized())
+			if bool(slam_info.get("hit", false)):
+				_wall_slam_checked = true
+				_apply_wall_slam_bonus(
+					float(slam_info.get("hp_bonus", 10.0)),
+					float(slam_info.get("structure_bonus", 25.0)),
+					bool(slam_info.get("hard_slam", true))
+				)
+		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 28.0 * delta)
+	elif owner_body != null and env_component != null and not _wall_slam_checked and current_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.STRUCTURE_BROKEN]:
+		# Incluso al tambalearse desbalanceado tras un golpe, si choca contra pared/puerta/mueble cercano sufre golpe ambiental
+		var drift_spd: float = Vector2(owner_body.velocity.x, owner_body.velocity.z).length()
+		if drift_spd >= 1.15:
+			var drift_dir: Vector3 = Vector3(owner_body.velocity.x, 0.0, owner_body.velocity.z).normalized()
+			var bump_info: Dictionary = env_component.check_knockback_environment_collision(drift_spd, drift_dir)
+			if bool(bump_info.get("hit", false)):
+				_wall_slam_checked = true
+				_apply_wall_slam_bonus(
+					float(bump_info.get("hp_bonus", 5.0)),
+					float(bump_info.get("structure_bonus", 18.0)),
+					false
+				)
+
+	# Máquina de estados de fases de ataque y recuperación
+	if current_state == CombatEnums.CombatState.ACTIVE:
+		_poll_physical_strike_contact()
+	if _state_timer > 0.0:
+		_state_timer -= delta
+		_process_timed_state()
+
+
+func is_alive() -> bool:
+	return current_state != CombatEnums.CombatState.DEAD
+
+
+func can_move() -> bool:
+	return current_state in [
+		CombatEnums.CombatState.IDLE,
+		CombatEnums.CombatState.MOVING,
+		CombatEnums.CombatState.GUARDING,
+		CombatEnums.CombatState.PLANTED_SLIP,
+	]
+
+
+func set_planted_slip_state(active: bool) -> void:
+	if not is_alive():
+		return
+	if active:
+		if current_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING]:
+			_set_state(CombatEnums.CombatState.PLANTED_SLIP)
+	else:
+		if current_state == CombatEnums.CombatState.PLANTED_SLIP:
+			_set_state(CombatEnums.CombatState.IDLE)
+
+
+func has_stamina(amount: float) -> bool:
+	return current_stamina >= amount
+
+
+func consume_stamina(amount: float) -> bool:
+	if current_stamina < amount:
+		return false
+	_set_stamina(current_stamina - amount)
+	_stamina_regen_delay_timer = stats.stamina_regen_delay if stats != null else 0.85
+	return true
+
+
+func drain_stamina(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	_set_stamina(current_stamina - amount)
+	_stamina_regen_delay_timer = maxf(_stamina_regen_delay_timer, 0.35)
+
+
+func get_stamina_ratio() -> float:
+	return clampf(current_stamina / maxf(1.0, max_stamina), 0.0, 1.0)
+
+
+## Potencia de golpe dinámica según Estamina y resistencia real del brazo/pierna con el que golpeas.
+## Un brazo golpeado pega notablemente más suave (hasta 0.46x de potencia).
+func get_strike_power_multiplier(hand_socket: StringName = &"hand_r") -> float:
+	var sr: float = get_stamina_ratio()
+	var base_mult: float = 1.0
+	if sr >= 0.55:
+		base_mult = lerpf(1.04, 1.16, (sr - 0.55) / 0.45)
+	elif sr >= 0.25:
+		base_mult = lerpf(0.80, 1.04, (sr - 0.25) / 0.30)
+	else:
+		base_mult = lerpf(0.52, 0.80, sr / 0.25)
+
+	if hand_socket == &"foot_l" or hand_socket == &"foot_r":
+		var leg_r: float = get_body_part_ratio(CombatEnums.BodyPart.LEGS)
+		if leg_r < 0.75:
+			base_mult *= lerpf(0.54, 1.0, leg_r / 0.75)
+		return base_mult
+
+	var arm_part: CombatEnums.BodyPart = CombatEnums.BodyPart.LEFT_ARM if hand_socket == &"hand_l" else CombatEnums.BodyPart.RIGHT_ARM
+	var arm_ratio: float = get_body_part_ratio(arm_part)
+	if arm_ratio < 0.75:
+		base_mult *= lerpf(0.46, 1.0, arm_ratio / 0.75)
+	return base_mult
+
+
+## Factor de lentitud al atacar con un brazo (o pierna) muy golpeado: sale más pesado y menos explosivo.
+func get_limb_startup_multiplier(hand_socket: StringName = &"hand_r") -> float:
+	if hand_socket == &"foot_l" or hand_socket == &"foot_r":
+		var leg_r: float = get_body_part_ratio(CombatEnums.BodyPart.LEGS)
+		return lerpf(1.26, 1.0, clampf(leg_r / 0.75, 0.0, 1.0))
+	var arm_part: CombatEnums.BodyPart = CombatEnums.BodyPart.LEFT_ARM if hand_socket == &"hand_l" else CombatEnums.BodyPart.RIGHT_ARM
+	var arm_r: float = get_body_part_ratio(arm_part)
+	return lerpf(1.24, 1.0, clampf(arm_r / 0.75, 0.0, 1.0))
+
+
+func get_body_part_ratio(part: CombatEnums.BodyPart) -> float:
+	return clampf(float(body_integrity.get(part, 100.0)) / 100.0, 0.0, 1.0)
+
+
+func get_leg_speed_multiplier() -> float:
+	var leg_r: float = get_body_part_ratio(CombatEnums.BodyPart.LEGS)
+	if leg_r >= 0.75:
+		return 1.0
+	return lerpf(0.56, 1.0, leg_r / 0.75)
+
+
+func _reset_body_integrity() -> void:
+	for p: CombatEnums.BodyPart in [
+		CombatEnums.BodyPart.HEAD,
+		CombatEnums.BodyPart.TORSO,
+		CombatEnums.BodyPart.BACK,
+		CombatEnums.BodyPart.LEFT_ARM,
+		CombatEnums.BodyPart.RIGHT_ARM,
+		CombatEnums.BodyPart.LEGS,
+	]:
+		body_integrity[p] = 100.0
+		body_part_damaged.emit(p, 100.0, 100.0, Vector3.ZERO)
+
+
+func _damage_body_part(part: CombatEnums.BodyPart, amount: float, impact_pos: Vector3) -> void:
+	if amount <= 0.0:
+		return
+	var cur: float = float(body_integrity.get(part, 100.0))
+	var next_v: float = clampf(cur - amount, 0.0, 100.0)
+	body_integrity[part] = next_v
+	body_part_damaged.emit(part, next_v, 100.0, impact_pos)
+
+
+## Factor de potencia para contraataques `[ E ]`:
+## alto cuando estás fresco y entero (-> Incapacitación); cae si estás cansado, herido o recién golpeado.
+func get_counter_power_factor() -> float:
+	var sr: float = get_stamina_ratio()
+	var hr: float = clampf(current_hp / maxf(1.0, max_hp), 0.0, 1.0)
+	var br: float = clampf(current_structure / maxf(1.0, max_structure), 0.0, 1.0)
+	var factor: float = 0.55 + sr * 0.34 + hr * 0.14 + br * 0.12
+	if sr < 0.28:
+		factor -= 0.28
+	if hr < 0.32:
+		factor -= 0.20
+	if _recent_damage_timer > 0.0:
+		factor -= 0.34
+	return clampf(factor, 0.30, 1.20)
+
+
+func get_counter_weakness_reason() -> String:
+	if _recent_damage_timer > 0.0:
+		return "ATURDIDO"
+	if get_stamina_ratio() < 0.28:
+		return "CANSADO"
+	if (current_hp / maxf(1.0, max_hp)) < 0.32:
+		return "MUY HERIDO"
+	return ""
+
+
+func restore_stamina(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	_set_stamina(current_stamina + amount)
+
+
+func get_damage_status() -> CombatEnums.DamageStatus:
+	if current_state in [
+		CombatEnums.CombatState.DEAD,
+		CombatEnums.CombatState.KNOCKED_DOWN,
+		CombatEnums.CombatState.STRUCTURE_BROKEN,
+	] or current_hp <= 0.0:
+		return CombatEnums.DamageStatus.INCAPACITATED
+	var hp_ratio: float = current_hp / maxf(1.0, max_hp)
+	if hp_ratio >= 0.80:
+		return CombatEnums.DamageStatus.INTACT
+	if hp_ratio >= 0.55:
+		return CombatEnums.DamageStatus.BRUISED
+	if hp_ratio >= 0.30:
+		return CombatEnums.DamageStatus.DAMAGED
+	return CombatEnums.DamageStatus.CRITICAL
+
+
+## Permite retroceder tambaleándose durante la fase de recuperación del stun o (en el jugador) sin equilibrio.
+func can_stagger_move() -> bool:
+	if current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+		return target_group == &"enemies"
+	if current_state != CombatEnums.CombatState.STUNNED:
+		return false
+	return _state_timer <= maxf(0.14, _stun_total_duration * 0.68)
+
+
+## True cuando el luchador perdió todo el equilibrio o está tambaleando en situación crítica.
+func is_in_critical_balance() -> bool:
+	if current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+		return true
+	if current_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.WALL_SLAMMED]:
+		return current_structure <= max_structure * 0.22
+	return false
+
+
+## Dispara una micro-oportunidad de reflejo (breve slow-mo orgánico) si un rival ataca mientras estás sin equilibrio.
+func notify_critical_incoming_opportunity() -> void:
+	if not is_alive() or target_group != &"enemies":
+		return
+	if current_state != CombatEnums.CombatState.STRUCTURE_BROKEN or _critical_slowmo_used:
+		return
+	_critical_slowmo_used = true
+	_trigger_counter_slowmo(0.58, 0.40)
+
+
+func find_stealth_takedown_candidate() -> Node3D:
+	if owner_body == null or not is_inside_tree():
+		return null
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return null
+	var best: Node3D = null
+	var best_dist: float = 2.2
+	for node: Node in tree.get_nodes_in_group(target_group):
+		if not (node is Node3D) or node == owner_body:
+			continue
+		if _is_node_boss(node):
+			continue
+		var cand: Node3D = node as Node3D
+		if not cand.has_method(&"get_threat_profile"):
+			continue
+		var prof_var: Variant = cand.call(&"get_threat_profile")
+		if not (prof_var is Dictionary):
+			continue
+		var prof: Dictionary = prof_var as Dictionary
+		if not bool(prof.get("alive", false)):
+			continue
+		if not bool(prof.get("is_unaware_for_stealth", false)):
+			continue
+		var dist: float = owner_body.global_position.distance_to(cand.global_position)
+		if dist <= best_dist:
+			best_dist = dist
+			best = cand
+	return best
+
+
+func try_stealth_takedown() -> bool:
+	if not is_alive() or not can_attack():
+		return false
+	var victim: Node3D = find_stealth_takedown_candidate()
+	if victim == null or _is_node_boss(victim):
+		return false
+
+	soft_lock_target = victim
+	_face_target_instantly(victim)
+	_perform_magnetic_lunge(victim, 0.95, 0.14)
+
+	_set_state(CombatEnums.CombatState.TAKEDOWN_ATTACKER)
+	_state_timer = 0.45
+	takedown_started.emit(owner_body, victim)
+
+	var victim_combat: CombatComponent = _get_combat_component(victim)
+	if victim_combat != null:
+		victim_combat.enter_takedown_victim_state(0.50)
+
+	get_tree().create_timer(0.28).timeout.connect(func() -> void:
+		if not is_alive() or not is_instance_valid(victim):
+			return
+		var silent_ko: AttackData = AttackData.new()
+		silent_ko.attack_id = &"stealth_silent_ko"
+		silent_ko.display_name = "Noqueo Sigiloso"
+		silent_ko.attack_type = CombatEnums.AttackType.TAKEDOWN
+		silent_ko.attack_height = CombatEnums.AttackHeight.HIGH
+		silent_ko.hp_damage = 999.0
+		silent_ko.structure_damage = 100.0
+		silent_ko.guard_break = true
+		silent_ko.knockback_force = 2.2
+		var dir: Vector3 = (victim.global_position - owner_body.global_position).normalized()
+		if victim.has_method(&"receive_hit"):
+			victim.call(&"receive_hit", owner_body, silent_ko, dir)
+		camera_impact_impulse.emit(0.45)
+		stealth_takedown_executed.emit(owner_body, victim)
+		takedown_finished.emit(owner_body, victim)
+	)
+	return true
+
+
+func can_attack() -> bool:
+	if current_state in [
+		CombatEnums.CombatState.IDLE,
+		CombatEnums.CombatState.MOVING,
+		CombatEnums.CombatState.GUARDING,
+		CombatEnums.CombatState.PLANTED_SLIP,
+	]:
+		return true
+	# Fluidez Arkham/Sifu: encadenar muy fluido durante la recuperación (hasta 78% del recovery)
+	if current_state == CombatEnums.CombatState.RECOVERY and active_attack != null:
+		return _state_timer <= active_attack.recovery_time * 0.78
+	# Permitir conectar golpe fluido saliendo de los últimos instantes del paso rápido de combate
+	if current_state == CombatEnums.CombatState.DODGING and _state_timer <= 0.075:
+		return true
+	return false
+
+
+func can_cancel_into_defense() -> bool:
+	if current_state in [
+		CombatEnums.CombatState.IDLE,
+		CombatEnums.CombatState.MOVING,
+		CombatEnums.CombatState.GUARDING,
+		CombatEnums.CombatState.PLANTED_SLIP,
+	]:
+		return true
+	if current_state in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.RECOVERY]:
+		return active_attack != null and active_attack.cancellable_to_defense
+	return false
+
+
+func is_guarding() -> bool:
+	return current_state in [
+		CombatEnums.CombatState.GUARDING,
+		CombatEnums.CombatState.PLANTED_SLIP,
+	]
+
+
+func set_guarding(active: bool, is_fresh_press: bool = false) -> void:
+	if not is_alive():
+		return
+	if active:
+		if current_state == CombatEnums.CombatState.GUARDING:
+			return
+		# En situación crítica sin equilibrio: SOLO se permite levantar un Parry reactivo justo al llegar un ataque
+		if is_in_critical_balance():
+			if not is_fresh_press or dodge_component == null or not dodge_component.has_active_incoming_threat():
+				return
+			_cancel_active_attack()
+			_guard_pressed_at_msec = Time.get_ticks_msec()
+			_critical_parry_guard_timer = 0.30
+			_set_state(CombatEnums.CombatState.GUARDING)
+			return
+		if not can_cancel_into_defense():
+			return
+		_cancel_active_attack()
+		_guard_pressed_at_msec = Time.get_ticks_msec()
+		_critical_parry_guard_timer = 0.0
+		_set_state(CombatEnums.CombatState.GUARDING)
+	else:
+		if current_state == CombatEnums.CombatState.GUARDING and _critical_parry_guard_timer <= 0.0:
+			_set_state(CombatEnums.CombatState.IDLE)
+
+
+## Activa o refresca la ventana exacta de Parry perfecto para la IA del Jefe justo antes del impacto.
+func arm_ai_parry() -> bool:
+	if not is_alive():
+		return false
+	if current_state != CombatEnums.CombatState.GUARDING and not can_cancel_into_defense():
+		return false
+	_cancel_active_attack()
+	_guard_pressed_at_msec = Time.get_ticks_msec()
+	_critical_parry_guard_timer = 0.0
+	_set_state(CombatEnums.CombatState.GUARDING)
+	return true
+
+
+func request_light_attack(input_dir_world: Vector3) -> bool:
+	if not is_alive() or current_moveset == null:
+		return false
+
+	# Prioridad: si hay ventana de contraataque abierta tras Esquive limpio o Bloqueo de golpe suave del Boss
+	if dodge_component != null and dodge_component.counter_ready:
+		var counter_info: Dictionary = dodge_component.consume_counter_window()
+		var counter_target_node: Node3D = counter_info.get("target", null) as Node3D
+		# Si el objetivo es un Jefe EN BUEN ESTADO, no se permite contraataque: ejecuta golpe normal limpio tras esquivar
+		if not _is_healthy_boss(counter_target_node):
+			if not consume_stamina(light_attack_stamina_cost * 0.75):
+				if dodge_component != null:
+					dodge_component.show_counter_feedback_failure("¡SIN ESTAMINA!")
+				return false
+			var maneuver: CombatEnums.DodgeManeuver = counter_info.get("maneuver", CombatEnums.DodgeManeuver.NONE) as CombatEnums.DodgeManeuver
+			var counter_atk: AttackData = current_moveset.get_counter_attack(maneuver)
+			if target_group == &"enemies":
+				_trigger_counter_slowmo(0.42, minf(counter_slowmo_duration, 0.46))
+			return _begin_attack(counter_atk, input_dir_world, counter_target_node)
+
+	if not can_attack():
+		# Encolar el golpe (input buffer) si estamos en medio de un golpe, esquive o contraataque para fluidez total
+		if current_state in [CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.RECOVERY, CombatEnums.CombatState.COUNTERING, CombatEnums.CombatState.DODGING]:
+			_buffered_attack_kind = 1
+			_buffered_attack_dir = input_dir_world
+			_buffered_attack_timer = 0.25
+		return false
+
+	# Los golpes ligeros SIEMPRE salen incluso con poca estamina (solo salen más cansados/débiles)
+	if current_stamina >= light_attack_stamina_cost:
+		consume_stamina(light_attack_stamina_cost)
+	else:
+		drain_stamina(current_stamina)
+
+	var base_atk: AttackData = current_moveset.get_light_attack(_combo_step_light)
+	var target_preview: Node3D = find_soft_lock_target(input_dir_world, base_atk.magnet_range)
+	var final_atk: AttackData = _resolve_situational_attack(false, target_preview, base_atk)
+	_combo_step_light += 1
+	_combo_reset_timer = current_moveset.combo_reset_time
+	return _begin_attack(final_atk, input_dir_world, target_preview)
+
+
+func request_heavy_attack(input_dir_world: Vector3) -> bool:
+	if not is_alive() or current_moveset == null:
+		return false
+	if not can_attack():
+		if current_state in [CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.RECOVERY, CombatEnums.CombatState.COUNTERING, CombatEnums.CombatState.DODGING]:
+			_buffered_attack_kind = 2
+			_buffered_attack_dir = input_dir_world
+			_buffered_attack_timer = 0.25
+		return false
+
+	if not consume_stamina(heavy_attack_stamina_cost):
+		if dodge_component != null and target_group == &"enemies":
+			dodge_component.show_counter_feedback_failure("¡SIN ESTAMINA PARA PESADO!")
+		return false
+
+	var base_atk: AttackData = current_moveset.get_heavy_attack(_combo_step_heavy)
+	var target_preview: Node3D = find_soft_lock_target(input_dir_world, base_atk.magnet_range)
+	var final_atk: AttackData = _resolve_situational_attack(true, target_preview, base_atk)
+	_combo_step_heavy += 1
+	_combo_reset_timer = current_moveset.combo_reset_time
+	return _begin_attack(final_atk, input_dir_world, target_preview)
+
+
+func request_custom_attack(attack_data: AttackData, input_dir_world: Vector3, forced_target: Node3D = null) -> bool:
+	if not is_alive() or attack_data == null or not can_attack():
+		return false
+	return _begin_attack(attack_data, input_dir_world, forced_target)
+
+
+func request_dodge(input_dir_world: Vector3) -> CombatEnums.DodgeManeuver:
+	if not is_alive() or dodge_component == null:
+		return CombatEnums.DodgeManeuver.NONE
+	if not can_cancel_into_defense():
+		return CombatEnums.DodgeManeuver.NONE
+	_cancel_active_attack()
+	return dodge_component.request_dodge(input_dir_world)
+
+
+func request_duck() -> CombatEnums.DodgeManeuver:
+	if not is_alive() or dodge_component == null:
+		return CombatEnums.DodgeManeuver.NONE
+	if not can_cancel_into_defense():
+		return CombatEnums.DodgeManeuver.NONE
+	_cancel_active_attack()
+	return dodge_component.request_duck()
+
+
+## Toque único de `[ESPACIO]`: finta rápida al aire, esquive situacional automático o
+## ESQUIVE CRÍTICO DE RECUPERACIÓN cuando estás sin equilibrio y viene un ataque entrante.
+func request_smart_tap_dodge(wasd_input: Vector2) -> bool:
+	if not is_alive() or dodge_component == null:
+		return false
+
+	# RUTA DE SUPERVIVENCIA CRÍTICA (sin equilibrio):
+	# SOLO permite esquivar si realmente viene un ataque/proyectil (no se puede spamear al vacío para cancelar el stun).
+	if is_in_critical_balance():
+		if not dodge_component.has_active_incoming_threat():
+			return false
+		_cancel_active_attack()
+		_critical_parry_guard_timer = 0.0
+		_critical_slowmo_used = false
+		_is_critical_recovery_dodge = true
+		var crit_res: Dictionary = dodge_component.perform_smart_tap_dodge(wasd_input, false, false, true)
+		var crit_dur: float = float(crit_res.get("duration", 0.42))
+		var crit_maneuver: CombatEnums.DodgeManeuver = crit_res.get("maneuver", CombatEnums.DodgeManeuver.SLIP_RIGHT) as CombatEnums.DodgeManeuver
+		var crit_actor: Node3D = crit_res.get("threat_actor", null) as Node3D
+		_set_state(CombatEnums.CombatState.DODGING)
+		_state_timer = crit_dur
+		# Recompensa inicial de apoyo al acomodar el cuerpo; el grueso del equilibrio se recupera al evadir físicamente el golpe
+		if bool(crit_res.get("was_projectile", false)):
+			_set_structure(current_structure + max_structure * 0.36)
+			restore_stamina(18.0)
+			_is_critical_recovery_dodge = false
+			if target_group == &"enemies":
+				_trigger_counter_slowmo(0.46, 0.30)
+		else:
+			_set_structure(maxf(current_structure, max_structure * 0.14))
+		if owner_body != null:
+			SoundManager.play_sfx_3d(&"whoosh_light", owner_body.global_position + Vector3(0.0, 1.35, 0.0), 1.0, 1.12, 90)
+		critical_recovery_evade.emit(crit_maneuver, crit_actor)
+		return true
+
+	if current_state in [
+		CombatEnums.CombatState.DODGING,
+		CombatEnums.CombatState.COUNTERING,
+		CombatEnums.CombatState.STUNNED,
+		CombatEnums.CombatState.KNOCKED_DOWN,
+		CombatEnums.CombatState.STRUCTURE_BROKEN,
+		CombatEnums.CombatState.WALL_SLAMMED,
+		CombatEnums.CombatState.TAKEDOWN_ATTACKER,
+		CombatEnums.CombatState.TAKEDOWN_VICTIM,
+		CombatEnums.CombatState.GRAPPLED_VICTIM,
+		CombatEnums.CombatState.DEAD,
+	]:
+		return false
+
+	# Permitir cancelar incluso en medio de un golpe para esquivar un jab/cross a tiempo hacia un costado
+	var was_mid_attack: bool = current_state in [
+		CombatEnums.CombatState.STARTUP,
+		CombatEnums.CombatState.ACTIVE,
+		CombatEnums.CombatState.RECOVERY,
+	]
+	if was_mid_attack and active_attack != null and active_attack.attack_type == CombatEnums.AttackType.HEAVY and current_state == CombatEnums.CombatState.ACTIVE:
+		return false
+
+	if not has_stamina(3.5):
+		return false
+
+	var is_advancing: bool = false
+	if owner_body != null and visual_root != null:
+		var local_v: Vector3 = visual_root.global_transform.basis.inverse() * owner_body.velocity
+		is_advancing = local_v.z < -0.55
+
+	_cancel_active_attack()
+	_is_critical_recovery_dodge = false
+	var res: Dictionary = dodge_component.perform_smart_tap_dodge(wasd_input, was_mid_attack, is_advancing, false)
+	var dur: float = float(res.get("duration", 0.25))
+	var had_threat: bool = bool(res.get("had_threat", false))
+
+	drain_stamina(5.0 if had_threat else 3.5)
+	_set_state(CombatEnums.CombatState.DODGING)
+	_state_timer = dur
+	return true
+
+
+## Paso explosivo 360° de combate al pulsar `[Shift]` una sola vez:
+## Mantiene la guardia y la orientación hacia el objetivo mientras esquiva rápidamente hacia cualquier dirección.
+func request_combat_dash(local_dir_2d: Vector2, dash_duration: float = 0.24) -> bool:
+	if not is_alive() or dodge_component == null:
+		return false
+
+	# Ruta crítica (sin equilibrio): permite escapar con paso rápido solo si hay un ataque/proyectil entrante real
+	if is_in_critical_balance():
+		if not dodge_component.has_active_incoming_threat():
+			return false
+		_cancel_active_attack()
+		_critical_parry_guard_timer = 0.0
+		_critical_slowmo_used = false
+		_is_critical_recovery_dodge = true
+		var crit_res: Dictionary = dodge_component.perform_combat_step_dash(local_dir_2d, dash_duration, true)
+		var crit_dur: float = float(crit_res.get("duration", dash_duration))
+		var crit_maneuver: CombatEnums.DodgeManeuver = crit_res.get("maneuver", CombatEnums.DodgeManeuver.STEP_BACK) as CombatEnums.DodgeManeuver
+		var crit_actor: Node3D = crit_res.get("threat_actor", null) as Node3D
+		_set_state(CombatEnums.CombatState.DODGING)
+		_state_timer = crit_dur
+		if bool(crit_res.get("was_projectile", false)):
+			_set_structure(current_structure + max_structure * 0.36)
+			restore_stamina(18.0)
+			_is_critical_recovery_dodge = false
+			if target_group == &"enemies":
+				_trigger_counter_slowmo(0.46, 0.30)
+		else:
+			_set_structure(maxf(current_structure, max_structure * 0.14))
+		if owner_body != null:
+			SoundManager.play_sfx_3d(&"whoosh_light", owner_body.global_position + Vector3(0.0, 1.35, 0.0), 1.0, 1.14, 90)
+		critical_recovery_evade.emit(crit_maneuver, crit_actor)
+		return true
+
+	if current_state in [
+		CombatEnums.CombatState.DODGING,
+		CombatEnums.CombatState.COUNTERING,
+		CombatEnums.CombatState.STUNNED,
+		CombatEnums.CombatState.KNOCKED_DOWN,
+		CombatEnums.CombatState.STRUCTURE_BROKEN,
+		CombatEnums.CombatState.WALL_SLAMMED,
+		CombatEnums.CombatState.TAKEDOWN_ATTACKER,
+		CombatEnums.CombatState.TAKEDOWN_VICTIM,
+		CombatEnums.CombatState.GRAPPLED_VICTIM,
+		CombatEnums.CombatState.DEAD,
+	]:
+		return false
+
+	var was_mid_attack: bool = current_state in [
+		CombatEnums.CombatState.STARTUP,
+		CombatEnums.CombatState.ACTIVE,
+		CombatEnums.CombatState.RECOVERY,
+	]
+	if was_mid_attack and active_attack != null and active_attack.attack_type == CombatEnums.AttackType.HEAVY and current_state == CombatEnums.CombatState.ACTIVE:
+		return false
+
+	if not has_stamina(6.0):
+		return false
+
+	_cancel_active_attack()
+	_is_critical_recovery_dodge = false
+	var res: Dictionary = dodge_component.perform_combat_step_dash(local_dir_2d, dash_duration, false)
+	var dur: float = float(res.get("duration", dash_duration))
+	var had_threat: bool = bool(res.get("had_threat", false))
+
+	drain_stamina(7.5 if had_threat else 6.5)
+	_set_state(CombatEnums.CombatState.DODGING)
+	_state_timer = dur
+	return true
+
+
+func try_parry_incoming() -> bool:
+	return try_arkham_counter()
+
+
+## Contraataque táctico de LLAVE / AGARRE DE BRAZO en 3 fases fluidas al pulsar `[ E ]` en ventana activa:
+## Fase 0 (0.00s): Atrapa el antebrazo/muñeca del golpe entrante.
+## Fase 1 (0.17s): Aplica torsión / palanca al brazo forzando al rival a doblarse (`GRAPPLED_VICTIM`).
+## Fase 2 (0.36s): Resuelve la llave (empuje/separación + stun breve, o incapacitación solo si ya estaba muy dañado).
+## Consume Estamina y penaliza spamear `[ E ]` al vacío.
+func try_arkham_counter() -> bool:
+	if not is_alive() or dodge_component == null:
+		return false
+	if current_state in [
+		CombatEnums.CombatState.COUNTERING,
+		CombatEnums.CombatState.COUNTER_WHIFF,
+		CombatEnums.CombatState.GRAPPLED_VICTIM,
+		CombatEnums.CombatState.STUNNED,
+		CombatEnums.CombatState.KNOCKED_DOWN,
+		CombatEnums.CombatState.STRUCTURE_BROKEN,
+		CombatEnums.CombatState.WALL_SLAMMED,
+		CombatEnums.CombatState.TAKEDOWN_ATTACKER,
+		CombatEnums.CombatState.TAKEDOWN_VICTIM,
+		CombatEnums.CombatState.DEAD,
+	]:
+		return false
+
+	# Si acaba de bloquear un golpe suave de un Jefe con poco equilibrio -> [E] ejecuta contraataque directo
+	var block_opp: Dictionary = dodge_component.consume_block_counter_opportunity()
+	if not block_opp.is_empty():
+		var blk_attacker: Node3D = block_opp.get("attacker", null) as Node3D
+		var blk_plan: Dictionary = block_opp.get("plan", {}) as Dictionary
+		if blk_attacker != null and is_instance_valid(blk_attacker) and not blk_plan.is_empty():
+			if not has_stamina(counter_lock_stamina_cost * 0.75):
+				dodge_component.show_counter_feedback_failure("¡SIN ESTAMINA!")
+				return true
+			return _execute_arkham_counter_on(blk_attacker, blk_plan)
+
+	if not dodge_component.has_active_incoming_threat():
+		return false
+
+	# Los ataques de un Jefe en buen estado (y patadas) NO se pueden contraatacar con [E]: solo esquivar [ESPACIO]
+	if dodge_component.is_most_urgent_threat_uncounterable():
+		dodge_component.show_counter_feedback_failure("¡SOLO ESQUIVAR!")
+		return true
+
+	# Prioridad: si viene un objeto/arma lanzado en el aire, `[E]` lo esquiva limpiamente antes de que llegue (0 daño)
+	var proj_evade: Dictionary = dodge_component.try_evade_incoming_projectile()
+	if not proj_evade.is_empty():
+		_cancel_active_attack()
+		_set_state(CombatEnums.CombatState.DODGING)
+		_state_timer = 0.34
+		restore_stamina(10.0)
+		_set_structure(current_structure + max_structure * 0.14)
+		if target_group == &"enemies":
+			_trigger_counter_slowmo(0.55, 0.28)
+		return true
+
+	if not has_stamina(counter_lock_stamina_cost * 0.85):
+		dodge_component.show_counter_feedback_failure("¡SIN ESTAMINA!")
+		return true
+
+	var opportunity: Dictionary = dodge_component.consume_arkham_counter_opportunity()
+	if opportunity.is_empty():
+		return false
+
+	var attacker: Node3D = opportunity.get("attacker", null) as Node3D
+	var plan: Dictionary = opportunity.get("plan", {}) as Dictionary
+	if attacker == null or not is_instance_valid(attacker) or plan.is_empty():
+		return false
+
+	# Doble garantía: un Jefe en buen estado jamás puede ser contraatacado con [E]
+	if _is_healthy_boss(attacker):
+		dodge_component.show_counter_feedback_failure("¡SOLO ESQUIVAR!")
+		return true
+
+	# Si el Jefe ya se adaptó a que spameas contraataques [E], puede ROMPER tu agarre y devolverte una patada/golpe
+	if attacker is EnemyAIController and (attacker as EnemyAIController).try_break_player_counter(owner_body):
+		drain_stamina(counter_lock_stamina_cost * 0.75)
+		_set_structure(current_structure - 14.0)
+		_cancel_active_attack()
+		_set_state(CombatEnums.CombatState.STUNNED)
+		_stun_total_duration = 0.42
+		_state_timer = 0.42
+		if owner_body != null:
+			var push_back: Vector3 = owner_body.global_position - attacker.global_position
+			push_back.y = 0.0
+			_knockback_velocity = (push_back.normalized() if push_back.length_squared() > 0.01 else -_get_forward_dir()) * 3.2
+			SoundManager.play_sfx_3d(&"block_impact", owner_body.global_position + Vector3(0.0, 1.32, 0.0), 2.5, 0.90, 80)
+		dodge_component.show_counter_feedback_failure("¡CONTRA ROTA!")
+		camera_impact_impulse.emit(0.42)
+		return true
+
+	return _execute_arkham_counter_on(attacker, plan)
+
+
+func _execute_arkham_counter_on(attacker: Node3D, plan: Dictionary) -> bool:
+
+	# Consumir estamina por ejecutar la llave de brazo
+	drain_stamina(counter_lock_stamina_cost)
+	_stamina_regen_delay_timer = (stats.stamina_regen_delay if stats != null else 0.85) + 0.30
+
+	# Cancelar cualquier ataque propio en curso para atrapar el brazo con fluidez
+	_cancel_active_attack()
+	soft_lock_target = attacker
+	_face_target_instantly(attacker)
+
+	var style: CombatEnums.CounterStyle = plan.get("style", CombatEnums.CounterStyle.ARM_TRAP_TAKEDOWN) as CombatEnums.CounterStyle
+	var is_ko: bool = bool(plan.get("is_ko_finisher", false))
+	var total_lock_time: float = 0.58 if is_ko else 0.52
+
+	# Sincronizar al rival dentro de la llave (`GRAPPLED_VICTIM`)
+	var attacker_combat: CombatComponent = _get_combat_component(attacker)
+	if attacker_combat != null:
+		attacker_combat.enter_grappled_victim_phase(0, total_lock_time + 0.08, owner_body)
+
+	_set_state(CombatEnums.CombatState.COUNTERING)
+	_state_timer = total_lock_time
+	counter_choreography_phase.emit(style, 0)
+	arkham_counter_executed.emit(attacker, plan)
+	# Breve cámara lenta orgánica en tiempo real (~0.55s) para resaltar la reacción y llave del contraataque
+	if target_group == &"enemies":
+		_trigger_counter_slowmo(counter_slowmo_scale, 0.68 if is_ko else counter_slowmo_duration)
+
+	# Paso natural de cierre para sujetar el brazo del rival a distancia real de agarre (1.02m)
+	_perform_magnetic_lunge(attacker, 1.02, 0.14)
+
+	# Fase 1 (0.17s): Torsión de muñeca/codo — ambos cuerpos se tuercen sincronizados
+	get_tree().create_timer(0.17).timeout.connect(func() -> void:
+		if not is_alive() or current_state != CombatEnums.CombatState.COUNTERING or not is_instance_valid(attacker):
+			return
+		_face_target_instantly(attacker)
+		counter_choreography_phase.emit(style, 1)
+		if attacker_combat != null and attacker_combat.is_alive():
+			attacker_combat.advance_grappled_victim_phase(1)
+		camera_impact_impulse.emit(0.22)
+	)
+
+	# Fase 2 (0.36s): Resolución de la llave — empuje táctico / stun breve o incapacitación si estaba muy dañado
+	get_tree().create_timer(0.36).timeout.connect(func() -> void:
+		if not is_alive() or not is_instance_valid(attacker):
+			return
+		_face_target_instantly(attacker)
+		counter_choreography_phase.emit(style, 2)
+		if attacker_combat != null and attacker_combat.is_alive():
+			attacker_combat.advance_grappled_victim_phase(2)
+		_deliver_arkham_counter_impact(attacker, plan)
+	)
+	return true
+
+
+## Penaliza pulsar `[ E ]` sin amenaza activa en combate (evita el spam de contraataque).
+func trigger_counter_whiff() -> void:
+	if not is_alive():
+		return
+	if current_state not in [
+		CombatEnums.CombatState.IDLE,
+		CombatEnums.CombatState.MOVING,
+		CombatEnums.CombatState.GUARDING,
+		CombatEnums.CombatState.PLANTED_SLIP,
+	]:
+		return
+	drain_stamina(counter_whiff_stamina_cost)
+	_set_state(CombatEnums.CombatState.COUNTER_WHIFF)
+	_state_timer = 0.32
+	if dodge_component != null:
+		dodge_component.show_counter_feedback_failure("¡AGARRE AL VACÍO!")
+
+
+func enter_grappled_victim_phase(phase: int, duration: float, grappler: Node3D = null) -> void:
+	if not is_alive():
+		return
+	_cancel_active_attack()
+	if grappler != null and is_instance_valid(grappler):
+		_face_target_instantly(grappler)
+	_set_state(CombatEnums.CombatState.GRAPPLED_VICTIM)
+	_state_timer = duration
+	grapple_victim_phase_changed.emit(phase)
+
+
+func advance_grappled_victim_phase(phase: int) -> void:
+	if not is_alive() or current_state != CombatEnums.CombatState.GRAPPLED_VICTIM:
+		return
+	grapple_victim_phase_changed.emit(phase)
+
+
+func cancel_attack_by_counter(stagger_duration: float = 0.50) -> void:
+	if not is_alive():
+		return
+	_cancel_active_attack()
+	_set_state(CombatEnums.CombatState.STUNNED)
+	_stun_total_duration = stagger_duration
+	_state_timer = stagger_duration
+
+
+## Retroceso limpio cuando tu golpe es desviado por un Parry perfecto del rival.
+func apply_parry_recoil(stun_duration: float = 0.92, structure_loss: float = 28.0) -> void:
+	if not is_alive():
+		return
+	_cancel_active_attack()
+	_set_structure(current_structure - structure_loss)
+	if owner_body != null:
+		var back_dir: Vector3 = -_get_forward_dir()
+		_knockback_velocity = back_dir * 2.4
+		_wall_slam_checked = false
+	if current_structure <= 0.0:
+		_set_state(CombatEnums.CombatState.STRUCTURE_BROKEN)
+		_state_timer = structure_broken_duration
+		structure_broken.emit(owner_body)
+	else:
+		_set_state(CombatEnums.CombatState.STUNNED)
+		_stun_total_duration = stun_duration
+		_state_timer = stun_duration
+
+
+func apply_knockdown(duration: float = -1.0) -> void:
+	if not is_alive():
+		return
+	_cancel_active_attack()
+	_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
+	_state_timer = duration if duration > 0.0 else knockdown_duration
+
+
+func enter_evade_state(duration: float = 0.34) -> void:
+	if not is_alive():
+		return
+	_cancel_active_attack()
+	_set_state(CombatEnums.CombatState.DODGING)
+	_state_timer = clampf(duration, 0.20, 0.45)
+
+
+func _deliver_arkham_counter_impact(victim: Node3D, plan: Dictionary) -> void:
+	if owner_body == null or victim == null or not is_instance_valid(victim):
+		return
+
+	var counter_atk: AttackData = AttackData.new()
+	counter_atk.attack_id = &"arkham_counter_lock"
+	counter_atk.display_name = str(plan.get("title", "Llave de Brazo"))
+	counter_atk.attack_type = CombatEnums.AttackType.COUNTER
+	counter_atk.hp_damage = float(plan.get("hp_damage", 13.0))
+	counter_atk.structure_damage = float(plan.get("structure_damage", 32.0))
+	counter_atk.guard_break = true
+	counter_atk.is_ko_finisher = bool(plan.get("is_ko_finisher", false))
+	counter_atk.knockback_force = float(plan.get("knockback", 6.2))
+	counter_atk.hitstop_duration = 0.070 if bool(plan.get("is_ko_finisher", false)) else 0.038
+
+	var hit_zone: CombatEnums.HitZone = plan.get("hit_zone", CombatEnums.HitZone.BODY) as CombatEnums.HitZone
+	match hit_zone:
+		CombatEnums.HitZone.BODY:
+			counter_atk.attack_height = CombatEnums.AttackHeight.MID
+			counter_atk.animation_state = &"boxing_body_hook_l"
+		CombatEnums.HitZone.CHIN_UP:
+			counter_atk.attack_height = CombatEnums.AttackHeight.MID
+			counter_atk.animation_state = &"boxing_uppercut_r"
+		_:
+			counter_atk.attack_height = CombatEnums.AttackHeight.HIGH
+			counter_atk.animation_state = &"boxing_cross_r"
+
+	var style: CombatEnums.CounterStyle = plan.get("style", CombatEnums.CounterStyle.ARM_TRAP_TAKEDOWN) as CombatEnums.CounterStyle
+	if style == CombatEnums.CounterStyle.SLIP_LEFT_CHECK_HOOK:
+		counter_atk.attack_direction = CombatEnums.AttackDirection.LEFT
+	elif style == CombatEnums.CounterStyle.SLIP_RIGHT_PULL_CROSS:
+		counter_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+	else:
+		counter_atk.attack_direction = CombatEnums.AttackDirection.CENTER
+
+	var push_dir: Vector3 = victim.global_position - owner_body.global_position
+	push_dir.y = 0.0
+	if style == CombatEnums.CounterStyle.LEDGE_THROW_COUNTER:
+		var ledge_var: Variant = plan.get("ledge_node", null)
+		if ledge_var is Node3D and is_instance_valid(ledge_var):
+			var ledge: Node3D = ledge_var as Node3D
+			if ledge.has_meta(&"env_ledge_direction"):
+				var mdir: Variant = ledge.get_meta(&"env_ledge_direction")
+				if mdir is Vector3 and (mdir as Vector3).length_squared() > 0.01:
+					push_dir = (mdir as Vector3).normalized()
+	elif style == CombatEnums.CounterStyle.WALL_REDIRECT_SLAM:
+		var wall_dir_v: Variant = plan.get("wall_slam_dir", Vector3.ZERO)
+		if wall_dir_v is Vector3 and (wall_dir_v as Vector3).length_squared() > 0.01:
+			push_dir = (wall_dir_v as Vector3).normalized()
+	push_dir = push_dir.normalized() if push_dir.length_squared() > 0.001 else _get_forward_dir()
+
+	var lock_origin: Vector3 = _get_hitbox_origin(&"hand_r")
+	if victim.has_method(&"receive_hit"):
+		victim.call(&"receive_hit", owner_body, counter_atk, push_dir, lock_origin)
+
+	var v_combat: CombatComponent = _get_combat_component(victim)
+	if v_combat != null and v_combat.is_alive():
+		if bool(plan.get("causes_knockdown", false)):
+			v_combat.apply_knockdown(knockdown_duration)
+		elif v_combat.current_state != CombatEnums.CombatState.STRUCTURE_BROKEN:
+			var lock_stun: float = float(plan.get("stun_duration", 0.90))
+			v_combat.cancel_attack_by_counter(lock_stun)
+
+	# Recompensa de flujo por contraataque limpio: recupera estamina y equilibrio para seguir peleando fluido
+	restore_stamina(14.0)
+	_set_structure(current_structure + max_structure * 0.20)
+	camera_impact_impulse.emit(0.68 if bool(plan.get("is_ko_finisher", false)) else 0.40)
+	_trigger_hitstop(counter_atk.hitstop_duration)
+
+
+func try_takedown(input_dir_world: Vector3) -> bool:
+	if not is_alive() or current_moveset == null or not can_attack():
+		return false
+
+	var victim: Node3D = find_takedown_candidate(input_dir_world)
+	if victim == null or _is_node_boss(victim):
+		return false
+
+	var td_attack: AttackData = current_moveset.get_takedown_attack()
+	soft_lock_target = victim
+	_face_target_instantly(victim)
+	_perform_magnetic_lunge(victim, 1.05, 0.16)
+
+	_set_state(CombatEnums.CombatState.TAKEDOWN_ATTACKER)
+	_state_timer = takedown_duration
+	takedown_started.emit(owner_body, victim)
+
+	# Inmovilizar víctima y ejecutar remate al concluir la ventana de takedown
+	var victim_combat: CombatComponent = _get_combat_component(victim)
+	if victim_combat != null:
+		victim_combat.enter_takedown_victim_state(takedown_duration + 0.1)
+
+	get_tree().create_timer(takedown_duration * 0.72).timeout.connect(func() -> void:
+		if not is_alive() or not is_instance_valid(victim):
+			return
+		var hit_dir: Vector3 = (victim.global_position - owner_body.global_position).normalized()
+		if victim.has_method(&"receive_hit"):
+			victim.call(&"receive_hit", owner_body, td_attack, hit_dir)
+		# Recompensa Sifu/Arkham: restaurar parte de salud y postura al completar remate
+		_set_hp(current_hp + max_hp * 0.12)
+		_set_structure(current_structure + max_structure * 0.35)
+		takedown_finished.emit(owner_body, victim)
+	)
+	return true
+
+
+func enter_takedown_victim_state(duration: float) -> void:
+	_cancel_active_attack()
+	_set_state(CombatEnums.CombatState.TAKEDOWN_VICTIM)
+	_state_timer = duration
+
+
+func bind_threat_perception(perception: ThreatPerceptionComponent) -> void:
+	threat_perception = perception
+
+
+func bind_situational_detector(detector: SituationalCombatDetector) -> void:
+	situational_detector = detector
+
+
+func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: AttackData) -> AttackData:
+	# 0. DETECCIÓN EXPERIMENTAL AUTOMÁTICA DE RIVAL EN EL SUELO / ARRODILLADO / SENTADO / AGACHADO:
+	# Si el objetivo está en la lona o su cabeza está baja, el personaje adapta automáticamente el golpe hacia abajo
+	# (Ground-and-Pound encima, Pisotón, Patada rasante, Uppercut bajo, Rodillazo o Gancho picado).
+	if target != null and is_instance_valid(target):
+		var grounded_atk: AttackData = _try_resolve_low_or_grounded_attack(is_heavy, target)
+		if grounded_atk != null:
+			return grounded_atk
+
+	if current_moveset == null:
+		return base_attack
+	if current_moveset.is_weapon_moveset:
+		return _resolve_weapon_situational_attack(is_heavy, target, base_attack)
+
+	var stance: CombatEnums.Stance = dodge_component.current_stance if dodge_component != null else CombatEnums.Stance.STANDING
+	var vel: Vector3 = owner_body.velocity if owner_body != null else Vector3.ZERO
+	var sit: Dictionary = {}
+	if situational_detector != null:
+		sit = situational_detector.sample_situation(target, vel, stance)
+
+	# Construir pool dinámico de golpes reales del moveset (combina ambos brazos + variantes situacionales)
+	var pool: Array[AttackData] = []
+	var seen_ids: Dictionary = {}
+	var base_list: Array[AttackData] = current_moveset.heavy_combo
+	if not is_heavy:
+		base_list = current_moveset.light_combo
+	for a: AttackData in base_list:
+		if a != null and not seen_ids.has(a.attack_id):
+			seen_ids[a.attack_id] = true
+			pool.append(a)
+
+	var sit_keys: Array[String] = []
+	if is_heavy:
+		sit_keys = ["CROUCHED_HEAVY", "WALL_PUSH_HEAVY", "INFIGHTING_HEAVY", "OUTSIDE_HEAVY"]
+	else:
+		sit_keys = ["CROUCHED_LIGHT", "GUARD_BREAK_BODY", "INFIGHTING_LIGHT", "OUTSIDE_LIGHT", "RETREATING_LIGHT", "FLANK_LEFT_LIGHT", "FLANK_RIGHT_LIGHT", "WALL_LEFT_BLOCKED_LIGHT", "WALL_RIGHT_BLOCKED_LIGHT"]
+	for sk: String in sit_keys:
+		var sa: AttackData = current_moveset.get_situational_attack(sk)
+		if sa != null and not seen_ids.has(sa.attack_id):
+			seen_ids[sa.attack_id] = true
+			pool.append(sa)
+
+	if pool.is_empty():
+		return base_attack
+
+	var has_target: bool = bool(sit.get("has_target", false))
+	var range_band: CombatEnums.CombatRangeBand = sit.get("range_band", CombatEnums.CombatRangeBand.MID_POCKET) as CombatEnums.CombatRangeBand
+	var flank: CombatEnums.RelativeFlank = sit.get("relative_flank", CombatEnums.RelativeFlank.FRONT) as CombatEnums.RelativeFlank
+	var rival_guarding: bool = bool(sit.get("rival_guarding", false))
+	var rival_wall: bool = bool(sit.get("rival_back_against_wall", false))
+	var is_retreating: bool = bool(sit.get("is_retreating", false))
+	var left_clear: bool = bool(sit.get("left_clear", true))
+	var right_clear: bool = bool(sit.get("right_clear", true))
+	var is_crouched: bool = (stance == CombatEnums.Stance.CROUCHED)
+
+	var best_atk: AttackData = base_attack
+	var best_score: float = -999.0
+
+	for cand: AttackData in pool:
+		var score: float = randf_range(0.0, 0.78)
+		var anim_s: String = String(cand.animation_state).to_lower()
+		var cand_hand: int = _get_attack_hand_sign(cand)
+
+		# 1. REGLA ANTI-REPETICIÓN: jamás encadenar el mismo golpe (adiós a 3 uppercuts o 3 jabs idénticos)
+		if cand.attack_id == _last_attack_id:
+			score -= 8.0
+		elif cand.animation_state == _last_anim_state:
+			score -= 5.8
+
+		# 2. FLUJO CINÉTICO ALTERNANDO AMBOS BRAZOS (Izq <-> Der) + cadenas reales de boxeo
+		if _last_strike_hand != 0:
+			if cand_hand == -_last_strike_hand:
+				score += 2.65
+			else:
+				score -= 1.35
+			# Bonos de encadenamiento orgánico real (Jab -> Cross, Cross -> Hook/Upper, Hook -> Upper/Cross)
+			var last_s: String = String(_last_anim_state).to_lower()
+			if last_s.contains("jab") and (anim_s.contains("cross") or anim_s.contains("body_hook_r") or anim_s.contains("overhand")):
+				score += 1.05
+			elif last_s.contains("cross") and (anim_s.contains("hook_l") or anim_s.contains("body_hook_l") or anim_s.contains("uppercut_l")):
+				score += 1.05
+			elif (last_s.contains("hook_l") or last_s.contains("body_hook_l")) and (anim_s.contains("uppercut_r") or anim_s.contains("cross") or anim_s.contains("overhand")):
+				score += 1.05
+			elif (last_s.contains("uppercut") or last_s.contains("body_hook_r")) and (anim_s.contains("hook_l") or anim_s.contains("jab") or anim_s.contains("cross")):
+				score += 0.90
+		else:
+			# Apertura natural desde guardia (en distancia media/larga favorece jab/cross/hook sin spamear uppercut)
+			if not is_crouched and range_band != CombatEnums.CombatRangeBand.INFIGHTING:
+				if anim_s.contains("jab") or anim_s.contains("cross") or anim_s.contains("overhand"):
+					score += 0.95
+				elif anim_s.contains("uppercut"):
+					score -= 0.75
+
+		# 3. ADECUACIÓN SITUACIONAL REAL (distancia, agachado, guardia rival, paredes y flancos)
+		if is_crouched:
+			if anim_s.contains("uppercut") or anim_s.contains("body_hook"):
+				score += 2.4
+			else:
+				score -= 0.8
+
+		if has_target:
+			match range_band:
+				CombatEnums.CombatRangeBand.OUTSIDE_RANGE:
+					if anim_s.contains("jab") or anim_s.contains("cross") or anim_s.contains("overhand"):
+						score += 2.1
+					elif anim_s.contains("uppercut"):
+						score -= 1.6
+				CombatEnums.CombatRangeBand.INFIGHTING:
+					if anim_s.contains("uppercut") or anim_s.contains("body_hook") or anim_s.contains("hook"):
+						score += 1.75
+					elif anim_s.contains("jab"):
+						score -= 1.25
+				_:
+					# Mid-pocket: zona ideal donde brillan cross, hooks, jabs y uppercuts variados
+					if anim_s.contains("cross") or anim_s.contains("hook") or anim_s.contains("body_hook"):
+						score += 0.85
+
+			# Si el rival está bloqueando en guardia alta -> buscar ganchos al cuerpo / guard_break para abrirlo
+			if rival_guarding:
+				if cand.guard_break or cand.attack_height == CombatEnums.AttackHeight.MID:
+					score += 2.5
+				else:
+					score -= 0.6
+
+			# Rival contra pared -> favorecer rectos/empujes fuertes para estamparlo
+			if rival_wall and (anim_s.contains("cross") or cand.knockback_force >= 7.0):
+				score += 1.55
+
+			# Flanqueo lateral -> castigar costillas / hígado por el costado abierto
+			if flank == CombatEnums.RelativeFlank.FLANK_LEFT and anim_s.contains("body_hook_l"):
+				score += 1.4
+			elif flank == CombatEnums.RelativeFlank.FLANK_RIGHT and anim_s.contains("body_hook_r"):
+				score += 1.4
+
+		if is_retreating and (anim_s.contains("hook_l") or anim_s.contains("jab")):
+			score += 1.25
+
+		# Respetar paredes laterales estrechas (evita abrir un hook contra la pared del pasillo)
+		if not left_clear and cand_hand < 0 and anim_s.contains("hook"):
+			score -= 1.9
+		if not right_clear and cand_hand > 0 and (anim_s.contains("overhand") or anim_s.contains("body_hook_r")):
+			score -= 1.6
+
+		if score > best_score:
+			best_score = score
+			best_atk = cand
+
+	if is_crouched and dodge_component != null:
+		dodge_component.set_stance(CombatEnums.Stance.STANDING)
+
+	return best_atk
+
+
+## Resolución situacional completa para ARMAS (tubo, palo, bate, etc.):
+## Adapta el golpe según altura (arriba/abajo), distancia (infighting vs alcance), paredes estrechas, flancos y flujo continuo.
+func _resolve_weapon_situational_attack(is_heavy: bool, target: Node3D, base_attack: AttackData) -> AttackData:
+	var stance: CombatEnums.Stance = dodge_component.current_stance if dodge_component != null else CombatEnums.Stance.STANDING
+	var vel: Vector3 = owner_body.velocity if owner_body != null else Vector3.ZERO
+	var sit: Dictionary = {}
+	if situational_detector != null:
+		sit = situational_detector.sample_situation(target, vel, stance)
+
+	var pool: Array[AttackData] = []
+	var seen_ids: Dictionary = {}
+	var base_list: Array[AttackData] = current_moveset.heavy_combo
+	if not is_heavy:
+		base_list = current_moveset.light_combo
+	for a: AttackData in base_list:
+		if a != null and not seen_ids.has(a.attack_id):
+			seen_ids[a.attack_id] = true
+			pool.append(a)
+
+	var sit_keys: Array[String] = []
+	if is_heavy:
+		sit_keys = ["CROUCHED_HEAVY", "WALL_PUSH_HEAVY", "INFIGHTING_HEAVY", "OUTSIDE_HEAVY"]
+	else:
+		sit_keys = [
+			"CROUCHED_LIGHT",
+			"GUARD_BREAK_BODY",
+			"INFIGHTING_LIGHT",
+			"OUTSIDE_LIGHT",
+			"RETREATING_LIGHT",
+			"FLANK_LEFT_LIGHT",
+			"FLANK_RIGHT_LIGHT",
+			"WALL_LEFT_BLOCKED_LIGHT",
+			"WALL_RIGHT_BLOCKED_LIGHT",
+		]
+	for sk: String in sit_keys:
+		var sa: AttackData = current_moveset.get_situational_attack(sk)
+		if sa != null and not seen_ids.has(sa.attack_id):
+			seen_ids[sa.attack_id] = true
+			pool.append(sa)
+
+	if pool.is_empty():
+		return base_attack
+
+	var has_target: bool = bool(sit.get("has_target", false))
+	var range_band: CombatEnums.CombatRangeBand = sit.get("range_band", CombatEnums.CombatRangeBand.MID_POCKET) as CombatEnums.CombatRangeBand
+	var flank: CombatEnums.RelativeFlank = sit.get("relative_flank", CombatEnums.RelativeFlank.FRONT) as CombatEnums.RelativeFlank
+	var rival_guarding: bool = bool(sit.get("rival_guarding", false))
+	var rival_wall: bool = bool(sit.get("rival_back_against_wall", false))
+	var is_retreating: bool = bool(sit.get("is_retreating", false))
+	var left_clear: bool = bool(sit.get("left_clear", true))
+	var right_clear: bool = bool(sit.get("right_clear", true))
+	var is_crouched: bool = (stance == CombatEnums.Stance.CROUCHED)
+	var last_s: String = String(_last_anim_state).to_lower()
+
+	var best_atk: AttackData = base_attack
+	var best_score: float = -999.0
+
+	for cand: AttackData in pool:
+		var score: float = randf_range(0.0, 0.72)
+		var anim_s: String = String(cand.animation_state).to_lower()
+
+		# 1. Jamás repetir el mismo movimiento de arma dos veces seguidas
+		if cand.attack_id == _last_attack_id:
+			score -= 9.0
+		elif cand.animation_state == _last_anim_state:
+			score -= 6.5
+
+		# 2. Flujo experto de bastón/palo (cada golpe encadena desde donde terminó el anterior)
+		if last_s.contains("slash_r") and (anim_s.contains("backhand_l") or anim_s.contains("low_sweep")):
+			score += 2.6
+		elif last_s.contains("backhand_l") and (anim_s.contains("low_sweep") or anim_s.contains("thrust") or anim_s.contains("overhead")):
+			score += 2.5
+		elif last_s.contains("low_sweep") and (anim_s.contains("rising_upper") or anim_s.contains("thrust") or anim_s.contains("slash_r")):
+			score += 2.5
+		elif last_s.contains("thrust") and (anim_s.contains("slash_r") or anim_s.contains("backhand_l") or anim_s.contains("spin_smash")):
+			score += 2.3
+		elif last_s.contains("overhead") and (anim_s.contains("rising_upper") or anim_s.contains("backhand_l") or anim_s.contains("low_sweep")):
+			score += 2.4
+		elif last_s.contains("rising_upper") and (anim_s.contains("overhead") or anim_s.contains("slash_r") or anim_s.contains("spin_smash")):
+			score += 2.4
+		elif last_s.contains("pommel") and (anim_s.contains("backhand_l") or anim_s.contains("low_sweep") or anim_s.contains("rising_upper")):
+			score += 2.4
+		elif last_s.is_empty():
+			if anim_s.contains("slash_r") or anim_s.contains("overhead"):
+				score += 1.2
+
+		# 3. Detección situacional real: agachado, distancia, guardia rival, paredes y flancos
+		if is_crouched:
+			if anim_s.contains("rising_upper"):
+				score += 3.2
+			elif anim_s.contains("low_sweep"):
+				score += 1.6
+			else:
+				score -= 0.8
+
+		if has_target:
+			match range_band:
+				CombatEnums.CombatRangeBand.OUTSIDE_RANGE:
+					if anim_s.contains("thrust") or anim_s.contains("overhead"):
+						score += 2.3
+					elif anim_s.contains("pommel"):
+						score -= 2.2
+				CombatEnums.CombatRangeBand.INFIGHTING:
+					if anim_s.contains("pommel") or anim_s.contains("rising_upper"):
+						score += 2.4
+					elif anim_s.contains("spin_smash"):
+						score -= 1.4
+				_:
+					if anim_s.contains("slash_r") or anim_s.contains("backhand_l") or anim_s.contains("low_sweep"):
+						score += 0.9
+
+			if rival_guarding:
+				if anim_s.contains("low_sweep") or cand.guard_break:
+					score += 2.8
+				else:
+					score -= 0.6
+
+			if rival_wall and (anim_s.contains("thrust") or anim_s.contains("overhead")):
+				score += 1.7
+
+			if flank == CombatEnums.RelativeFlank.FLANK_LEFT and anim_s.contains("backhand_l"):
+				score += 1.6
+			elif flank == CombatEnums.RelativeFlank.FLANK_RIGHT and anim_s.contains("slash_r"):
+				score += 1.6
+
+		if is_retreating and (anim_s.contains("backhand_l") or anim_s.contains("thrust")):
+			score += 1.5
+
+		# Conciencia de pasillo estrecho: evitar swings amplios hacia una pared pegada y priorizar estocada/vertical
+		if not right_clear and (anim_s.contains("slash_r") or anim_s.contains("spin_smash") or anim_s.contains("low_sweep")):
+			score -= 2.4
+		if not left_clear and anim_s.contains("backhand_l"):
+			score -= 2.4
+		if (not left_clear or not right_clear) and (anim_s.contains("thrust") or anim_s.contains("overhead") or anim_s.contains("pommel")):
+			score += 1.8
+
+		if score > best_score:
+			best_score = score
+			best_atk = cand
+
+	if is_crouched and dodge_component != null:
+		dodge_component.set_stance(CombatEnums.Stance.STANDING)
+
+	return best_atk
+
+
+func _get_attack_hand_sign(atk: AttackData) -> int:
+	if atk == null:
+		return 0
+	if atk.hitbox_socket == &"hand_l" or atk.hitbox_socket == &"foot_l":
+		return -1
+	if atk.hitbox_socket == &"hand_r" or atk.hitbox_socket == &"foot_r" or atk.hitbox_socket == &"knee_r" or atk.hitbox_socket == &"weapon_socket":
+		return 1
+	var s: String = String(atk.animation_state).to_lower()
+	if s.ends_with("_l"):
+		return -1
+	if s.ends_with("_r"):
+		return 1
+	return 1
+
+
+## Mide la altura física real de la cabeza y postura del rival para detectar si está en la lona, arrodillado, sentado o agachado.
+func _measure_target_vertical_posture(target: Node3D) -> Dictionary:
+	var result: Dictionary = {
+		"state": CombatEnums.CombatState.IDLE,
+		"is_knocked_down": false,
+		"is_on_floor": false,
+		"is_low_posture": false,
+		"head_rel_y": 1.62,
+	}
+	if target == null or not is_instance_valid(target):
+		return result
+
+	var t_combat: CombatComponent = _get_combat_component(target)
+	var t_state: CombatEnums.CombatState = t_combat.current_state if t_combat != null else CombatEnums.CombatState.IDLE
+	result["state"] = t_state
+
+	var head_rel_y: float = 1.62
+	var t_stickman: ProceduralStickmanAnimator = target.get_node_or_null("VisualRoot/StickmanAnimator") as ProceduralStickmanAnimator
+	if t_stickman != null and t_stickman.head != null:
+		head_rel_y = t_stickman.head.global_position.y - target.global_position.y
+	elif t_stickman != null and t_stickman.pelvis != null:
+		head_rel_y = (t_stickman.pelvis.global_position.y - target.global_position.y) + 0.65
+
+	var t_dodge: AdaptiveDodgeComponent = _get_dodge_component(target)
+	var is_crouched: bool = t_dodge != null and t_dodge.current_stance == CombatEnums.Stance.CROUCHED
+	var is_kd: bool = (t_state == CombatEnums.CombatState.KNOCKED_DOWN)
+	var is_kneeling_kd: bool = is_kd and (
+		(t_combat != null and t_combat.last_balance_loss_dir == CombatEnums.BalanceLossDirection.FORWARD)
+		or head_rel_y >= 0.78
+	)
+	var is_on_floor: bool = (is_kd and not is_kneeling_kd) or head_rel_y < 0.72
+	var is_low: bool = (not is_on_floor) and (
+		is_kneeling_kd
+		or is_crouched
+		or head_rel_y <= 1.30
+		or (t_state == CombatEnums.CombatState.STRUCTURE_BROKEN and head_rel_y <= 1.38)
+	)
+
+	result["head_rel_y"] = head_rel_y
+	result["is_knocked_down"] = is_kd
+	result["is_on_floor"] = is_on_floor
+	result["is_low_posture"] = is_low
+	return result
+
+
+## Selecciona automáticamente el ataque situacional exacto para rivales caídos en la lona, arrodillados, sentados o agachados.
+func _try_resolve_low_or_grounded_attack(is_heavy: bool, target: Node3D) -> AttackData:
+	if owner_body == null or target == null or not is_instance_valid(target):
+		return null
+	var posture: Dictionary = _measure_target_vertical_posture(target)
+	var is_on_floor: bool = bool(posture.get("is_on_floor", false))
+	var is_low: bool = bool(posture.get("is_low_posture", false))
+	if not is_on_floor and not is_low:
+		return null
+
+	var to_t: Vector3 = target.global_position - owner_body.global_position
+	to_t.y = 0.0
+	var dist: float = to_t.length()
+	if dist > 2.45:
+		return null
+
+	var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
+	var chosen_id: StringName = &""
+
+	if is_on_floor:
+		# RIVAL EN LA LONA (tendido de espaldas o costado):
+		if is_wep:
+			if _last_attack_id == &"ground_weapon_smash_r" and not is_heavy:
+				var sweep_atk: AttackData = current_moveset.get_situational_attack("GUARD_BREAK_BODY") if current_moveset != null else null
+				if sweep_atk != null:
+					return sweep_atk
+			chosen_id = &"ground_weapon_smash_r"
+		elif is_heavy:
+			# Pesado -> Pisotón seco vertical al torso/cabeza o patada rasante si venimos de pisotón
+			if _last_attack_id == &"ground_stomp_r":
+				chosen_id = &"ground_soccer_kick_l"
+			else:
+				chosen_id = &"ground_stomp_r"
+		else:
+			# Ligero: si estamos cerca se le para/agacha encima golpeando hacia abajo (alternando Der/Izq);
+			# si estamos entrando a distancia media -> patada rasante o pisotón!
+			if dist > 1.28 and _last_attack_id != &"ground_soccer_kick_l":
+				chosen_id = &"ground_soccer_kick_l" if randf() < 0.62 else &"ground_stomp_r"
+			elif _last_attack_id == &"ground_pound_r":
+				chosen_id = &"ground_pound_l"
+			elif _last_attack_id == &"ground_pound_l":
+				chosen_id = &"ground_stomp_r" if randf() < 0.35 else &"ground_pound_r"
+			else:
+				chosen_id = &"ground_pound_r"
+	else:
+		# RIVAL SENTADO / ARRODILLADO / AGACHADO / DOBLADO / LEVANTÁNDOSE:
+		if is_wep:
+			if _last_attack_id == &"ground_weapon_smash_r" or is_heavy:
+				var rising_atk: AttackData = current_moveset.get_situational_attack("CROUCHED_HEAVY" if is_heavy else "CROUCHED_LIGHT") if current_moveset != null else null
+				if rising_atk != null and _last_attack_id != rising_atk.attack_id:
+					return rising_atk
+			chosen_id = &"ground_weapon_smash_r"
+		elif is_heavy:
+			# Pesado: a corta distancia mete Rodillazo brutal o Uppercut bajo ascendente al mentón!
+			if dist <= 1.18 and _last_attack_id != &"knee_strike_r" and randf() < 0.52:
+				chosen_id = &"knee_strike_r"
+			else:
+				chosen_id = &"low_rising_uppercut_r"
+		else:
+			# Ligero: mezcla fluida de ganchos/rectos picados hacia abajo, uppercut bajo y rodillazo en infighting
+			if _last_attack_id == &"downward_cross_r":
+				chosen_id = &"downward_hook_l"
+			elif _last_attack_id == &"downward_hook_l":
+				chosen_id = &"knee_strike_r" if (dist <= 1.15 and randf() < 0.45) else &"low_rising_uppercut_r"
+			elif _last_attack_id == &"low_rising_uppercut_r":
+				chosen_id = &"downward_hook_l"
+			else:
+				chosen_id = &"downward_cross_r" if _last_strike_hand <= 0 else &"downward_hook_l"
+
+	return _build_grounded_situational_attack(chosen_id)
+
+
+func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
+	var atk: AttackData = AttackData.new()
+	atk.attack_id = attack_id
+	atk.animation_state = attack_id
+	atk.cancellable_to_defense = true
+	atk.impact_window = 0.34
+	atk.range_distance = 1.65
+	atk.magnet_range = 2.65
+	atk.set_meta(&"is_low_ground_strike", true)
+
+	match attack_id:
+		&"ground_pound_r":
+			atk.display_name = "Martillo al Suelo Der"
+			atk.hitbox_socket = &"hand_r"
+			atk.attack_type = CombatEnums.AttackType.LIGHT
+			atk.attack_height = CombatEnums.AttackHeight.LOW
+			atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+			atk.hp_damage = 12.0
+			atk.structure_damage = 20.0
+			atk.knockback_force = 2.2
+			atk.startup_time = 0.20
+			atk.active_time = 0.16
+			atk.recovery_time = 0.22
+			atk.hitstop_duration = 0.042
+			atk.set_meta(&"ground_strike_lunge_dist", 0.62)
+			atk.set_meta(&"ground_strike_y_bias", -0.18)
+		&"ground_pound_l":
+			atk.display_name = "Martillo al Suelo Izq"
+			atk.hitbox_socket = &"hand_l"
+			atk.attack_type = CombatEnums.AttackType.LIGHT
+			atk.attack_height = CombatEnums.AttackHeight.LOW
+			atk.attack_direction = CombatEnums.AttackDirection.LEFT
+			atk.hp_damage = 11.5
+			atk.structure_damage = 20.0
+			atk.knockback_force = 2.2
+			atk.startup_time = 0.19
+			atk.active_time = 0.16
+			atk.recovery_time = 0.22
+			atk.hitstop_duration = 0.040
+			atk.set_meta(&"ground_strike_lunge_dist", 0.62)
+			atk.set_meta(&"ground_strike_y_bias", -0.18)
+		&"ground_stomp_r":
+			atk.display_name = "Pisotón Brutal"
+			atk.hitbox_socket = &"foot_r"
+			atk.attack_type = CombatEnums.AttackType.HEAVY
+			atk.attack_height = CombatEnums.AttackHeight.LOW
+			atk.attack_direction = CombatEnums.AttackDirection.CENTER
+			atk.hp_damage = 17.0
+			atk.structure_damage = 30.0
+			atk.guard_break = true
+			atk.knockback_force = 2.6
+			atk.startup_time = 0.28
+			atk.active_time = 0.17
+			atk.recovery_time = 0.28
+			atk.hitstop_duration = 0.060
+			atk.set_meta(&"ground_strike_lunge_dist", 0.72)
+			atk.set_meta(&"ground_strike_y_bias", -0.16)
+		&"ground_soccer_kick_l":
+			atk.display_name = "Patada Baja en Lona"
+			atk.hitbox_socket = &"foot_l"
+			atk.attack_type = CombatEnums.AttackType.LIGHT
+			atk.attack_height = CombatEnums.AttackHeight.LOW
+			atk.attack_direction = CombatEnums.AttackDirection.LEFT
+			atk.hp_damage = 13.5
+			atk.structure_damage = 24.0
+			atk.knockback_force = 3.6
+			atk.startup_time = 0.22
+			atk.active_time = 0.16
+			atk.recovery_time = 0.24
+			atk.hitstop_duration = 0.045
+			atk.set_meta(&"ground_strike_lunge_dist", 0.86)
+			atk.set_meta(&"ground_strike_y_bias", -0.12)
+		&"ground_weapon_smash_r":
+			atk.display_name = "Golpe Picado con Arma"
+			atk.hitbox_socket = &"weapon_socket"
+			atk.attack_type = CombatEnums.AttackType.HEAVY
+			atk.attack_height = CombatEnums.AttackHeight.LOW
+			atk.attack_direction = CombatEnums.AttackDirection.CENTER
+			atk.hp_damage = 20.0
+			atk.structure_damage = 34.0
+			atk.guard_break = true
+			atk.knockback_force = 3.2
+			atk.startup_time = 0.28
+			atk.active_time = 0.18
+			atk.recovery_time = 0.30
+			atk.hitstop_duration = 0.062
+			atk.set_meta(&"ground_strike_lunge_dist", 0.88)
+			atk.set_meta(&"ground_strike_y_bias", -0.22)
+		&"low_rising_uppercut_r":
+			atk.display_name = "Uppercut Bajo al Mentón"
+			atk.hitbox_socket = &"hand_r"
+			atk.attack_type = CombatEnums.AttackType.HEAVY
+			atk.attack_height = CombatEnums.AttackHeight.MID
+			atk.attack_direction = CombatEnums.AttackDirection.CENTER
+			atk.hp_damage = 16.5
+			atk.structure_damage = 32.0
+			atk.guard_break = true
+			atk.knockback_force = 4.6
+			atk.startup_time = 0.24
+			atk.active_time = 0.17
+			atk.recovery_time = 0.26
+			atk.hitstop_duration = 0.056
+			atk.set_meta(&"ground_strike_lunge_dist", 0.78)
+			atk.set_meta(&"ground_strike_y_bias", -0.06)
+		&"knee_strike_r":
+			atk.display_name = "Rodillazo Ascendente"
+			atk.hitbox_socket = &"knee_r"
+			atk.attack_type = CombatEnums.AttackType.HEAVY
+			atk.attack_height = CombatEnums.AttackHeight.MID
+			atk.attack_direction = CombatEnums.AttackDirection.CENTER
+			atk.hp_damage = 16.0
+			atk.structure_damage = 34.0
+			atk.guard_break = true
+			atk.knockback_force = 4.2
+			atk.startup_time = 0.22
+			atk.active_time = 0.16
+			atk.recovery_time = 0.26
+			atk.hitstop_duration = 0.055
+			atk.set_meta(&"ground_strike_lunge_dist", 0.72)
+			atk.set_meta(&"ground_strike_y_bias", 0.0)
+		&"downward_hook_l":
+			atk.display_name = "Gancho Picado Izq"
+			atk.hitbox_socket = &"hand_l"
+			atk.attack_type = CombatEnums.AttackType.LIGHT
+			atk.attack_height = CombatEnums.AttackHeight.MID
+			atk.attack_direction = CombatEnums.AttackDirection.LEFT
+			atk.hp_damage = 11.5
+			atk.structure_damage = 22.0
+			atk.knockback_force = 3.0
+			atk.startup_time = 0.18
+			atk.active_time = 0.16
+			atk.recovery_time = 0.22
+			atk.hitstop_duration = 0.036
+			atk.set_meta(&"ground_strike_lunge_dist", 0.78)
+			atk.set_meta(&"ground_strike_y_bias", -0.10)
+		_:
+			atk.display_name = "Recto Picado Der"
+			atk.hitbox_socket = &"hand_r"
+			atk.attack_type = CombatEnums.AttackType.LIGHT
+			atk.attack_height = CombatEnums.AttackHeight.MID
+			atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+			atk.hp_damage = 12.0
+			atk.structure_damage = 22.0
+			atk.knockback_force = 3.2
+			atk.startup_time = 0.18
+			atk.active_time = 0.16
+			atk.recovery_time = 0.22
+			atk.hitstop_duration = 0.036
+			atk.set_meta(&"ground_strike_lunge_dist", 0.78)
+			atk.set_meta(&"ground_strike_y_bias", -0.10)
+
+	return atk
+
+
+func find_soft_lock_target(input_dir_world: Vector3, max_range: float) -> Node3D:
+	if owner_body == null:
+		return null
+
+	# Cuando existe percepción por campo visual/puntos ciegos (Protagonista),
+	# SOLO se puede fijar un enemigo visible dentro del rango (nunca en punto ciego).
+	if threat_perception != null:
+		return threat_perception.get_best_visible_target(max_range, false)
+
+	var search_dir: Vector3 = input_dir_world
+	search_dir.y = 0.0
+	if search_dir.length_squared() < 0.01:
+		var ref_basis: Basis = visual_root.global_transform.basis if visual_root != null else owner_body.global_transform.basis
+		search_dir = -ref_basis.z
+		search_dir.y = 0.0
+	search_dir = search_dir.normalized()
+
+	var min_dot: float = cos(deg_to_rad(soft_lock_cone_degrees * 0.5))
+	var best_target: Node3D = null
+	var best_score: float = -9999.0
+
+	for node: Node in get_tree().get_nodes_in_group(target_group):
+		if not (node is Node3D) or node == owner_body:
+			continue
+		var candidate: Node3D = node as Node3D
+		var cand_combat: CombatComponent = _get_combat_component(candidate)
+		if cand_combat != null and not cand_combat.is_alive():
+			continue
+
+		var to_cand: Vector3 = candidate.global_position - owner_body.global_position
+		if absf(to_cand.y) > 1.55:
+			continue
+		to_cand.y = 0.0
+		var dist: float = to_cand.length()
+		if dist > max_range or dist < 0.05:
+			continue
+		if not has_clear_strike_path(candidate):
+			continue
+
+		var dir_to_cand: Vector3 = to_cand / dist
+		var alignment: float = search_dir.dot(dir_to_cand)
+		if alignment < min_dot and dist > 2.0:
+			continue
+
+		# Priorizar alineación direccional + cercanía + enemigos con postura rota
+		var score: float = alignment * 3.0 - (dist / max_range) * 2.0
+		if cand_combat != null and cand_combat.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+			score += 1.25
+
+		if score > best_score:
+			best_score = score
+			best_target = candidate
+
+	return best_target
+
+
+func find_takedown_candidate(input_dir_world: Vector3) -> Node3D:
+	if threat_perception != null:
+		var vis_cand: Node3D = threat_perception.get_best_visible_target(takedown_range, true, true)
+		if vis_cand != null and not _is_node_boss(vis_cand):
+			return vis_cand
+		return null
+
+	var best: Node3D = null
+	var best_dist: float = takedown_range
+	for node: Node in get_tree().get_nodes_in_group(target_group):
+		if not (node is Node3D) or node == owner_body:
+			continue
+		if _is_node_boss(node):
+			continue
+		var cand: Node3D = node as Node3D
+		var cand_combat: CombatComponent = _get_combat_component(cand)
+		if cand_combat == null or not cand_combat.is_alive():
+			continue
+		if cand_combat.current_state != CombatEnums.CombatState.STRUCTURE_BROKEN:
+			continue
+		var dist: float = owner_body.global_position.distance_to(cand.global_position)
+		if dist <= best_dist:
+			best_dist = dist
+			best = cand
+	if best != null:
+		return best
+	# Verificar si el soft-lock actual está roto (nunca permitir ejecución sobre un Jefe)
+	var sl: Node3D = find_soft_lock_target(input_dir_world, takedown_range)
+	if sl != null and not _is_node_boss(sl):
+		var sl_combat: CombatComponent = _get_combat_component(sl)
+		if sl_combat != null and sl_combat.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+			return sl
+	return null
+
+
+func receive_hit(
+	attacker: Node3D,
+	attack_data: AttackData,
+	hit_direction: Vector3,
+	impact_world_pos: Vector3 = Vector3.ZERO,
+	forced_body_part: int = -1
+) -> bool:
+	if not is_alive() or attack_data == null:
+		return false
+	if current_state == CombatEnums.CombatState.COUNTERING:
+		return false
+
+	# El ataque ya llegó a contacto (sea esquivado, bloqueado o recibido): cerrar su ventana de contraataque [E] al instante
+	if dodge_component != null and attacker != null:
+		dodge_component.clear_incoming_threat_from(attacker)
+
+	# Evaluar si el ataque proviene de un PUNTO CIEGO / ESPALDA
+	var from_blind_spot: bool = (
+		threat_perception != null
+		and attacker != null
+		and is_instance_valid(attacker)
+		and threat_perception.is_node_in_blind_spot(attacker)
+	)
+	if not from_blind_spot and attacker != null and is_instance_valid(attacker):
+		var to_att: Vector3 = attacker.global_position - owner_body.global_position
+		to_att.y = 0.0
+		if to_att.length_squared() > 0.01 and _get_forward_dir().dot(to_att.normalized()) < -0.35:
+			from_blind_spot = true
+
+	if dodge_component != null and dodge_component.can_evade_attack(attack_data, attacker):
+		if not from_blind_spot or dodge_component.active_maneuver == CombatEnums.DodgeManeuver.STEP_BACK:
+			return false
+
+	# Determinar zona anatómica exacta impactada sobre el modelo 3D (Head, Torso, Back, Left/Right Arm, Legs)
+	var struck_part: CombatEnums.BodyPart = _resolve_struck_body_part(forced_body_part, attack_data, impact_world_pos, from_blind_spot)
+	if struck_part == CombatEnums.BodyPart.BACK:
+		from_blind_spot = true
+
+	var was_blocked: bool = false
+	var final_hp_damage: float = attack_data.hp_damage
+	var final_structure_damage: float = attack_data.structure_damage
+
+	if from_blind_spot:
+		final_hp_damage *= blind_spot_hp_multiplier
+		final_structure_damage *= blind_spot_structure_multiplier
+		blind_spot_hit_received.emit(attacker, attack_data)
+	elif is_guarding():
+		var is_healthy_boss_hit: bool = _is_healthy_boss_attack(attacker, attack_data)
+		var is_soft_boss_hit: bool = _is_soft_boss_attack(attacker, attack_data)
+		var since_guard_ms: int = Time.get_ticks_msec() - _guard_pressed_at_msec
+		var is_perfect_parry: bool = (
+			not is_healthy_boss_hit
+			and since_guard_ms <= _parry_window_msec
+			and attack_data.attack_type not in [CombatEnums.AttackType.COUNTER, CombatEnums.AttackType.TAKEDOWN]
+		)
+		if is_perfect_parry:
+			# PARRY PERFECTO AL BLOQUEAR JUSTO A TIEMPO: 0 daño, desvía y desequilibra al atacante, recupera Equilibrio!
+			var was_critical_parry: bool = _critical_parry_guard_timer > 0.0 or current_structure <= max_structure * 0.25
+			_critical_parry_guard_timer = 0.0
+			_critical_slowmo_used = false
+			var struct_gain: float = max_structure * (0.42 if was_critical_parry else 0.30)
+			_set_structure(current_structure + struct_gain)
+			restore_stamina(22.0)
+			_set_state(CombatEnums.CombatState.IDLE)
+			var att_c: CombatComponent = _get_combat_component(attacker)
+			if att_c != null and att_c.is_alive():
+				# Si el Jefe hace parry al jugador, recoil breve (0.34s) para que el jugador pueda esquivar su contragolpe
+				var recoil_stun: float = 0.95 if target_group == &"enemies" else 0.34
+				var recoil_struct: float = 28.0 if target_group == &"enemies" else 18.0
+				att_c.apply_parry_recoil(recoil_stun, recoil_struct)
+			if owner_body != null:
+				var fx_pos: Vector3 = impact_world_pos if impact_world_pos != Vector3.ZERO else (owner_body.global_position + Vector3(0.0, 1.35, 0.0))
+				_spawn_contact_impact_fx(fx_pos, CombatEnums.BodyPart.RIGHT_ARM, true)
+				SoundManager.play_sfx_3d(&"block_impact", owner_body.global_position + Vector3(0.0, 1.35, 0.0), 3.0, 1.26, 70)
+				SoundManager.play_sfx_3d(&"whoosh_heavy", owner_body.global_position + Vector3(0.0, 1.30, 0.0), 0.8, 1.20, 70)
+			if is_soft_boss_hit and dodge_component != null and attacker != null:
+				dodge_component.open_block_counter_window(attacker, attack_data, 0.95)
+			if dodge_component != null and dodge_component.floating_prompt != null and attacker != null:
+				dodge_component.floating_prompt.show_executed_flash(attacker, "", Color(0.42, 0.96, 1.0, 1.0), 0.36)
+			camera_impact_impulse.emit(0.42)
+			if target_group == &"enemies":
+				_trigger_counter_slowmo(0.46, 0.28)
+			parry_executed.emit(attacker, attack_data)
+			return false
+		var arms_avg: float = (get_body_part_ratio(CombatEnums.BodyPart.LEFT_ARM) + get_body_part_ratio(CombatEnums.BodyPart.RIGHT_ARM)) * 0.5
+		var arm_block_cost: float = guard_block_stamina_cost * lerpf(1.42, 1.0, clampf(arms_avg / 0.75, 0.0, 1.0))
+		if is_healthy_boss_hit or attack_data.guard_break or not consume_stamina(arm_block_cost):
+			# Un Jefe en buen estado NO se puede bloquear: rompe tu guardia y te obliga a esquivarlo
+			final_hp_damage = attack_data.hp_damage * (0.78 if is_healthy_boss_hit else 0.75)
+			final_structure_damage = attack_data.structure_damage * (1.50 if is_healthy_boss_hit else 1.45)
+			_set_state(CombatEnums.CombatState.STUNNED)
+			_stun_total_duration = 0.44
+			_state_timer = 0.44
+		else:
+			was_blocked = true
+			# Bloquear reduce el daño pero SIEMPRE traspasa un porcentaje real (24% -> hasta 38% si los brazos/equilibrio están gastados)
+			var arm_fatigue_chip: float = clampf((0.75 - arms_avg) / 0.75, 0.0, 1.0)
+			var bal_fatigue_chip: float = clampf((0.60 - (current_structure / maxf(1.0, max_structure))) / 0.60, 0.0, 1.0)
+			var eff_chip_ratio: float = 0.14 if is_soft_boss_hit else clampf(guard_hp_chip_ratio + arm_fatigue_chip * 0.10 + bal_fatigue_chip * 0.06, 0.22, 0.40)
+			final_hp_damage = maxf(1.5, attack_data.hp_damage * eff_chip_ratio)
+			final_structure_damage = attack_data.structure_damage * (0.35 if is_soft_boss_hit else guard_structure_ratio)
+			# Bloquear un ataque suave de un Jefe con poco equilibrio lo desestabiliza y abre ventana de CONTRAATAQUE!
+			if is_soft_boss_hit and target_group == &"enemies" and attacker != null and is_instance_valid(attacker):
+				var boss_c: CombatComponent = _get_combat_component(attacker)
+				if boss_c != null and boss_c.is_alive():
+					boss_c.cancel_attack_by_counter(0.72)
+				if dodge_component != null:
+					dodge_component.open_block_counter_window(attacker, attack_data, 0.95)
+				if owner_body != null:
+					SoundManager.play_sfx_3d(&"block_impact", owner_body.global_position + Vector3(0.0, 1.32, 0.0), 2.0, 1.16, 80)
+
+	_structure_regen_delay_timer = stats.structure_regen_delay if stats != null else 2.4
+	if not was_blocked and final_hp_damage >= 6.0:
+		_recent_damage_timer = 1.85
+
+	# Daño localizado por zona anatómica del modelo 3D (desgasta resistencia de Cara, Torso, Espalda, Brazos o Piernas)
+	var part_ratio_before: float = get_body_part_ratio(struck_part)
+	if was_blocked:
+		# Bloquear absorbe el impacto en los antebrazos y los desgasta progresivamente
+		var arm_block_wear: float = clampf(final_structure_damage * 0.34 + final_hp_damage * 0.85, 5.0, 13.0)
+		_damage_body_part(CombatEnums.BodyPart.LEFT_ARM, arm_block_wear, impact_world_pos)
+		_damage_body_part(CombatEnums.BodyPart.RIGHT_ARM, arm_block_wear, impact_world_pos)
+	else:
+		var part_wear: float = clampf(final_hp_damage * 1.65 + final_structure_damage * 0.42, 8.0, 42.0)
+		_damage_body_part(struck_part, part_wear, impact_world_pos)
+		# Efectos reales acumulados al debilitar una zona específica del cuerpo:
+		# - CABEZA: cada golpe adicional en una cabeza ya lastimada hace mucho más daño, equilibrio y aturdimiento
+		# - TORSO / ESPALDA: zona abdominal/costillas muy sensible -> más daño HP y te saca el aire (drena estamina)
+		# - PIERNAS: desestabiliza fuerte el equilibrio y te hace cojear/caminar más lento
+		# - BRAZOS: desgasta tu capacidad de golpeo (pegas más suave) y cuesta más bloquear
+		var weakness: float = clampf((0.75 - part_ratio_before) / 0.75, 0.0, 1.0)
+		match struck_part:
+			CombatEnums.BodyPart.HEAD:
+				final_hp_damage *= (1.0 + weakness * 0.65)
+				final_structure_damage *= (1.0 + weakness * 0.55)
+			CombatEnums.BodyPart.TORSO:
+				drain_stamina(8.0 + weakness * 16.0)
+				final_hp_damage *= (1.0 + weakness * 0.55)
+				final_structure_damage *= (1.0 + weakness * 0.35)
+			CombatEnums.BodyPart.BACK:
+				drain_stamina(6.0 + weakness * 12.0)
+				final_hp_damage *= (1.15 + weakness * 0.60)
+				final_structure_damage *= (1.30 + weakness * 0.65)
+			CombatEnums.BodyPart.LEFT_ARM, CombatEnums.BodyPart.RIGHT_ARM:
+				final_hp_damage *= (1.0 + weakness * 0.24)
+				final_structure_damage *= (1.0 + weakness * 0.20)
+			CombatEnums.BodyPart.LEGS:
+				final_hp_damage *= (1.0 + weakness * 0.32)
+				final_structure_damage *= (1.15 + weakness * 0.55)
+
+	_set_hp(current_hp - final_hp_damage)
+	_set_structure(current_structure - final_structure_damage)
+
+	# Calcular magnitud física real de conexión (energía del golpe + relación de masas + tipo de impacto)
+	var attacker_weight: float = 75.0
+	var attacker_combat: CombatComponent = _get_combat_component(attacker)
+	if attacker_combat != null:
+		attacker_weight = attacker_combat.weight
+	var mass_ratio: float = clampf(attacker_weight / maxf(25.0, weight), 0.55, 1.65)
+	var base_energy: float = (attack_data.hp_damage * 0.032) + (attack_data.structure_damage * 0.014)
+	var connection_magnitude: float = clampf(base_energy * mass_ratio, 0.35, 2.4)
+	if attack_data.attack_type == CombatEnums.AttackType.COUNTER:
+		connection_magnitude *= 1.25
+	elif attack_data.attack_type == CombatEnums.AttackType.HEAVY:
+		connection_magnitude *= 1.18
+	if from_blind_spot:
+		connection_magnitude *= 1.25
+	if was_blocked:
+		connection_magnitude *= 0.32
+	connection_magnitude = clampf(connection_magnitude, 0.25, 2.6)
+
+	# Vector de empuje EXACTO desde el punto 3D real del puño hacia el cuerpo golpeado
+	var body_hit_anchor: Vector3 = owner_body.global_position + Vector3(0.0, 1.28, 0.0)
+	if attack_data.attack_height == CombatEnums.AttackHeight.MID:
+		body_hit_anchor.y = owner_body.global_position.y + 1.02
+	elif attack_data.attack_height == CombatEnums.AttackHeight.LOW:
+		body_hit_anchor.y = owner_body.global_position.y + 0.65
+
+	var raw_impact_vec: Vector3 = hit_direction
+	if impact_world_pos != Vector3.ZERO and impact_world_pos.distance_squared_to(body_hit_anchor) > 0.002:
+		raw_impact_vec = (body_hit_anchor - impact_world_pos).normalized()
+
+	var kb_dir: Vector3 = Vector3(raw_impact_vec.x, 0.0, raw_impact_vec.z)
+	if kb_dir.length_squared() < 0.01:
+		kb_dir = Vector3(hit_direction.x, 0.0, hit_direction.z)
+	if kb_dir.length_squared() < 0.01 and attacker != null:
+		kb_dir = owner_body.global_position - attacker.global_position
+		kb_dir.y = 0.0
+	kb_dir = kb_dir.normalized() if kb_dir.length_squared() > 0.01 else Vector3.BACK
+
+	var local_hit_dir: Vector3 = raw_impact_vec
+	if visual_root != null:
+		local_hit_dir = visual_root.global_transform.basis.inverse() * raw_impact_vec
+	# Reforzar ligeramente el arco lateral del golpe si fue un hook/gancho
+	if attack_data.attack_direction == CombatEnums.AttackDirection.LEFT:
+		local_hit_dir.x += 0.45
+	elif attack_data.attack_direction == CombatEnums.AttackDirection.RIGHT:
+		local_hit_dir.x -= 0.45
+	local_hit_dir = local_hit_dir.normalized()
+
+	var hit_zone: CombatEnums.HitZone = _determine_hit_zone(attack_data, was_blocked, impact_world_pos, struck_part)
+	var balance_ratio: float = clampf(current_structure / maxf(1.0, max_structure), 0.0, 1.0)
+	var loss_dir: CombatEnums.BalanceLossDirection = _determine_balance_loss_direction(local_hit_dir, hit_zone, attack_data)
+	if not was_blocked:
+		last_balance_loss_dir = loss_dir
+	physical_impact_applied.emit(hit_zone, local_hit_dir, connection_magnitude, was_blocked, balance_ratio, loss_dir)
+
+	# Retroceso contenido y realista (sin salir volando lejos): la energía se absorbe en el cuerpo y en la pérdida de equilibrio.
+	# Solo empujones explícitos (shove/counter/ledge) o golpes muy pesados desplazan un paso más largo.
+	var is_shove_or_push: bool = (
+		attack_data.attack_type == CombatEnums.AttackType.COUNTER
+		or String(attack_data.attack_id).contains("shove")
+		or String(attack_data.attack_id).contains("push")
+	)
+	var kb_mult: float = 0.22
+	if was_blocked:
+		kb_mult = 0.16
+	elif is_shove_or_push:
+		kb_mult = 0.56
+	elif attack_data.attack_type == CombatEnums.AttackType.HEAVY:
+		kb_mult = 0.36
+	# Si el equilibrio está bajo (< 40%), el paso de tambaleo es un poco más pronunciado en la dirección del golpe
+	if not was_blocked and balance_ratio < 0.40:
+		kb_mult *= 1.32
+
+	var world_stumble_dir: Vector3 = kb_dir
+	if visual_root != null and not was_blocked and not is_shove_or_push:
+		var local_planar: Vector3 = Vector3(local_hit_dir.x, 0.0, local_hit_dir.z)
+		if local_planar.length_squared() > 0.02:
+			world_stumble_dir = (visual_root.global_transform.basis * local_planar.normalized())
+			world_stumble_dir.y = 0.0
+			world_stumble_dir = world_stumble_dir.normalized() if world_stumble_dir.length_squared() > 0.001 else kb_dir
+
+	var kb_force: float = clampf(attack_data.knockback_force * mass_ratio * kb_mult * clampf(connection_magnitude, 0.45, 1.45), 0.45, 5.2 if is_shove_or_push else 3.4)
+	_knockback_velocity = world_stumble_dir * kb_force
+	_wall_slam_checked = false
+
+	hit_received.emit(attacker, attack_data, final_hp_damage, final_structure_damage, was_blocked)
+	camera_impact_impulse.emit(clampf(connection_magnitude * (0.20 if was_blocked else 0.48), 0.1, 1.0))
+
+	if current_hp <= 0.0:
+		_handle_death()
+		return true
+
+	if current_state == CombatEnums.CombatState.KNOCKED_DOWN and not was_blocked:
+		# Al ser golpeado mientras está en la lona: acusa el castigo en el suelo (sin levantarse de golpe)
+		if attack_data.attack_id == &"low_rising_uppercut_r" and _state_timer < 0.45:
+			_state_timer = 1.05
+		else:
+			_state_timer = clampf(_state_timer + 0.30, 0.45, 1.40)
+
+	# Sistema de Equilibrio estilo Sekiro: al agotarse la barra entra en Situación Crítica (`STRUCTURE_BROKEN`).
+	# En Jefes: no tienen ejecución [F]; tambalean brevemente (2.0s) y al reponerse siguen con equilibrio bajo (ataques suaves).
+	if current_structure <= 0.0:
+		var is_self_boss: bool = _is_node_boss(owner_body)
+		var already_broken: bool = (current_state == CombatEnums.CombatState.STRUCTURE_BROKEN)
+		var enemy_heavy_fall: bool = (not is_self_boss and target_group == &"player" and (connection_magnitude >= 1.15 or attack_data.attack_type == CombatEnums.AttackType.HEAVY))
+		_cancel_active_attack()
+		if (already_broken or enemy_heavy_fall) and not is_self_boss and current_state != CombatEnums.CombatState.TAKEDOWN_VICTIM:
+			_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
+			_state_timer = knockdown_duration
+			balance_lost.emit(loss_dir, true)
+		elif current_state != CombatEnums.CombatState.STRUCTURE_BROKEN:
+			_critical_slowmo_used = false
+			_set_state(CombatEnums.CombatState.STRUCTURE_BROKEN)
+			_state_timer = 2.0 if is_self_boss else structure_broken_duration
+			structure_broken.emit(owner_body)
+			balance_lost.emit(loss_dir, false)
+	elif not was_blocked and current_state not in [CombatEnums.CombatState.TAKEDOWN_VICTIM, CombatEnums.CombatState.KNOCKED_DOWN]:
+		_cancel_active_attack()
+		_set_state(CombatEnums.CombatState.STUNNED)
+		# Stun proporcional al daño, desgaste de equilibrio Y sensibilidad acumulada en cabeza/cuerpo
+		var unbalance_bonus: float = (1.0 - balance_ratio) * 0.24
+		var head_concussion_bonus: float = 0.0
+		if struck_part == CombatEnums.BodyPart.HEAD:
+			var head_weak: float = clampf((0.75 - get_body_part_ratio(CombatEnums.BodyPart.HEAD)) / 0.75, 0.0, 1.0)
+			head_concussion_bonus = head_weak * 0.28
+		elif struck_part == CombatEnums.BodyPart.TORSO or struck_part == CombatEnums.BodyPart.BACK:
+			var body_weak: float = clampf((0.75 - get_body_part_ratio(struck_part)) / 0.75, 0.0, 1.0)
+			head_concussion_bonus = body_weak * 0.16
+		_stun_total_duration = clampf(0.22 + connection_magnitude * 0.19 + unbalance_bonus + head_concussion_bonus, 0.24, 0.96)
+		_state_timer = _stun_total_duration
+
+	return true
+
+
+func _determine_balance_loss_direction(
+	local_hit_dir: Vector3,
+	hit_zone: CombatEnums.HitZone,
+	attack_data: AttackData
+) -> CombatEnums.BalanceLossDirection:
+	if hit_zone == CombatEnums.HitZone.BODY and absf(local_hit_dir.x) < 0.72:
+		return CombatEnums.BalanceLossDirection.FORWARD
+	if attack_data.attack_direction == CombatEnums.AttackDirection.RIGHT and local_hit_dir.x < -0.25:
+		return CombatEnums.BalanceLossDirection.LEFT
+	if attack_data.attack_direction == CombatEnums.AttackDirection.LEFT and local_hit_dir.x > 0.25:
+		return CombatEnums.BalanceLossDirection.RIGHT
+	if absf(local_hit_dir.x) >= 0.42 and absf(local_hit_dir.x) >= absf(local_hit_dir.z) * 0.72:
+		return CombatEnums.BalanceLossDirection.LEFT if local_hit_dir.x < 0.0 else CombatEnums.BalanceLossDirection.RIGHT
+	if local_hit_dir.z < -0.35:
+		return CombatEnums.BalanceLossDirection.FORWARD
+	return CombatEnums.BalanceLossDirection.BACK
+
+
+func _resolve_struck_body_part(
+	forced_part: int,
+	attack_data: AttackData,
+	impact_world_pos: Vector3,
+	from_blind_spot: bool
+) -> CombatEnums.BodyPart:
+	if forced_part >= 0:
+		var bp: CombatEnums.BodyPart = forced_part as CombatEnums.BodyPart
+		if bp == CombatEnums.BodyPart.TORSO and from_blind_spot:
+			return CombatEnums.BodyPart.BACK
+		return bp
+	if from_blind_spot and attack_data.attack_height != CombatEnums.AttackHeight.HIGH:
+		return CombatEnums.BodyPart.BACK
+	if attack_data.attack_height == CombatEnums.AttackHeight.LOW:
+		return CombatEnums.BodyPart.LEGS
+	if impact_world_pos != Vector3.ZERO and owner_body != null:
+		var rel_y: float = impact_world_pos.y - owner_body.global_position.y
+		if rel_y >= 1.38:
+			return CombatEnums.BodyPart.HEAD
+		if rel_y <= 0.78:
+			return CombatEnums.BodyPart.LEGS
+		return CombatEnums.BodyPart.BACK if from_blind_spot else CombatEnums.BodyPart.TORSO
+	if attack_data.attack_height == CombatEnums.AttackHeight.HIGH:
+		return CombatEnums.BodyPart.HEAD
+	return CombatEnums.BodyPart.BACK if from_blind_spot else CombatEnums.BodyPart.TORSO
+
+
+func _determine_hit_zone(attack_data: AttackData, was_blocked: bool, impact_world_pos: Vector3 = Vector3.ZERO, struck_part: CombatEnums.BodyPart = CombatEnums.BodyPart.TORSO) -> CombatEnums.HitZone:
+	if was_blocked:
+		return CombatEnums.HitZone.GUARD
+	var anim_str: String = String(attack_data.animation_state).to_lower()
+	if anim_str.contains("uppercut") and struck_part == CombatEnums.BodyPart.HEAD:
+		return CombatEnums.HitZone.CHIN_UP
+	if struck_part == CombatEnums.BodyPart.HEAD:
+		return CombatEnums.HitZone.HEAD
+	if struck_part in [CombatEnums.BodyPart.TORSO, CombatEnums.BodyPart.BACK, CombatEnums.BodyPart.LEGS]:
+		return CombatEnums.HitZone.BODY
+	if impact_world_pos != Vector3.ZERO and owner_body != null:
+		var rel_y: float = impact_world_pos.y - owner_body.global_position.y
+		if rel_y >= 1.36:
+			return CombatEnums.HitZone.HEAD
+		if rel_y <= 1.26:
+			return CombatEnums.HitZone.BODY
+	if attack_data.attack_height == CombatEnums.AttackHeight.MID or anim_str.contains("body"):
+		return CombatEnums.HitZone.BODY
+	return CombatEnums.HitZone.HEAD
+
+
+func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_target: Node3D) -> bool:
+	var prepared_attack: AttackData = attack_data
+	if _is_node_boss(owner_body) and attack_data != null:
+		prepared_attack = attack_data.duplicate() as AttackData
+		if _is_low_balance_boss(owner_body):
+			# Jefe con POCO EQUILIBRIO -> ataque más suave y lento que SÍ puede bloquearse [Q] para contraatacar o atrapar [E]
+			prepared_attack.uncounterable = false
+			prepared_attack.guard_break = false
+			prepared_attack.hp_damage = attack_data.hp_damage * 0.68
+			prepared_attack.structure_damage = attack_data.structure_damage * 0.60
+			prepared_attack.set_meta(&"boss_soft_low_balance_attack", true)
+			prepared_attack.set_meta(&"boss_healthy_unblockable", false)
+		else:
+			# Jefe en BUEN ESTADO -> NO puede contraatacarse ni bloquearse: SOLO esquivarse
+			prepared_attack.uncounterable = true
+			prepared_attack.guard_break = true
+			prepared_attack.set_meta(&"boss_healthy_unblockable", true)
+			prepared_attack.set_meta(&"boss_soft_low_balance_attack", false)
+
+	active_attack = prepared_attack
+	_last_attack_id = prepared_attack.attack_id
+	_last_anim_state = prepared_attack.animation_state
+	_last_strike_hand = _get_attack_hand_sign(prepared_attack)
+	_telegraph_sent = false
+	_hit_applied_this_attack = false
+
+	soft_lock_target = forced_target if (forced_target != null and is_instance_valid(forced_target)) else find_soft_lock_target(input_dir_world, prepared_attack.magnet_range)
+
+	if soft_lock_target != null:
+		_face_target_instantly(soft_lock_target)
+		# Acercamiento real a distancia física de alcance de brazo/arma/suelo para que el puño o pie 3D conecte limpio
+		var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
+		var desired_dist: float = 1.08 if is_wep else 0.86
+		if prepared_attack.has_meta(&"ground_strike_lunge_dist"):
+			desired_dist = float(prepared_attack.get_meta(&"ground_strike_lunge_dist", desired_dist))
+		_perform_magnetic_lunge(soft_lock_target, desired_dist, minf(0.18, prepared_attack.startup_time))
+	elif input_dir_world.length_squared() > 0.01 and visual_root != null:
+		var flat_dir: Vector3 = Vector3(input_dir_world.x, 0.0, input_dir_world.z).normalized()
+		_face_direction_smoothly(flat_dir, 0.075)
+
+	_set_state(CombatEnums.CombatState.STARTUP)
+	var limb_slow: float = get_limb_startup_multiplier(prepared_attack.hitbox_socket)
+	var effective_startup: float = maxf(0.06, prepared_attack.startup_time * limb_slow)
+	# Ritmo variable realista en NPCs: jabs rápidos difíciles de contraatacar vs ganchos y pesados más lentos/engañadores
+	if target_group == &"player":
+		effective_startup = _compute_enemy_variable_startup(prepared_attack) * lerpf(1.0, limb_slow, 0.75)
+	_state_timer = effective_startup
+	attack_started.emit(prepared_attack, soft_lock_target)
+	attack_phase_changed.emit(prepared_attack, CombatEnums.CombatState.STARTUP, effective_startup)
+	_send_attack_telegraph()
+	return true
+
+
+func _compute_enemy_variable_startup(attack_data: AttackData) -> float:
+	var anim_s: String = String(attack_data.animation_state).to_lower()
+	var base_t: float = 0.38
+
+	# 1. Velocidad intrínseca por tipo de golpe (jabs veloces vs pesados amplios)
+	if attack_data.attack_type == CombatEnums.AttackType.HEAVY or anim_s.contains("overhand"):
+		base_t = randf_range(0.50, 0.64)
+		# A veces un pesado amaga/retrasa levemente el impacto para romper el ritmo automático de [E]
+		if randf() < 0.28:
+			base_t += 0.11
+	elif anim_s.contains("kick"):
+		base_t = randf_range(0.28, 0.38)
+	elif anim_s.contains("jab"):
+		base_t = randf_range(0.22, 0.30)
+	elif anim_s.contains("cross") or anim_s.contains("body_hook"):
+		base_t = randf_range(0.30, 0.40)
+	elif anim_s.contains("uppercut") or anim_s.contains("hook"):
+		base_t = randf_range(0.38, 0.48)
+	elif String(attack_data.attack_id).contains("shove"):
+		base_t = 0.42
+	else:
+		base_t = randf_range(0.28, 0.42)
+
+	# 2. Factor de arquetipo y Jefe:
+	# - Jefe en buen estado: manos élite muy rápidas (0.72x)
+	# - Jefe con POCO EQUILIBRIO: golpes visiblemente más suaves y lentos (1.28x) abiertos a bloqueo/contraataque
+	var arch_mult: float = 1.0
+	var is_soft_boss: bool = _is_low_balance_boss(owner_body)
+	if _is_node_boss(owner_body):
+		arch_mult = 1.28 if is_soft_boss else 0.72
+	elif stats != null:
+		match stats.archetype:
+			CombatEnums.EnemyArchetype.RUSHER:
+				arch_mult = 0.84
+			CombatEnums.EnemyArchetype.HEAVY_LEADER:
+				arch_mult = 1.12
+
+	# 3. Aceleración en combos (en Jefe con poco equilibrio no acelera: mantiene el ritmo cansado)
+	var combo_mult: float = 1.0 if is_soft_boss else (0.87 if (_combo_step_light + _combo_step_heavy) >= 1 else 1.0)
+
+	var min_clamp: float = 0.44 if is_soft_boss else (0.19 if attack_data.attack_type != CombatEnums.AttackType.HEAVY else 0.36)
+	return clampf(base_t * arch_mult * combo_mult, min_clamp, 0.78)
+
+
+func _process_timed_state() -> void:
+	match current_state:
+		CombatEnums.CombatState.STARTUP:
+			# Si el atacante estaba en punto ciego y el jugador giró el mouse a tiempo, dispara el prompt ahora
+			if not _telegraph_sent and active_attack != null:
+				_send_attack_telegraph()
+			if _state_timer <= 0.0:
+				_set_state(CombatEnums.CombatState.ACTIVE)
+				var active_dur: float = maxf(0.14, active_attack.active_time if active_attack != null else 0.16)
+				_state_timer = active_dur
+				_hit_victims_this_attack.clear()
+				_prev_strike_socket_pos = _get_hitbox_origin(active_attack.hitbox_socket if active_attack != null else &"hand_r")
+				attack_phase_changed.emit(active_attack, CombatEnums.CombatState.ACTIVE, active_dur)
+				_poll_physical_strike_contact()
+		CombatEnums.CombatState.ACTIVE:
+			if _state_timer <= 0.0:
+				_check_physical_evade_miss_on_active_end()
+				_set_state(CombatEnums.CombatState.RECOVERY)
+				var rec_dur: float = active_attack.recovery_time if active_attack != null else 0.22
+				_state_timer = rec_dur
+				attack_phase_changed.emit(active_attack, CombatEnums.CombatState.RECOVERY, rec_dur)
+		CombatEnums.CombatState.RECOVERY:
+			if _state_timer <= 0.0:
+				active_attack = null
+				attack_phase_changed.emit(null, CombatEnums.CombatState.IDLE, 0.0)
+				_set_state(CombatEnums.CombatState.IDLE)
+		CombatEnums.CombatState.DODGING, CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.WALL_SLAMMED, CombatEnums.CombatState.COUNTERING, CombatEnums.CombatState.COUNTER_WHIFF, CombatEnums.CombatState.GRAPPLED_VICTIM:
+			if _state_timer <= 0.0:
+				_set_state(CombatEnums.CombatState.IDLE)
+		CombatEnums.CombatState.KNOCKED_DOWN:
+			if _state_timer <= 0.0:
+				_set_structure(maxf(current_structure, max_structure * 0.60))
+				_set_state(CombatEnums.CombatState.IDLE)
+		CombatEnums.CombatState.STRUCTURE_BROKEN:
+			if _state_timer <= 0.0:
+				# En Jefes: se recompone todavía con equilibrio bajo (30%) lanzando ataques suaves antes de recuperar postura total
+				var recover_ratio: float = 0.30 if _is_node_boss(owner_body) else 0.50
+				_set_structure(max_structure * recover_ratio)
+				_set_state(CombatEnums.CombatState.IDLE)
+		CombatEnums.CombatState.TAKEDOWN_ATTACKER, CombatEnums.CombatState.TAKEDOWN_VICTIM:
+			if _state_timer <= 0.0 and is_alive():
+				_set_state(CombatEnums.CombatState.IDLE)
+
+
+func _send_attack_telegraph() -> void:
+	if _telegraph_sent or active_attack == null or owner_body == null:
+		return
+
+	var notified_target: Node3D = soft_lock_target
+	if notified_target == null:
+		notified_target = find_soft_lock_target(Vector3.ZERO, active_attack.range_distance + 1.4)
+
+	if notified_target != null and is_instance_valid(notified_target):
+		if not has_clear_strike_path(notified_target):
+			return
+		var target_perception: ThreatPerceptionComponent = notified_target.get_node_or_null("Components/ThreatPerceptionComponent") as ThreatPerceptionComponent
+		var in_blind_spot: bool = target_perception != null and target_perception.is_node_in_blind_spot(owner_body)
+		if not in_blind_spot:
+			_telegraph_sent = true
+			var target_dodge: AdaptiveDodgeComponent = _get_dodge_component(notified_target)
+			if target_dodge != null:
+				target_dodge.register_incoming_attack(owner_body, active_attack, maxf(0.18, _state_timer))
+			var target_combat: CombatComponent = _get_combat_component(notified_target)
+			if target_combat != null:
+				target_combat.notify_critical_incoming_opportunity()
+			if notified_target.has_method(&"on_incoming_attack_telegraphed"):
+				notified_target.call(&"on_incoming_attack_telegraphed", owner_body, active_attack)
+			attack_telegraphed.emit(owner_body, notified_target, active_attack)
+
+
+## Detección física 3D continua frame-a-frame durante ACTIVE:
+## Barre la trayectoria real del puño/pie/arma del modelo 3D contra los Hurtboxes 3D montados en los huesos del rival (Capa 64).
+## Si el puño pasa por el aire o el rival agachó/movió su cabeza/cuerpo fuera de la trayectoria -> NO conecta.
+func _poll_physical_strike_contact() -> void:
+	if active_attack == null or owner_body == null or not is_inside_tree():
+		return
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	if active_attack.attack_type == CombatEnums.AttackType.LIGHT and not _hit_victims_this_attack.is_empty():
+		return
+
+	var sock_name: StringName = active_attack.hitbox_socket
+	var raw_socket_pos: Vector3 = _get_hitbox_origin(sock_name)
+	var fwd: Vector3 = _get_forward_dir()
+	var is_wep: bool = (current_moveset != null and current_moveset.is_weapon_moveset) or sock_name == &"weapon_socket"
+	var is_low_ground: bool = bool(active_attack.get_meta(&"is_low_ground_strike", false))
+	var y_bias: float = float(active_attack.get_meta(&"ground_strike_y_bias", 0.0)) if is_low_ground else 0.0
+	if is_wep and not is_low_ground:
+		if active_attack.attack_height == CombatEnums.AttackHeight.LOW:
+			y_bias = -0.26
+		elif active_attack.attack_height == CombatEnums.AttackHeight.HIGH:
+			y_bias = 0.06
+	var tip_offset: Vector3 = fwd * (0.48 if is_wep else (0.16 if is_low_ground else 0.12)) + Vector3(0.0, y_bias, 0.0)
+	var cur_pos: Vector3 = raw_socket_pos + tip_offset
+	var prev_pos: Vector3 = _prev_strike_socket_pos + tip_offset
+	_prev_strike_socket_pos = raw_socket_pos
+
+	# Física de impacto: empujar props RigidBody3D (`env_throwable`) solo si el puño/arma pasa cerca
+	for prop_node: Node in tree.get_nodes_in_group(&"env_throwable"):
+		if prop_node is RigidBody3D:
+			var rb: RigidBody3D = prop_node as RigidBody3D
+			if rb.global_position.distance_to(cur_pos) <= (0.55 if is_wep else 0.38):
+				rb.apply_central_impulse((fwd + Vector3(0.0, 0.25, 0.0)).normalized() * active_attack.knockback_force * 1.4)
+
+	if _strike_query_sphere == null:
+		_strike_query_sphere = SphereShape3D.new()
+	_strike_query_sphere.radius = 0.25 if (is_wep or is_low_ground) else 0.165
+
+	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
+	var q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	q.shape = _strike_query_sphere
+	q.collision_mask = HumanoidSkeletonDriver.HURTBOX_COLLISION_LAYER
+	q.collide_with_areas = true
+	q.collide_with_bodies = false
+
+	# Barrer puntos a lo largo del recorrido real del puño/pie/rodilla/arma entre el frame anterior y el actual
+	var best_per_victim: Dictionary = {}
+	var sweep_steps: int = 4 if is_low_ground else 3
+	for step_i: int in range(sweep_steps):
+		var t: float = float(step_i) / float(sweep_steps - 1)
+		var sample_p: Vector3 = prev_pos.lerp(cur_pos, t)
+		q.transform = Transform3D(Basis.IDENTITY, sample_p)
+		var hits: Array[Dictionary] = space.intersect_shape(q, 16)
+		for h: Dictionary in hits:
+			var col_obj: Variant = h.get("collider", null)
+			if not (col_obj is Area3D):
+				continue
+			var area: Area3D = col_obj as Area3D
+			var v_var: Variant = area.get_meta(&"hurtbox_owner", null)
+			if not (v_var is Node3D):
+				continue
+			var victim: Node3D = v_var as Node3D
+			if victim == owner_body or not victim.is_in_group(target_group):
+				continue
+			if _hit_victims_this_attack.has(victim):
+				continue
+			if not has_clear_strike_path(victim):
+				continue
+
+			var raw_part: CombatEnums.BodyPart = area.get_meta(&"body_part", CombatEnums.BodyPart.TORSO) as CombatEnums.BodyPart
+			var exact_part: CombatEnums.BodyPart = _refine_part_front_or_back(victim, raw_part, sample_p)
+			var score: float = _score_hurtbox_match(victim, exact_part, area.global_position.distance_to(sample_p))
+			var vid: int = victim.get_instance_id()
+			if not best_per_victim.has(vid) or score > float((best_per_victim[vid] as Dictionary)["score"]):
+				best_per_victim[vid] = {
+					"victim": victim,
+					"part": exact_part,
+					"contact_pos": sample_p.lerp(area.global_position, 0.45),
+					"score": score,
+				}
+
+	if best_per_victim.is_empty():
+		return
+
+	var hit_connected: bool = false
+	for entry_v: Variant in best_per_victim.values():
+		var entry: Dictionary = entry_v as Dictionary
+		var victim: Node3D = entry["victim"] as Node3D
+		var struck_part: CombatEnums.BodyPart = entry["part"] as CombatEnums.BodyPart
+		var contact_pos: Vector3 = entry["contact_pos"] as Vector3
+
+		var to_victim: Vector3 = victim.global_position - owner_body.global_position
+		to_victim.y = 0.0
+		var hit_dir: Vector3 = to_victim.normalized() if to_victim.length_squared() > 0.001 else fwd
+		if not victim.has_method(&"receive_hit"):
+			continue
+
+		var strike_atk: AttackData = active_attack
+		var pwr_mult: float = get_strike_power_multiplier(sock_name)
+		if not is_equal_approx(pwr_mult, 1.0):
+			strike_atk = active_attack.duplicate() as AttackData
+			strike_atk.hp_damage = active_attack.hp_damage * pwr_mult
+			strike_atk.structure_damage = active_attack.structure_damage * lerpf(0.55, 1.15, clampf((pwr_mult - 0.45) / 0.70, 0.0, 1.0))
+
+		var landed: bool = bool(victim.call(&"receive_hit", owner_body, strike_atk, hit_dir, contact_pos, int(struck_part)))
+		_hit_victims_this_attack.append(victim)
+		if landed:
+			hit_connected = true
+			var v_combat: CombatComponent = _get_combat_component(victim)
+			var was_blocked: bool = v_combat != null and v_combat.is_guarding()
+			_spawn_contact_impact_fx(contact_pos, struck_part, was_blocked)
+			if not was_blocked:
+				var refund: float = 5.5 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 3.5
+				restore_stamina(refund)
+			attack_landed.emit(victim, strike_atk, was_blocked)
+			var kick: float = 0.45 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 0.18
+			camera_impact_impulse.emit(kick * (0.45 if was_blocked else 1.0))
+			if active_attack.attack_type in [CombatEnums.AttackType.HEAVY, CombatEnums.AttackType.COUNTER] and active_attack.hitstop_duration > 0.0:
+				_trigger_hitstop(active_attack.hitstop_duration * 0.65)
+			if active_attack.attack_type == CombatEnums.AttackType.LIGHT:
+				break
+
+	if hit_connected and env_component != null and current_moveset != null and current_moveset.is_weapon_moveset:
+		env_component.consume_weapon_durability(1)
+
+
+func _refine_part_front_or_back(victim: Node3D, raw_part: CombatEnums.BodyPart, contact_pos: Vector3) -> CombatEnums.BodyPart:
+	if raw_part != CombatEnums.BodyPart.TORSO:
+		return raw_part
+	var v_vis: Node3D = victim.get_node_or_null("VisualRoot") as Node3D
+	var v_fwd: Vector3 = -v_vis.global_transform.basis.z if v_vis != null else -victim.global_transform.basis.z
+	v_fwd.y = 0.0
+	v_fwd = v_fwd.normalized() if v_fwd.length_squared() > 0.001 else Vector3.FORWARD
+
+	var from_victim_to_att: Vector3 = owner_body.global_position - victim.global_position
+	from_victim_to_att.y = 0.0
+	var from_victim_to_contact: Vector3 = contact_pos - victim.global_position
+	from_victim_to_contact.y = 0.0
+	var dot_att: float = v_fwd.dot(from_victim_to_att.normalized()) if from_victim_to_att.length_squared() > 0.001 else 1.0
+	var dot_cnt: float = v_fwd.dot(from_victim_to_contact.normalized()) if from_victim_to_contact.length_squared() > 0.001 else 1.0
+	if dot_att < -0.22 or dot_cnt < -0.25:
+		return CombatEnums.BodyPart.BACK
+	return CombatEnums.BodyPart.TORSO
+
+
+func _score_hurtbox_match(victim: Node3D, part: CombatEnums.BodyPart, dist_to_bone: float) -> float:
+	var score: float = 2.0 - dist_to_bone * 4.0
+	var v_combat: CombatComponent = _get_combat_component(victim)
+	if v_combat != null and v_combat.is_guarding():
+		if part == CombatEnums.BodyPart.LEFT_ARM or part == CombatEnums.BodyPart.RIGHT_ARM:
+			score += 1.6
+	if active_attack != null:
+		if active_attack.attack_height == CombatEnums.AttackHeight.HIGH and part == CombatEnums.BodyPart.HEAD:
+			score += 1.35
+		elif active_attack.attack_height == CombatEnums.AttackHeight.MID and (part == CombatEnums.BodyPart.TORSO or part == CombatEnums.BodyPart.BACK):
+			score += 1.25
+		elif active_attack.attack_height == CombatEnums.AttackHeight.LOW and part == CombatEnums.BodyPart.LEGS:
+			score += 1.25
+	return score
+
+
+## Si un golpe terminó sin tocar ningún hurtbox 3D mientras el rival se agachó/inclinó físicamente fuera del camino,
+## premia ese esquive físico real (sin impactos fantasma al aire).
+func _check_physical_evade_miss_on_active_end() -> void:
+	if not _hit_victims_this_attack.is_empty() or active_attack == null or owner_body == null or not is_inside_tree():
+		return
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	for node: Node in tree.get_nodes_in_group(target_group):
+		if not (node is Node3D) or node == owner_body:
+			continue
+		var cand: Node3D = node as Node3D
+		if owner_body.global_position.distance_to(cand.global_position) > 1.75:
+			continue
+		var cand_dodge: AdaptiveDodgeComponent = _get_dodge_component(cand)
+		if cand_dodge != null and (cand_dodge.is_dodging or (cand_dodge.is_planted_stance and cand_dodge.planted_lean.length() > 0.35)):
+			cand_dodge.notify_physical_evade_miss(owner_body, active_attack)
+			break
+
+
+func _spawn_contact_impact_fx(world_pos: Vector3, part: CombatEnums.BodyPart, was_blocked: bool) -> void:
+	var tree_root: Node = get_tree().current_scene
+	if tree_root == null:
+		return
+	var particles: GPUParticles3D = GPUParticles3D.new()
+	particles.one_shot = true
+	particles.explosiveness = 0.95
+	particles.amount = 10 if was_blocked else 14
+	particles.lifetime = 0.24
+
+	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	pmat.direction = Vector3(0.0, 0.35, 0.0)
+	pmat.spread = 115.0
+	pmat.initial_velocity_min = 1.6
+	pmat.initial_velocity_max = 3.8
+	pmat.gravity = Vector3(0.0, -7.5, 0.0)
+	pmat.scale_min = 0.6
+	pmat.scale_max = 1.25
+	particles.process_material = pmat
+
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(0.045, 0.045)
+	var smat: StandardMaterial3D = StandardMaterial3D.new()
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	if was_blocked:
+		smat.albedo_color = Color(0.75, 0.90, 1.0, 0.85)
+	elif part == CombatEnums.BodyPart.HEAD:
+		smat.albedo_color = Color(1.0, 0.88, 0.72, 0.90)
+	else:
+		smat.albedo_color = Color(0.92, 0.86, 0.76, 0.82)
+	qm.material = smat
+	particles.draw_pass_1 = qm
+
+	tree_root.add_child(particles)
+	particles.global_position = world_pos
+	particles.emitting = true
+	get_tree().create_timer(0.45).timeout.connect(func() -> void:
+		if is_instance_valid(particles):
+			particles.queue_free()
+	)
+
+
+func _trigger_hitstop(duration: float) -> void:
+	if _is_counter_slowmo_active or Engine.time_scale < 0.85:
+		return
+	Engine.time_scale = 0.22
+	get_tree().create_timer(clampf(duration, 0.02, 0.075), true, false, true).timeout.connect(func() -> void:
+		if not _is_counter_slowmo_active and is_equal_approx(Engine.time_scale, 0.22):
+			Engine.time_scale = 1.0
+	)
+
+
+func _trigger_counter_slowmo(target_scale: float = 0.36, real_duration: float = 0.55) -> void:
+	var clamped_dur: float = clampf(real_duration, 0.30, 1.0)
+	var clamped_scale: float = clampf(target_scale, 0.22, 0.75)
+
+	if _slowmo_tween != null and _slowmo_tween.is_valid():
+		_slowmo_tween.kill()
+
+	_is_counter_slowmo_active = true
+	counter_slowmo_triggered.emit(clamped_dur)
+
+	var enter_t: float = 0.055
+	var hold_t: float = clamped_dur * 0.52
+	var exit_t: float = maxf(0.12, clamped_dur - enter_t - hold_t)
+
+	_slowmo_tween = create_tween()
+	_slowmo_tween.set_ignore_time_scale(true)
+	_slowmo_tween.tween_method(_set_engine_time_scale, Engine.time_scale, clamped_scale, enter_t).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_slowmo_tween.tween_interval(hold_t)
+	_slowmo_tween.tween_method(_set_engine_time_scale, clamped_scale, 1.0, exit_t).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_slowmo_tween.tween_callback(func() -> void:
+		Engine.time_scale = 1.0
+		_is_counter_slowmo_active = false
+	)
+
+
+func _set_engine_time_scale(value: float) -> void:
+	Engine.time_scale = clampf(value, 0.15, 1.0)
+
+
+func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: float) -> void:
+	if owner_body == null or target == null or not is_instance_valid(target):
+		return
+	var offset: Vector3 = target.global_position - owner_body.global_position
+	offset.y = 0.0
+	var current_dist: float = offset.length()
+	if current_dist <= desired_distance or current_dist > 5.5:
+		return
+
+	var dir: Vector3 = offset / current_dist
+	var leg_lunge_scale: float = lerpf(0.62, 1.0, clampf(get_body_part_ratio(CombatEnums.BodyPart.LEGS) / 0.75, 0.0, 1.0))
+	var raw_step: float = minf(current_dist - desired_distance, magnetic_lunge_speed * maxf(0.08, duration))
+	var move_dist: float = minf(raw_step, max_lunge_step * leg_lunge_scale)
+	if move_dist < 0.04:
+		return
+	var dest: Vector3 = owner_body.global_position + dir * move_dist
+
+	# Verificar con un raycast corto que no atravesamos paredes (`env_wall`) en el desplazamiento magnético
+	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
+	var ray_from: Vector3 = owner_body.global_position + Vector3(0.0, 0.9, 0.0)
+	var ray_to: Vector3 = dest + Vector3(0.0, 0.9, 0.0)
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_from, ray_to, 1)
+	query.exclude = [owner_body.get_rid()]
+	var hit: Dictionary = space.intersect_ray(query)
+	if not hit.is_empty():
+		var hit_pos: Vector3 = hit["position"] as Vector3
+		dest = Vector3(hit_pos.x, owner_body.global_position.y, hit_pos.z) - dir * 0.45
+
+	if _magnet_tween != null and _magnet_tween.is_valid():
+		_magnet_tween.kill()
+	_magnet_tween = create_tween()
+	_magnet_tween.tween_property(owner_body, "global_position", dest, maxf(0.08, duration)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func _apply_wall_slam_bonus(hp_bonus: float, structure_bonus: float, hard_slam: bool = true) -> void:
+	if not is_alive():
+		return
+	_set_hp(current_hp - hp_bonus)
+	_set_structure(current_structure - structure_bonus)
+	_knockback_velocity = Vector3.ZERO
+	camera_impact_impulse.emit(0.52 if hard_slam else 0.24)
+	if current_hp <= 0.0:
+		_handle_death()
+		return
+	if current_structure <= 0.0:
+		_set_state(CombatEnums.CombatState.STRUCTURE_BROKEN)
+		_state_timer = structure_broken_duration
+		structure_broken.emit(owner_body)
+	elif hard_slam:
+		_set_state(CombatEnums.CombatState.WALL_SLAMMED)
+		_state_timer = wall_slam_stun_duration
+	else:
+		_set_state(CombatEnums.CombatState.STUNNED)
+		_stun_total_duration = 0.52
+		_state_timer = 0.52
+
+
+func _cancel_active_attack() -> void:
+	active_attack = null
+	_state_timer = 0.0
+	attack_phase_changed.emit(null, CombatEnums.CombatState.IDLE, 0.0)
+	if _magnet_tween != null and _magnet_tween.is_valid():
+		_magnet_tween.kill()
+
+
+func _handle_death() -> void:
+	_cancel_active_attack()
+	_knockback_velocity = Vector3.ZERO
+	_set_state(CombatEnums.CombatState.DEAD)
+	died.emit(owner_body)
+
+
+func _set_state(new_state: CombatEnums.CombatState) -> void:
+	if current_state == new_state:
+		return
+	var old_state: CombatEnums.CombatState = current_state
+	current_state = new_state
+	state_changed.emit(old_state, new_state)
+	_refresh_damage_status()
+
+
+func _set_hp(value: float) -> void:
+	current_hp = clampf(value, 0.0, max_hp)
+	hp_changed.emit(current_hp, max_hp)
+	_refresh_damage_status()
+
+
+func _set_stamina(value: float) -> void:
+	current_stamina = clampf(value, 0.0, max_stamina)
+	stamina_changed.emit(current_stamina, max_stamina)
+
+
+func _set_structure(value: float) -> void:
+	current_structure = clampf(value, 0.0, max_structure)
+	structure_changed.emit(current_structure, max_structure)
+
+
+func _refresh_damage_status() -> void:
+	var new_status: CombatEnums.DamageStatus = get_damage_status()
+	if new_status != _last_damage_status:
+		_last_damage_status = new_status
+		damage_status_changed.emit(new_status)
+
+
+func _face_target_instantly(target: Node3D) -> void:
+	if visual_root == null or target == null:
+		return
+	var to_t: Vector3 = target.global_position - visual_root.global_position
+	to_t.y = 0.0
+	if to_t.length_squared() > 0.001:
+		_face_direction_smoothly(to_t.normalized(), 0.075)
+
+
+## Giro ultrarrápido suavizado por arco más corto (elimina saltos robóticos de 1 frame al cambiar de objetivo en combos).
+func _face_direction_smoothly(world_flat_dir: Vector3, duration: float = 0.075) -> void:
+	if visual_root == null or world_flat_dir.length_squared() < 0.001:
+		return
+	var target_yaw: float = atan2(-world_flat_dir.x, -world_flat_dir.z)
+	var start_yaw: float = visual_root.rotation.y
+	var diff: float = angle_difference(start_yaw, target_yaw)
+	if absf(diff) < 0.02:
+		visual_root.rotation.y = target_yaw
+		return
+	if _face_tween != null and _face_tween.is_valid():
+		_face_tween.kill()
+	_face_tween = create_tween()
+	var end_yaw: float = start_yaw + diff
+	_face_tween.tween_property(visual_root, "rotation:y", end_yaw, clampf(duration, 0.04, 0.14)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func _get_hitbox_origin(socket_name: StringName) -> Vector3:
+	if owner_body != null and owner_body.has_method(&"get_socket_global_position"):
+		var pos_var: Variant = owner_body.call(&"get_socket_global_position", socket_name)
+		if pos_var is Vector3:
+			return pos_var as Vector3
+	return owner_body.global_position + Vector3(0.0, 1.05, 0.0)
+
+
+func _get_forward_dir() -> Vector3:
+	var ref_basis: Basis = visual_root.global_transform.basis if visual_root != null else owner_body.global_transform.basis
+	var fwd: Vector3 = -ref_basis.z
+	fwd.y = 0.0
+	return fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+
+
+## Verifica físicamente que NO haya pared, puerta cerrada ni cambio de piso bloqueando el golpe entre atacante y víctima.
+func has_clear_strike_path(victim: Node3D) -> bool:
+	if owner_body == null or victim == null or not is_instance_valid(victim):
+		return false
+	if absf(victim.global_position.y - owner_body.global_position.y) > 1.45:
+		return false
+	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
+	var exclude_rids: Array[RID] = [owner_body.get_rid()]
+	if victim is CollisionObject3D:
+		exclude_rids.append((victim as CollisionObject3D).get_rid())
+	for h: float in [1.15, 1.45]:
+		var from_p: Vector3 = owner_body.global_position + Vector3(0.0, h, 0.0)
+		var to_p: Vector3 = victim.global_position + Vector3(0.0, h, 0.0)
+		if from_p.distance_squared_to(to_p) < 0.002:
+			return true
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from_p, to_p, 1)
+		q.exclude = exclude_rids
+		if space.intersect_ray(q).is_empty():
+			return true
+	return false
+
+
+func _get_combat_component(node: Node) -> CombatComponent:
+	if node == null:
+		return null
+	var direct: Node = node.get_node_or_null("Components/CombatComponent")
+	if direct is CombatComponent:
+		return direct as CombatComponent
+	return null
+
+
+func _is_node_boss(node: Node) -> bool:
+	return node != null and is_instance_valid(node) and node is EnemyAIController and (node as EnemyAIController).is_boss
+
+
+func _is_low_balance_boss(node: Node) -> bool:
+	if not _is_node_boss(node):
+		return false
+	return (node as EnemyAIController).is_boss_low_balance()
+
+
+func _is_healthy_boss(node: Node) -> bool:
+	if not _is_node_boss(node):
+		return false
+	return not (node as EnemyAIController).is_boss_low_balance()
+
+
+func _is_healthy_boss_attack(attacker: Node3D, attack_data: AttackData) -> bool:
+	if attack_data != null and bool(attack_data.get_meta(&"boss_healthy_unblockable", false)):
+		return true
+	if attack_data != null and bool(attack_data.get_meta(&"boss_soft_low_balance_attack", false)):
+		return false
+	return _is_healthy_boss(attacker)
+
+
+func _is_soft_boss_attack(attacker: Node3D, attack_data: AttackData) -> bool:
+	if attack_data != null and bool(attack_data.get_meta(&"boss_soft_low_balance_attack", false)):
+		return true
+	return _is_low_balance_boss(attacker)
+
+
+func _get_dodge_component(node: Node) -> AdaptiveDodgeComponent:
+	if node == null:
+		return null
+	var direct: Node = node.get_node_or_null("Components/AdaptiveDodgeComponent")
+	if direct is AdaptiveDodgeComponent:
+		return direct as AdaptiveDodgeComponent
+	return null
+
+
+func _on_dodge_started(_maneuver: CombatEnums.DodgeManeuver, _is_perfect: bool, _attacker: Node3D) -> void:
+	_set_state(CombatEnums.CombatState.DODGING)
+
+
+func _on_dodge_finished(_maneuver: CombatEnums.DodgeManeuver) -> void:
+	_is_critical_recovery_dodge = false
+	if current_state == CombatEnums.CombatState.DODGING:
+		_set_state(CombatEnums.CombatState.IDLE)
+
+
+func _on_planted_evade_reward(_maneuver: CombatEnums.DodgeManeuver, _attacker: Node3D) -> void:
+	# Recompensa por esquive limpio: si venía de situación crítica sin equilibrio, devuelve un impulso fuerte de Equilibrio + foco
+	if _is_critical_recovery_dodge:
+		_is_critical_recovery_dodge = false
+		restore_stamina(22.0)
+		_set_structure(current_structure + max_structure * 0.30)
+		if target_group == &"enemies":
+			_trigger_counter_slowmo(0.46, 0.30)
+		camera_impact_impulse.emit(0.26)
+	else:
+		restore_stamina(16.0)
+		_set_structure(current_structure + max_structure * 0.18)
+
+
+func _on_weapon_equipped(_weapon_name: String, moveset: MovesetResource, _durability: int) -> void:
+	if moveset != null:
+		current_moveset = moveset
+		_combo_step_light = 0
+		_combo_step_heavy = 0
+		moveset_changed.emit(current_moveset)
+
+
+func _on_weapon_broken(_weapon_name: String) -> void:
+	current_moveset = base_moveset
+	_combo_step_light = 0
+	_combo_step_heavy = 0
+	moveset_changed.emit(current_moveset)
+
+
+func _on_vault_started(_obstacle: Node) -> void:
+	_cancel_active_attack()
+	_set_state(CombatEnums.CombatState.VAULTING)
+
+
+func _on_vault_finished(_obstacle: Node) -> void:
+	if current_state == CombatEnums.CombatState.VAULTING:
+		_set_state(CombatEnums.CombatState.IDLE)

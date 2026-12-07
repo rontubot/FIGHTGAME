@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/CharacterStatsResource.gd" id="1_stats"]
+
+[resource]
+script = ExtResource("1_stats")
+character_id = &"protagonist"
+display_name = "Protagonist"
+archetype = 0
+max_hp = 160.0
+max_stamina = 165.0
+stamina_regen_rate = 34.0
+stamina_regen_delay = 0.45
+max_structure = 100.0
+structure_regen_rate = 16.0
+structure_regen_delay = 2.0
+exploration_walk_speed = 1.6
+move_speed = 2.8
+weight = 78.0
+rotation_speed = 16.0
+base_moveset_path = "res://data/movesets/protagonist_unarmed.json"
+visual_tint = Color(0.2, 0.52, 0.96, 1)
+visual_scale = 1.0

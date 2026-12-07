@@ -1,0 +1,679 @@
+class_name PlayerController
+extends FighterBase
+## Controlador del protagonista (Simulador de Combate y Sigilo):
+## - Cámara cercana inmersiva sobre el hombro/espalda con micro-sacudida física de impacto.
+## - El cuerpo sigue siempre la orientación del mouse (juego de pies exacto y puntos ciegos).
+## - Modo Sigilo (`C`/`Ctrl` cuando no estás detectado) + Noqueo Sigiloso (`F`) por la espalda.
+## - Retroceso tambaleante defensivo en la ventana de recuperación de `STUNNED`.
+
+signal environment_action_performed(action_group: StringName)
+signal stealth_state_changed(is_stealth: bool, stealth_target_ready: bool)
+
+@export_group("Immersive Over-the-Shoulder Camera")
+@export var mouse_sensitivity: float = 0.0028
+@export var min_pitch_deg: float = -42.0
+@export var max_pitch_deg: float = 20.0
+@export var body_follow_mouse_speed: float = 22.0
+@export var proximity_focus_assist_strength: float = 1.55
+
+@export_group("Grounded Footwork & Stealth")
+@export var acceleration: float = 16.0
+@export var friction: float = 20.0
+@export var combat_footwork_speed_scale: float = 0.78
+@export var sprint_speed: float = 3.15
+@export var sprint_stamina_cost_per_sec: float = 10.0
+@export var stealth_move_speed: float = 1.15
+@export var stagger_retreat_speed: float = 1.20
+
+@export_group("Combat Directional Dash (Shift Tap)")
+@export var combat_dash_speed: float = 7.4
+@export var combat_dash_duration: float = 0.24
+@export var combat_dash_cooldown: float = 0.40
+@export var shift_sprint_hold_threshold: float = 0.28
+
+@onready var camera_pivot: Node3D = $CameraPivot
+@onready var spring_arm: SpringArm3D = $CameraPivot/SpringArm3D
+@onready var camera_3d: Camera3D = $CameraPivot/SpringArm3D/Camera3D
+
+var is_exploration_mode: bool = true
+var is_sprinting: bool = false
+var _camera_pitch: float = -0.18
+var _camera_tween: Tween = null
+var _fov_tween: Tween = null
+var _base_camera_fov: float = 62.0
+var _mouse_idle_timer: float = 0.0
+var _situation_poll_timer: float = 0.0
+var _camera_shake: float = 0.0
+var _camera_base_offset: Vector3 = Vector3(0.32, 1.52, 0.0)
+var _breath_timer: float = 1.6
+var _space_hold_time: float = 0.0
+var _shift_hold_time: float = 0.0
+var _shift_started_in_combat: bool = false
+var _combat_dash_timer: float = 0.0
+var _combat_dash_duration_active: float = 0.24
+var _combat_dash_cooldown_timer: float = 0.0
+var _combat_dash_world_dir: Vector3 = Vector3.ZERO
+var _combat_dash_local_dir: Vector2 = Vector2.ZERO
+
+
+func _ready() -> void:
+	actor_group = &"player"
+	opponent_group = &"enemies"
+	super._ready()
+	CombatDirector.set_player(self)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if camera_pivot != null:
+		_camera_base_offset = camera_pivot.position
+		camera_pivot.rotation.x = _camera_pitch
+	if camera_3d != null:
+		_base_camera_fov = camera_3d.fov
+	if combat_component != null:
+		combat_component.camera_impact_impulse.connect(_on_camera_impact_impulse)
+		combat_component.counter_slowmo_triggered.connect(_on_counter_slowmo_triggered)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if get_tree().paused:
+		return
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var mm: InputEventMouseMotion = event as InputEventMouseMotion
+		if camera_pivot != null:
+			camera_pivot.rotate_y(-mm.relative.x * mouse_sensitivity)
+			_camera_pitch = clampf(
+				_camera_pitch - mm.relative.y * mouse_sensitivity,
+				deg_to_rad(min_pitch_deg),
+				deg_to_rad(max_pitch_deg)
+			)
+			camera_pivot.rotation.x = _camera_pitch
+			if mm.relative.length_squared() > 0.25:
+				_mouse_idle_timer = 0.0
+
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			return
+
+	if combat_component == null or not combat_component.is_alive():
+		return
+
+	var aim_dir: Vector3 = _get_mouse_look_forward()
+
+	if event.is_action_pressed(&"attack_light"):
+		_exit_stealth()
+		combat_component.request_light_attack(aim_dir)
+	elif event.is_action_pressed(&"attack_heavy"):
+		_exit_stealth()
+		combat_component.request_heavy_attack(aim_dir)
+	elif event.is_action_pressed(&"throw_weapon"):
+		# Ruedita del mouse: lanza el arma equipada (o un objeto cercano) hacia lo que estés apuntando
+		_exit_stealth()
+		var target_pos: Vector3 = _get_aim_target_world_position()
+		if env_component != null:
+			if env_component.try_throw_equipped_weapon(target_pos):
+				environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_WEAPON)
+			elif env_component.try_use_nearest_throwable_toward(target_pos):
+				environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_THROWABLE)
+	elif event.is_action_pressed(&"interact_pickup"):
+		if not combat_component.try_arkham_counter():
+			var visible_target: Node3D = combat_component.find_soft_lock_target(aim_dir, 7.0)
+			var action: StringName = env_component.try_contextual_interact(visible_target)
+			if action != &"":
+				environment_action_performed.emit(action)
+			elif CombatDirector.get_active_enemy_count() > 0:
+				# Penaliza spamear [E] al vacío en combate: consume estamina y deja breve apertura
+				combat_component.trigger_counter_whiff()
+	elif event.is_action_pressed(&"dodge"):
+		# Toque rápido de [ESPACIO]: esquive situacional inteligente / finta instantánea (sin avisos en pantalla).
+		# Mantener [ESPACIO] > 0.22s entra suavemente en Guardia Plantada (cubrirse + movimiento manual de cabeza).
+		if is_stealthing:
+			_exit_stealth()
+		_space_hold_time = 0.0
+		var raw_wasd: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_backward")
+		combat_component.request_smart_tap_dodge(raw_wasd)
+	elif event.is_action_pressed(&"dodge_duck"):
+		# Si no hay combate activo detectado, C/Ctrl alterna Modo Sigilo real;
+		# en combate activo ejecuta Bob & Weave (Duck) de boxeo.
+		if CombatDirector.get_active_enemy_count() == 0:
+			set_stealth_enabled(not is_stealthing)
+		else:
+			combat_component.request_duck()
+	elif event.is_action_pressed(&"sprint") and not event.is_echo():
+		# En posición de combate, un toque de [Shift] ejecuta un paso explosivo / dodge-sprint 360°
+		# manteniendo la guardia alta y la vista clavada en el objetivo (mantenerlo >= 0.28s pasa a sprint libre).
+		_shift_hold_time = 0.0
+		_shift_started_in_combat = is_in_combat_posture()
+		if _shift_started_in_combat:
+			_try_start_combat_dash()
+	elif event.is_action_pressed(&"takedown"):
+		# Prioridad: Noqueo Sigiloso si hay un NPC desprevenido cerca; si no, Remate KO de combate
+		if not combat_component.try_stealth_takedown():
+			_exit_stealth()
+			combat_component.try_takedown(aim_dir)
+
+
+func _physics_process(delta: float) -> void:
+	_mouse_idle_timer += delta
+	_situation_poll_timer -= delta
+	_combat_dash_cooldown_timer = maxf(0.0, _combat_dash_cooldown_timer - delta)
+	_update_camera_shake(delta)
+	_update_protagonist_breathing(delta)
+
+	if combat_component == null or not combat_component.is_alive():
+		_combat_dash_timer = 0.0
+		if stickman_animator != null and stickman_animator.is_combat_dash_active():
+			stickman_animator.set_combat_dash_pose(false, Vector2.ZERO, 0.0)
+		apply_gravity(delta)
+		move_and_slide()
+		return
+
+	# Si el combate se activó (nos detectaron), salir de sigilo automáticamente
+	if is_stealthing and CombatDirector.get_active_enemy_count() > 0:
+		_exit_stealth()
+
+	# Control de pulsación vs mantenido de [Shift]
+	if Input.is_action_pressed(&"sprint"):
+		_shift_hold_time += delta
+	else:
+		_shift_hold_time = 0.0
+		_shift_started_in_combat = false
+
+	# Si el paso rápido de combate fue interrumpido (golpe recibido, ataque encadenado, etc.), limpiar estado
+	if _combat_dash_timer > 0.0 and combat_component.current_state != CombatEnums.CombatState.DODGING:
+		_combat_dash_timer = 0.0
+		if stickman_animator != null:
+			stickman_animator.set_combat_dash_pose(false, Vector2.ZERO, 0.0)
+
+	# Guardia alta de boxeo sostenida con Q (si no está ya en Guardia Plantada con Espacio)
+	var plant_pressed: bool = Input.is_action_pressed(&"dodge")
+	if plant_pressed:
+		_space_hold_time += delta
+	else:
+		_space_hold_time = 0.0
+	if combat_component.current_state not in [
+		CombatEnums.CombatState.DODGING,
+		CombatEnums.CombatState.COUNTERING,
+		CombatEnums.CombatState.COUNTER_WHIFF,
+		CombatEnums.CombatState.GRAPPLED_VICTIM,
+	]:
+		var guard_pressed: bool = Input.is_action_pressed(&"guard") and not plant_pressed
+		var guard_just_pressed: bool = Input.is_action_just_pressed(&"guard") and not plant_pressed
+		if guard_pressed and is_stealthing:
+			_exit_stealth()
+		combat_component.set_guarding(guard_pressed, guard_just_pressed)
+
+	_apply_proximity_threat_focus_assist(delta)
+
+	# El cuerpo del jugador sigue hacia donde apunta el mouse (salvo durante sprint, llave o remate)
+	if not is_sprinting and combat_component.current_state not in [
+		CombatEnums.CombatState.TAKEDOWN_ATTACKER,
+		CombatEnums.CombatState.COUNTERING,
+		CombatEnums.CombatState.GRAPPLED_VICTIM,
+	]:
+		_align_body_to_mouse(delta)
+
+	apply_gravity(delta)
+
+	# MODO GUARDIA PLANTADA (`[ ESPACIO ]` mantenido >= 0.22s + `WASD`):
+	# Un toque rápido ejecuta solo la finta/esquive situacional; mantenerlo planta los pies y cierra guardia.
+	var holding_plant: bool = (
+		plant_pressed
+		and _space_hold_time >= 0.22
+		and _combat_dash_timer <= 0.0
+		and not is_stealthing
+		and combat_component.can_move()
+		and not env_component.is_vaulting
+		and dodge_component != null
+	)
+
+	if holding_plant:
+		is_sprinting = false
+		if stickman_animator != null:
+			stickman_animator.set_sprinting(false)
+		combat_component.set_planted_slip_state(true)
+		var raw_wasd: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_backward")
+		var active_lean: bool = dodge_component.update_planted_stance(true, raw_wasd, delta)
+		if active_lean:
+			combat_component.drain_stamina(4.0 * delta)
+		# Frenar pies en seco para mantener base firme estática
+		velocity.x = move_toward(velocity.x, 0.0, friction * 1.8 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, friction * 1.8 * delta)
+		move_and_slide()
+		update_locomotion_animation(Vector3.ZERO)
+		_update_player_status_card_tag(true, dodge_component.planted_lean)
+	else:
+		if dodge_component != null and dodge_component.is_planted_stance:
+			dodge_component.update_planted_stance(false, Vector2.ZERO, delta)
+		combat_component.set_planted_slip_state(false)
+
+		if _combat_dash_timer > 0.0 and not env_component.is_vaulting and combat_component.current_state == CombatEnums.CombatState.DODGING:
+			# Paso explosivo / dodge-sprint de combate en 360°: rápido, mantiene guardia y mira siempre al objetivo
+			is_sprinting = false
+			_combat_dash_timer = maxf(0.0, _combat_dash_timer - delta)
+			var dash_u: float = clampf(1.0 - (_combat_dash_timer / maxf(0.05, _combat_dash_duration_active)), 0.0, 1.0)
+			var speed_curve: float = lerpf(1.18, 0.28, pow(dash_u, 1.35))
+			var leg_mult: float = combat_component.get_leg_speed_multiplier()
+			var dash_leg_scale: float = lerpf(0.68, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0))
+			var dir_scale: float = 0.94 if _combat_dash_local_dir.y < -0.5 else 1.0
+			var dash_vel: Vector3 = _combat_dash_world_dir * (combat_dash_speed * speed_curve * dash_leg_scale * dir_scale)
+			velocity.x = dash_vel.x
+			velocity.z = dash_vel.z
+			update_door_push_interaction(dash_vel, delta)
+			move_and_slide()
+			update_locomotion_animation(velocity)
+			if stickman_animator != null:
+				stickman_animator.set_sprinting(false)
+				stickman_animator.set_combat_dash_pose(_combat_dash_timer > 0.0, _combat_dash_local_dir, dash_u)
+		else:
+			if stickman_animator != null and stickman_animator.is_combat_dash_active():
+				stickman_animator.set_combat_dash_pose(false, Vector2.ZERO, 0.0)
+
+			if not combat_component.can_move() or env_component.is_vaulting:
+				update_door_push_interaction(Vector3.ZERO, delta)
+
+			if combat_component.can_move() and not env_component.is_vaulting:
+				var move_dir: Vector3 = _get_camera_relative_input()
+				var look_fwd: Vector3 = _get_mouse_look_forward()
+				var in_combat_stance: bool = _shift_started_in_combat or is_in_combat_posture()
+				var shift_held_for_sprint: bool = (
+					Input.is_action_pressed(&"sprint")
+					and (not in_combat_stance or _shift_hold_time >= shift_sprint_hold_threshold)
+				)
+				var wants_sprint: bool = (
+					shift_held_for_sprint
+					and move_dir.length_squared() > 0.01
+					and combat_component.current_state != CombatEnums.CombatState.GUARDING
+					and combat_component.has_stamina(5.0 if not is_sprinting else 0.5)
+				)
+				if wants_sprint:
+					if is_stealthing:
+						_exit_stealth()
+					is_sprinting = true
+					combat_component.drain_stamina(sprint_stamina_cost_per_sec * delta)
+				else:
+					is_sprinting = false
+
+				if stickman_animator != null:
+					stickman_animator.set_sprinting(is_sprinting)
+
+				var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+				var target_speed: float = (sprint_speed * lerpf(0.62, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0))) if is_sprinting else _get_active_move_speed()
+
+				# Juego de pies realista: retroceder es más pausado y controlado que avanzar (salvo al correr libre)
+				if not is_sprinting and move_dir.length_squared() > 0.01 and move_dir.dot(look_fwd) < -0.35:
+					target_speed *= 0.76
+				elif is_sprinting and move_dir.length_squared() > 0.01:
+					# Al esprintar, el cuerpo gira orgánicamente hacia la dirección de carrera
+					rotate_visual_toward(move_dir, delta * 0.9)
+
+				if combat_component.current_state == CombatEnums.CombatState.GUARDING:
+					target_speed *= 0.45
+
+				var desired_vel: Vector3 = move_dir * target_speed
+				update_door_push_interaction(desired_vel, delta)
+				var blend: float = acceleration if move_dir.length_squared() > 0.01 else friction
+				velocity.x = move_toward(velocity.x, desired_vel.x, blend * delta)
+				velocity.z = move_toward(velocity.z, desired_vel.z, blend * delta)
+
+				move_and_slide()
+				update_locomotion_animation(velocity)
+			elif combat_component.can_stagger_move():
+				is_sprinting = false
+				if stickman_animator != null:
+					stickman_animator.set_sprinting(false)
+				# Momento de stun o equilibrio roto: permite tambalearse lentamente sin quedarse petrificado
+				var move_dir: Vector3 = _get_camera_relative_input()
+				var spd_mult: float = 0.68 if combat_component.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN else 1.0
+				var desired_vel: Vector3 = move_dir * (stagger_retreat_speed * spd_mult)
+				velocity.x = move_toward(velocity.x, desired_vel.x, 14.0 * delta)
+				velocity.z = move_toward(velocity.z, desired_vel.z, 14.0 * delta)
+				move_and_slide()
+				update_locomotion_animation(velocity)
+			else:
+				is_sprinting = false
+				if stickman_animator != null:
+					stickman_animator.set_sprinting(false)
+				velocity.x = move_toward(velocity.x, 0.0, friction * 1.25 * delta)
+				velocity.z = move_toward(velocity.z, 0.0, friction * 1.25 * delta)
+				update_locomotion_animation(velocity)
+
+		_update_player_status_card_tag(false, Vector2.ZERO)
+
+	_update_combat_readiness()
+
+	if _situation_poll_timer <= 0.0:
+		_situation_poll_timer = 0.1
+		if situational_detector != null:
+			var locked_target: Node3D = threat_perception.primary_threat if threat_perception != null else null
+			var stance: CombatEnums.Stance = dodge_component.current_stance if dodge_component != null else CombatEnums.Stance.STANDING
+			situational_detector.sample_situation(locked_target, velocity, stance)
+		var stealth_ready: bool = combat_component.find_stealth_takedown_candidate() != null
+		stealth_state_changed.emit(is_stealthing, stealth_ready)
+
+
+func set_stealth_enabled(enabled: bool) -> void:
+	is_stealthing = enabled
+	if stickman_animator != null:
+		stickman_animator.set_stealth_mode(enabled)
+	var stealth_ready: bool = combat_component != null and combat_component.find_stealth_takedown_candidate() != null
+	stealth_state_changed.emit(is_stealthing, stealth_ready)
+
+
+func _exit_stealth() -> void:
+	if is_stealthing:
+		set_stealth_enabled(false)
+
+
+func is_in_combat_posture() -> bool:
+	if is_stealthing or combat_component == null or not combat_component.is_alive():
+		return false
+	if CombatDirector.get_active_enemy_count() > 0:
+		return true
+	if combat_component.is_guarding():
+		return true
+	if stickman_animator != null and stickman_animator.get_combat_readiness() >= 0.45:
+		return true
+	return false
+
+
+func _try_start_combat_dash() -> bool:
+	if _combat_dash_cooldown_timer > 0.0 or _combat_dash_timer > 0.0:
+		return false
+	if combat_component == null or not combat_component.is_alive():
+		return false
+	if env_component != null and env_component.is_vaulting:
+		return false
+
+	var move_dir: Vector3 = _get_camera_relative_input()
+	var look_fwd: Vector3 = _get_mouse_look_forward()
+	var dash_dir: Vector3 = move_dir if move_dir.length_squared() > 0.01 else look_fwd
+	dash_dir.y = 0.0
+	if dash_dir.length_squared() < 0.001:
+		dash_dir = Vector3.FORWARD
+	else:
+		dash_dir = dash_dir.normalized()
+
+	var look_right: Vector3 = look_fwd.cross(Vector3.UP)
+	if look_right.length_squared() < 0.001:
+		look_right = Vector3.RIGHT
+	else:
+		look_right = look_right.normalized()
+
+	var local_2d: Vector2 = Vector2(
+		clampf(dash_dir.dot(look_right), -1.0, 1.0),
+		clampf(dash_dir.dot(look_fwd), -1.0, 1.0)
+	)
+	if local_2d.length_squared() > 0.001:
+		local_2d = local_2d.normalized()
+
+	if not combat_component.request_combat_dash(local_2d, combat_dash_duration):
+		return false
+
+	_exit_stealth()
+	is_sprinting = false
+	_combat_dash_world_dir = dash_dir
+	_combat_dash_local_dir = local_2d
+	_combat_dash_duration_active = combat_dash_duration
+	_combat_dash_timer = combat_dash_duration
+	_combat_dash_cooldown_timer = combat_dash_cooldown
+	if stickman_animator != null:
+		stickman_animator.set_sprinting(false)
+		stickman_animator.set_combat_dash_pose(true, local_2d, 0.0)
+	SoundManager.play_sfx_3d(&"whoosh_light", global_position + Vector3(0.0, 1.15, 0.0), 0.2, 1.18, 85)
+	return true
+
+
+func _update_player_status_card_tag(is_planted: bool, lean_vec: Vector2) -> void:
+	if status_card == null or combat_component == null:
+		return
+	var formation: CombatEnums.GuardFormation = CombatEnums.GuardFormation.RELAXED
+	if threat_perception != null and not threat_perception.surround_context.is_empty():
+		formation = threat_perception.surround_context.get("formation", CombatEnums.GuardFormation.RELAXED) as CombatEnums.GuardFormation
+	var form_label: String = CombatEnums.guard_formation_to_label(formation)
+
+	if is_planted:
+		var dir_tag: String = "CENTRO"
+		if lean_vec.y < -0.40:
+			dir_tag = "DUCK / ABAJO"
+		elif lean_vec.y > 0.40:
+			dir_tag = "PULL-BACK"
+		elif lean_vec.x < -0.35:
+			dir_tag = "SLIP IZQ"
+		elif lean_vec.x > 0.35:
+			dir_tag = "SLIP DER"
+		elif formation == CombatEnums.GuardFormation.SURROUNDED_360:
+			dir_tag = "360°"
+		status_card.set_extra_tag("GUARDIA PLANTADA • %s" % dir_tag, Color(0.32, 0.94, 1.0, 1.0))
+	elif combat_component.current_state == CombatEnums.CombatState.COUNTERING:
+		status_card.set_extra_tag("APLICANDO LLAVE", Color(1.0, 0.85, 0.25, 1.0))
+	elif combat_component.current_state == CombatEnums.CombatState.COUNTER_WHIFF:
+		status_card.set_extra_tag("AGARRE AL VACÍO", Color(1.0, 0.42, 0.32, 1.0))
+	elif combat_component.current_state == CombatEnums.CombatState.GUARDING:
+		var g_txt: String = "GUARDIA ALTA • %s" % form_label if formation != CombatEnums.GuardFormation.RELAXED else "GUARDIA ALTA"
+		status_card.set_extra_tag(g_txt, Color(0.55, 0.85, 1.0, 1.0))
+	elif is_sprinting:
+		status_card.set_extra_tag("CORRIENDO • SPRINT", Color(0.42, 0.92, 1.0, 1.0))
+	elif is_stealthing:
+		status_card.set_extra_tag("MODO SIGILO", Color(0.45, 0.95, 0.62, 1.0))
+	elif dodge_component != null and dodge_component.counter_ready:
+		status_card.set_extra_tag("¡VENTANA CONTRA!", Color(0.35, 1.0, 0.65, 1.0))
+	elif formation in [
+		CombatEnums.GuardFormation.SURROUNDED_360,
+		CombatEnums.GuardFormation.FLANK_LEFT_COVER,
+		CombatEnums.GuardFormation.FLANK_RIGHT_COVER,
+		CombatEnums.GuardFormation.REAR_ALERT,
+	]:
+		var alert_col: Color = Color(1.0, 0.56, 0.24, 1.0) if formation == CombatEnums.GuardFormation.SURROUNDED_360 else Color(0.96, 0.82, 0.32, 1.0)
+		status_card.set_extra_tag(form_label, alert_col)
+	else:
+		status_card.set_extra_tag("")
+
+
+func _update_combat_readiness() -> void:
+	# En modo sigilo, mantiene postura baja sigilosa en vez de levantar guardia de boxeo
+	if is_stealthing:
+		set_combat_readiness(0.0, 0.0)
+		return
+
+	var target_ready: float = 0.0
+	var target_aggr: float = 0.0
+
+	if combat_component != null and combat_component.current_state not in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+		target_ready = 1.0
+		target_aggr = 0.75
+
+	# Solo activa modo agresivo si hay enemigos en combate activo o amenaza cercana frente a ti
+	var active_hostiles: int = CombatDirector.get_active_enemy_count()
+	if active_hostiles > 0:
+		target_ready = maxf(target_ready, 0.96)
+		target_aggr = maxf(target_aggr, 0.50)
+
+	if threat_perception != null and not threat_perception.visible_threats.is_empty():
+		var top_threat: Dictionary = threat_perception.visible_threats[0]
+		var dist: float = float(top_threat.get("distance", 99.0))
+		var score: float = float(top_threat.get("threat_score", 0.0))
+		# Si un rival ya está alerta o muy cerca de pie (< 4.8m), el protagonista sube los brazos
+		if active_hostiles > 0 or dist < 5.2:
+			var prox_ready: float = clampf((6.2 - dist) / 2.2, 0.0, 1.0)
+			target_ready = maxf(target_ready, prox_ready)
+			var aggr_from_threat: float = clampf(score / 8.5, 0.25, 1.0)
+			target_aggr = maxf(target_aggr, aggr_from_threat)
+
+	set_combat_readiness(target_ready, target_aggr)
+
+
+func set_exploration_mode(enabled: bool) -> void:
+	is_exploration_mode = enabled
+
+
+func transition_camera_spring(target_length: float, duration: float = 0.75, target_pitch_deg: float = -11.0) -> void:
+	if spring_arm == null:
+		return
+	if _camera_tween != null and _camera_tween.is_valid():
+		_camera_tween.kill()
+	# Mantener siempre la cámara cercana a la espalda para inmersión de simulador
+	var clamped_len: float = clampf(target_length, 2.0, 3.1)
+	_camera_tween = create_tween()
+	_camera_tween.tween_property(spring_arm, "spring_length", clamped_len, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if camera_pivot != null:
+		_camera_pitch = deg_to_rad(clampf(target_pitch_deg, -18.0, -6.0))
+		_camera_tween.parallel().tween_property(camera_pivot, "rotation:x", _camera_pitch, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+func _on_camera_impact_impulse(strength: float) -> void:
+	_camera_shake = maxf(_camera_shake, clampf(strength * 0.14, 0.02, 0.14))
+
+
+func _on_counter_slowmo_triggered(duration_sec: float) -> void:
+	if camera_3d == null:
+		return
+	if _fov_tween != null and _fov_tween.is_valid():
+		_fov_tween.kill()
+	var target_fov: float = maxf(50.0, _base_camera_fov - 5.5)
+	_fov_tween = create_tween()
+	_fov_tween.set_ignore_time_scale(true)
+	_fov_tween.tween_property(camera_3d, "fov", target_fov, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_fov_tween.tween_interval(maxf(0.12, duration_sec * 0.45))
+	_fov_tween.tween_property(camera_3d, "fov", _base_camera_fov, maxf(0.18, duration_sec * 0.48)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+func _update_protagonist_breathing(delta: float) -> void:
+	if combat_component == null or not combat_component.is_alive():
+		return
+	_breath_timer -= delta
+	if _breath_timer > 0.0:
+		return
+
+	var st_ratio: float = combat_component.get_stamina_ratio()
+	var dmg_status: CombatEnums.DamageStatus = combat_component.get_damage_status()
+	var is_exerted: bool = st_ratio < 0.62 or is_sprinting or dmg_status >= CombatEnums.DamageStatus.BRUISED
+	if is_exerted:
+		var fatigue: float = clampf(1.0 - st_ratio, 0.0, 1.0)
+		var vol_boost: float = lerpf(-2.5, 3.5, fatigue)
+		SoundManager.play_sfx(&"breath_heavy", vol_boost, _voice_pitch_mult, 550)
+		_breath_timer = lerpf(1.65, 0.92, fatigue)
+	else:
+		SoundManager.play_sfx(&"breath_calm", -1.0, _voice_pitch_mult, 1200)
+		_breath_timer = randf_range(3.2, 4.8)
+
+
+func _update_camera_shake(delta: float) -> void:
+	if camera_pivot == null:
+		return
+	if _camera_shake > 0.001:
+		camera_pivot.position = _camera_base_offset + Vector3(
+			randf_range(-_camera_shake, _camera_shake),
+			randf_range(-_camera_shake * 0.7, _camera_shake * 0.7),
+			0.0
+		)
+		_camera_shake = move_toward(_camera_shake, 0.0, 0.75 * delta)
+	else:
+		camera_pivot.position = camera_pivot.position.lerp(_camera_base_offset, clampf(12.0 * delta, 0.0, 1.0))
+
+
+func _align_body_to_mouse(delta: float) -> void:
+	if visual_root == null or camera_pivot == null:
+		return
+	var target_dir: Vector3 = _get_mouse_look_forward()
+	if target_dir.length_squared() < 0.001:
+		return
+	var target_yaw: float = atan2(-target_dir.x, -target_dir.z)
+	visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, clampf(body_follow_mouse_speed * delta, 0.0, 1.0))
+
+
+func _apply_proximity_threat_focus_assist(delta: float) -> void:
+	if is_exploration_mode or is_stealthing or camera_pivot == null or threat_perception == null:
+		return
+	if _mouse_idle_timer < 0.25:
+		return
+	var threat: Node3D = threat_perception.primary_threat
+	if threat == null or not is_instance_valid(threat):
+		return
+	var dist: float = float(threat_perception.primary_threat_info.get("distance", 99.0))
+	if dist > 4.2:
+		return
+
+	var to_threat: Vector3 = threat.global_position - global_position
+	to_threat.y = 0.0
+	if to_threat.length_squared() < 0.04:
+		return
+
+	var desired_yaw: float = atan2(-to_threat.x, -to_threat.z)
+	var proximity_factor: float = clampf(1.0 - (dist / 4.2), 0.15, 1.0)
+	camera_pivot.rotation.y = lerp_angle(
+		camera_pivot.rotation.y,
+		desired_yaw,
+		clampf(proximity_focus_assist_strength * proximity_factor * delta, 0.0, 1.0)
+	)
+
+
+func _get_active_move_speed() -> float:
+	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+	if is_stealthing:
+		return stealth_move_speed * leg_mult
+	if stats == null:
+		return (3.0 if is_exploration_mode else 4.2) * leg_mult
+	var base_s: float = stats.exploration_walk_speed if is_exploration_mode else (stats.move_speed * combat_footwork_speed_scale)
+	return base_s * leg_mult
+
+
+func _get_aim_target_world_position() -> Vector3:
+	var aim_dir: Vector3 = _get_mouse_look_forward()
+	var cam_origin: Vector3 = global_position + Vector3(0.0, 1.48, 0.0)
+	var cam_fwd: Vector3 = aim_dir
+	if camera_3d != null:
+		cam_origin = camera_3d.global_position
+		cam_fwd = -camera_3d.global_transform.basis.z.normalized()
+
+	# 1. Priorizar enemigo vivo o prop alineado con la mira del jugador (precisión cómoda y realista en 3D)
+	var best_enemy: Node3D = null
+	var best_score: float = 0.78
+	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
+		if not (node is Node3D):
+			continue
+		var enemy: Node3D = node as Node3D
+		var e_combat: CombatComponent = enemy.get_node_or_null("Components/CombatComponent") as CombatComponent
+		if e_combat != null and not e_combat.is_alive():
+			continue
+		var to_e: Vector3 = (enemy.global_position + Vector3(0.0, 1.15, 0.0)) - cam_origin
+		var dist: float = to_e.length()
+		if dist < 1.0 or dist > 16.0:
+			continue
+		var align: float = cam_fwd.dot(to_e / dist)
+		if align > best_score:
+			best_score = align
+			best_enemy = enemy
+	if best_enemy != null:
+		return best_enemy.global_position
+
+	# 2. Raycast directo desde la cámara al punto 3D exacto apuntado (objeto, puerta o pared)
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(cam_origin, cam_origin + cam_fwd * 18.0, 1 | 4 | 8)
+	query.exclude = [get_rid()]
+	var hit: Dictionary = space.intersect_ray(query)
+	if not hit.is_empty():
+		var hit_pos: Vector3 = hit["position"] as Vector3
+		return Vector3(hit_pos.x, maxf(0.0, hit_pos.y - 0.85), hit_pos.z)
+
+	return global_position + aim_dir * 12.0
+
+
+func _get_mouse_look_forward() -> Vector3:
+	if camera_pivot == null:
+		return -global_transform.basis.z
+	var fwd: Vector3 = -camera_pivot.global_transform.basis.z
+	fwd.y = 0.0
+	return fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+
+
+func _get_camera_relative_input() -> Vector3:
+	var raw_input: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_backward")
+	if raw_input.length_squared() < 0.001:
+		return Vector3.ZERO
+	var cam_basis: Basis = camera_pivot.global_transform.basis if camera_pivot != null else global_transform.basis
+	var forward: Vector3 = cam_basis.z
+	forward.y = 0.0
+	forward = forward.normalized()
+	var right: Vector3 = cam_basis.x
+	right.y = 0.0
+	right = right.normalized()
+	return (right * raw_input.x + forward * raw_input.y).normalized()

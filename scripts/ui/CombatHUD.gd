@@ -1,0 +1,870 @@
+class_name CombatHUD
+extends CanvasLayer
+## HUD Minimalista Cinematográfico inspirado en la referencia visual:
+## - Esquina superior izquierda: Rombo con silueta humana + barras finas de Salud (blanco), Estamina (verde salvia) y Equilibrio (Sekiro).
+## - Pantalla limpia por defecto sin ruido debug; pulsa `[ F3 ]` para mostrar/ocultar telemetría técnica y controles.
+
+@export var player_path: NodePath
+@export var stage_manager_path: NodePath
+@export var show_debug_telemetry: bool = false
+
+@onready var legacy_top_left: Control = get_node_or_null("MarginContainer/TopLeftVBox") as Control
+@onready var weapon_label: Label = get_node_or_null("MarginContainer/TopLeftVBox/WeaponLabel") as Label
+@onready var threat_label: Label = get_node_or_null("MarginContainer/TopLeftVBox/ThreatLabel") as Label
+@onready var situation_label: Label = get_node_or_null("MarginContainer/TopLeftVBox/SituationLabel") as Label
+@onready var phase_label: Label = get_node_or_null("MarginContainer/TopCenterVBox/PhaseLabel") as Label
+@onready var feedback_label: Label = get_node_or_null("MarginContainer/TopCenterVBox/FeedbackLabel") as Label
+@onready var director_label: Label = get_node_or_null("MarginContainer/TopRightVBox/DirectorLabel") as Label
+@onready var controls_hint: Label = get_node_or_null("MarginContainer/ControlsHint") as Label
+
+var _diamond: PlayerSilhouetteDiamond = null
+var _hp_bar: ProgressBar = null
+var _hp_trail_bar: ProgressBar = null
+var _stamina_bar: ProgressBar = null
+var _balance_bar: ProgressBar = null
+var _hp_fill: StyleBoxFlat = null
+var _stamina_fill: StyleBoxFlat = null
+var _balance_fill: StyleBoxFlat = null
+var _weapon_badge: Label = null
+var _weapon_pill: PanelContainer = null
+var _key_prompt_pill: PanelContainer = null
+var _key_prompt_label: Label = null
+var _f3_pill: PanelContainer = null
+var _hp_trail_value: float = 100.0
+var _hp_target_value: float = 100.0
+var _stealth_key_ready: bool = false
+var _interact_poll_timer: float = 0.0
+
+## Barra minimalista superior-central para el Jefe Adaptativo (solo visible cuando inicia el duelo)
+var _boss_plate: PanelContainer = null
+var _boss_name_label: Label = null
+var _boss_hp_bar: ProgressBar = null
+var _boss_hp_trail_bar: ProgressBar = null
+var _boss_balance_bar: ProgressBar = null
+var _boss_hp_trail_val: float = 100.0
+var _boss_hp_target_val: float = 100.0
+var _active_boss: EnemyAIController = null
+
+## Post-procesado global de visión borrosa / conmoción por cada golpe recibido (funciona en TODOS los Stages)
+var _impact_blur_rect: ColorRect = null
+var _impact_blur_mat: ShaderMaterial = null
+var _blur_intensity: float = 0.0
+var _blur_chromatic: float = 0.0
+var _blur_vignette: float = 0.0
+var _blur_time: float = 0.0
+var _low_hp_pulse_weight: float = 0.0
+
+var _player: PlayerController = null
+var _stage_manager: StageFlowManager = null
+var _feedback_timer: float = 0.0
+var _phase_banner_timer: float = 4.5
+var _last_guard_formation: CombatEnums.GuardFormation = CombatEnums.GuardFormation.RELAXED
+var _surround_summary: String = "Postura: RELAJADA"
+
+
+func _ready() -> void:
+	_build_impact_blur_overlay()
+	_build_cinematic_top_left_hud()
+	_apply_debug_visibility()
+
+	_player = get_node_or_null(player_path) as PlayerController
+	_stage_manager = get_node_or_null(stage_manager_path) as StageFlowManager
+
+	if _player != null:
+		if _player.combat_component != null:
+			_player.combat_component.hp_changed.connect(_on_hp_changed)
+			_player.combat_component.stamina_changed.connect(_on_stamina_changed)
+			_player.combat_component.structure_changed.connect(_on_structure_changed)
+			_player.combat_component.balance_lost.connect(_on_player_balance_lost)
+			_player.combat_component.body_part_damaged.connect(_on_player_body_part_damaged)
+			_player.combat_component.parry_executed.connect(_on_player_parry_executed)
+			_player.combat_component.critical_recovery_evade.connect(_on_player_critical_recovery_evade)
+			_player.combat_component.hit_received.connect(_on_player_hit_received_blur)
+			_player.combat_component.state_changed.connect(_on_player_state_changed_blur)
+			_player.combat_component.damage_status_changed.connect(_on_damage_status_changed)
+			_player.combat_component.moveset_changed.connect(_on_moveset_changed)
+			_player.combat_component.attack_started.connect(_on_player_attack_started)
+			_player.combat_component.arkham_counter_executed.connect(_on_arkham_counter_executed)
+			_player.combat_component.stealth_takedown_executed.connect(func(_a: Node3D, _v: Node3D) -> void:
+				_show_feedback("★ NOQUEO SIGILOSO", Color(0.45, 0.96, 0.68, 1.0), 1.5)
+			)
+			_player.combat_component.blind_spot_hit_received.connect(func(_attacker: Node3D, _atk: AttackData) -> void:
+				_show_feedback("¡GOLPE POR LA ESPALDA!", Color(1.0, 0.22, 0.24, 1.0), 1.4)
+			)
+			_player.combat_component.takedown_started.connect(func(_a: Node3D, _v: Node3D) -> void:
+				_show_feedback("★ REMATE KO", Color(1.0, 0.85, 0.28, 1.0), 1.3)
+			)
+			_on_hp_changed(_player.combat_component.current_hp, _player.combat_component.max_hp)
+			_on_stamina_changed(_player.combat_component.current_stamina, _player.combat_component.max_stamina)
+			_on_structure_changed(_player.combat_component.current_structure, _player.combat_component.max_structure)
+			_on_damage_status_changed(_player.combat_component.get_damage_status())
+			if _player.combat_component.current_moveset != null:
+				_on_moveset_changed(_player.combat_component.current_moveset)
+
+		_player.stealth_state_changed.connect(_on_stealth_state_changed)
+
+		if _player.threat_perception != null:
+			_player.threat_perception.visible_threats_updated.connect(_on_visible_threats_updated)
+			_player.threat_perception.surround_context_updated.connect(_on_surround_context_updated)
+
+		if _player.situational_detector != null:
+			_player.situational_detector.situation_updated.connect(_on_situation_updated)
+
+		if _player.dodge_component != null:
+			_player.dodge_component.dodge_failed.connect(_on_dodge_failed)
+			_player.dodge_component.planted_evade_succeeded.connect(_on_planted_evade_succeeded)
+
+		if _player.env_component != null:
+			_player.env_component.weapon_equipped.connect(_on_weapon_equipped)
+			_player.env_component.weapon_durability_changed.connect(_on_weapon_durability_changed)
+			_player.env_component.weapon_broken.connect(_on_weapon_broken)
+			_player.env_component.wall_slam_occurred.connect(_on_player_wall_slam_blur)
+			_player.env_component.vault_started.connect(func(_obs: Node) -> void:
+				_show_feedback("VAULT", Color(0.65, 0.90, 1.0, 1.0), 0.9)
+			)
+			_player.env_component.ledge_throw_executed.connect(func(_a: Node3D, _v: Node3D, _l: Node) -> void:
+				_show_feedback("¡LANZAMIENTO POR BORDE!", Color(1.0, 0.65, 0.25, 1.0), 1.35)
+			)
+
+	if _stage_manager != null:
+		_stage_manager.phase_changed.connect(_on_phase_changed)
+		_stage_manager.wave_spawned.connect(_on_wave_spawned)
+		_stage_manager.boss_duel_activated.connect(_on_boss_duel_activated)
+
+	CombatDirector.tokens_changed.connect(_on_tokens_changed)
+	_on_tokens_changed(CombatDirector.get_active_token_count(), CombatDirector.max_attack_tokens, CombatDirector.get_active_enemy_count())
+
+
+func _exit_tree() -> void:
+	if CombatDirector != null and CombatDirector.tokens_changed.is_connected(_on_tokens_changed):
+		CombatDirector.tokens_changed.disconnect(_on_tokens_changed)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.pressed and not ke.echo and ke.keycode == KEY_F3:
+			show_debug_telemetry = not show_debug_telemetry
+			_apply_debug_visibility()
+
+
+func _process(delta: float) -> void:
+	_update_impact_blur_overlay(delta)
+
+	# Estela roja retrasada en barra de salud (estilo Sekiro / Sifu)
+	if _hp_trail_bar != null:
+		if _hp_trail_value > _hp_target_value:
+			_hp_trail_value = move_toward(_hp_trail_value, _hp_target_value, maxf(18.0, (_hp_trail_value - _hp_target_value) * 3.4) * delta)
+		else:
+			_hp_trail_value = _hp_target_value
+		_hp_trail_bar.value = _hp_trail_value
+
+	# Estela roja retrasada en barra de salud del Jefe
+	if _boss_plate != null and _boss_plate.visible and _boss_hp_trail_bar != null:
+		if _boss_hp_trail_val > _boss_hp_target_val:
+			_boss_hp_trail_val = move_toward(_boss_hp_trail_val, _boss_hp_target_val, maxf(24.0, (_boss_hp_trail_val - _boss_hp_target_val) * 3.0) * delta)
+		else:
+			_boss_hp_trail_val = _boss_hp_target_val
+		_boss_hp_trail_bar.value = _boss_hp_trail_val
+
+	if _feedback_timer > 0.0:
+		_feedback_timer -= delta
+		if _feedback_timer <= 0.0 and feedback_label != null:
+			feedback_label.text = ""
+
+	# Ocultar textos de fase en juego normal (solo visibles en modo Debug [F3])
+	if phase_label != null:
+		phase_label.visible = show_debug_telemetry
+		if show_debug_telemetry:
+			phase_label.modulate.a = 1.0
+
+	_update_contextual_key_prompt(delta)
+
+
+func _build_impact_blur_overlay() -> void:
+	var shader_res: Resource = load("res://shaders/impact_hit_blur.gdshader")
+	if not (shader_res is Shader):
+		return
+	_impact_blur_mat = ShaderMaterial.new()
+	_impact_blur_mat.shader = shader_res as Shader
+	_impact_blur_mat.set_shader_parameter(&"blur_intensity", 0.0)
+	_impact_blur_mat.set_shader_parameter(&"chromatic_offset", 0.0)
+	_impact_blur_mat.set_shader_parameter(&"vignette_strength", 0.0)
+
+	_impact_blur_rect = ColorRect.new()
+	_impact_blur_rect.name = "ImpactHitBlurOverlay"
+	_impact_blur_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_impact_blur_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_impact_blur_rect.material = _impact_blur_mat
+	_impact_blur_rect.color = Color(1.0, 1.0, 1.0, 1.0)
+	add_child(_impact_blur_rect)
+	move_child(_impact_blur_rect, 0)
+
+
+func trigger_impact_vision_blur(strength: float, chromatic: float = 0.008, vignette: float = 0.45) -> void:
+	_blur_intensity = clampf(maxf(_blur_intensity, strength), 0.0, 1.0)
+	_blur_chromatic = clampf(maxf(_blur_chromatic, chromatic), 0.0, 0.024)
+	_blur_vignette = clampf(maxf(_blur_vignette, vignette), 0.0, 0.95)
+
+
+func _update_impact_blur_overlay(delta: float) -> void:
+	if _impact_blur_mat == null:
+		return
+	_blur_time += delta
+	# Recuperación realista progresiva: golpes leves se aclaran rápido, impactos fuertes marean ~0.8-1.1s
+	var decay_rate: float = lerpf(1.35, 0.78, _blur_intensity)
+	_blur_intensity = move_toward(_blur_intensity, 0.0, decay_rate * delta)
+	_blur_chromatic = move_toward(_blur_chromatic, 0.0, 0.022 * delta)
+	_blur_vignette = move_toward(_blur_vignette, 0.0, 0.72 * delta)
+
+	# Cuando el protagonista está gravemente herido o con la CABEZA muy golpeada, la periferia late con mareo/borrosidad
+	var target_low: float = 0.0
+	if _player != null and _player.combat_component != null and _player.combat_component.is_alive():
+		var hp_r: float = _player.combat_component.current_hp / maxf(1.0, _player.combat_component.max_hp)
+		if hp_r < 0.35:
+			target_low = clampf((0.35 - hp_r) / 0.35, 0.0, 1.0)
+		var head_r: float = _player.combat_component.get_body_part_ratio(CombatEnums.BodyPart.HEAD)
+		if head_r < 0.55:
+			target_low = maxf(target_low, clampf((0.55 - head_r) / 0.55, 0.0, 1.0) * 0.92)
+	_low_hp_pulse_weight = lerpf(_low_hp_pulse_weight, target_low, clampf(delta * 3.5, 0.0, 1.0))
+
+	var pulse: float = (0.55 + 0.45 * sin(_blur_time * 4.6)) * _low_hp_pulse_weight
+	var eff_blur: float = clampf(maxf(_blur_intensity, pulse * 0.24), 0.0, 1.0)
+	var eff_chrom: float = clampf(maxf(_blur_chromatic, pulse * 0.004), 0.0, 0.024)
+	var eff_vig: float = clampf(maxf(_blur_vignette, pulse * 0.46), 0.0, 0.95)
+
+	_impact_blur_mat.set_shader_parameter(&"blur_intensity", eff_blur)
+	_impact_blur_mat.set_shader_parameter(&"chromatic_offset", eff_chrom)
+	_impact_blur_mat.set_shader_parameter(&"vignette_strength", eff_vig)
+	_impact_blur_mat.set_shader_parameter(&"time_sec", _blur_time)
+
+
+func _on_player_hit_received_blur(_attacker: Node3D, attack_data: AttackData, hp_dmg: float, _st_dmg: float, was_blocked: bool) -> void:
+	if was_blocked:
+		# Un bloqueo absorbe casi todo, solo un micro-desenfoque táctil por vibración
+		trigger_impact_vision_blur(0.14, 0.002, 0.12)
+		return
+	var is_heavy: bool = (attack_data != null and attack_data.attack_type == CombatEnums.AttackType.HEAVY) or hp_dmg >= 18.0
+	var strength: float = clampf(0.32 + hp_dmg * 0.026 + (0.22 if is_heavy else 0.0), 0.30, 0.96)
+	var chrom: float = clampf(0.0045 + strength * 0.013, 0.004, 0.020)
+	var vig: float = clampf(0.26 + strength * 0.52, 0.25, 0.85)
+	trigger_impact_vision_blur(strength, chrom, vig)
+
+
+func _on_player_wall_slam_blur(_victim: Node3D, _wall_node: Node, _hp_bonus: float, _st_bonus: float) -> void:
+	trigger_impact_vision_blur(0.90, 0.018, 0.86)
+
+
+func _on_player_state_changed_blur(_old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState) -> void:
+	if new_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+		trigger_impact_vision_blur(0.84, 0.016, 0.78)
+	elif new_state == CombatEnums.CombatState.KNOCKED_DOWN:
+		trigger_impact_vision_blur(0.96, 0.020, 0.90)
+
+
+func _update_contextual_key_prompt(delta: float) -> void:
+	if _key_prompt_pill == null or _key_prompt_label == null or _player == null or not is_instance_valid(_player):
+		return
+	_interact_poll_timer -= delta
+	if _interact_poll_timer > 0.0:
+		return
+	_interact_poll_timer = 0.14
+
+	if _player.combat_component == null or not _player.combat_component.is_alive():
+		_key_prompt_pill.visible = false
+		return
+
+	# Solo mostrar el botón mínimo accionable en ese instante ([F] o [E]), sin texto largo
+	if _stealth_key_ready:
+		_set_key_prompt("F", Color(0.38, 0.96, 0.65, 1.0))
+		return
+
+	if _player.combat_component.find_takedown_candidate(Vector3.ZERO) != null:
+		_set_key_prompt("F", Color(1.0, 0.82, 0.24, 1.0))
+		return
+
+	if _player.env_component != null:
+		var has_wep: bool = _player.env_component.find_nearest_weapon(_player.env_component.pickup_radius) != null
+		var has_thr: bool = _player.env_component.find_nearest_throwable(_player.env_component.throwable_kick_radius) != null
+		if has_wep or has_thr:
+			_set_key_prompt("E", Color(0.82, 0.90, 0.96, 0.95))
+			return
+
+	_key_prompt_pill.visible = false
+
+
+func _has_nearby_door() -> bool:
+	if _player == null or _player.env_component == null:
+		return false
+	var r_sq: float = _player.env_component.door_interact_radius * _player.env_component.door_interact_radius
+	for node: Node in get_tree().get_nodes_in_group(&"env_door"):
+		if node is InteractiveDoor:
+			if _player.global_position.distance_squared_to((node as InteractiveDoor).global_position) <= r_sq:
+				return true
+	return false
+
+
+func _set_key_prompt(key_char: String, border_col: Color) -> void:
+	_key_prompt_label.text = key_char
+	_key_prompt_label.modulate = Color(0.98, 0.99, 1.0, 1.0)
+	var sb: StyleBoxFlat = _key_prompt_pill.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb != null:
+		sb.border_color = border_col
+	_key_prompt_pill.visible = true
+
+
+func _build_cinematic_top_left_hud() -> void:
+	# Ocultar las barras legacy grandes y sustituirlas por el HUD táctico Noir ahumado AAA
+	if legacy_top_left != null:
+		for child_name: String in ["HPLabel", "HPBar", "StaminaLabel", "StaminaBar", "StructureLabel", "StructureBar", "DamageStatusLabel"]:
+			var n: Node = legacy_top_left.get_node_or_null(child_name)
+			if n is Control:
+				(n as Control).visible = false
+	if feedback_label != null:
+		feedback_label.visible = false
+
+	# Contenedor cristal ahumado esquina superior izquierda
+	var hud_plate: PanelContainer = PanelContainer.new()
+	hud_plate.name = "MinimalistTopLeftHUD"
+	hud_plate.position = Vector2(20.0, 18.0)
+	hud_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var plate_sb: StyleBoxFlat = StyleBoxFlat.new()
+	plate_sb.bg_color = Color(0.025, 0.035, 0.048, 0.64)
+	plate_sb.border_color = Color(0.58, 0.72, 0.78, 0.30)
+	plate_sb.border_width_left = 2
+	plate_sb.border_width_top = 1
+	plate_sb.border_width_right = 1
+	plate_sb.border_width_bottom = 1
+	plate_sb.corner_radius_top_left = 4
+	plate_sb.corner_radius_top_right = 4
+	plate_sb.corner_radius_bottom_left = 4
+	plate_sb.corner_radius_bottom_right = 4
+	plate_sb.content_margin_left = 10
+	plate_sb.content_margin_right = 14
+	plate_sb.content_margin_top = 8
+	plate_sb.content_margin_bottom = 8
+	plate_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	plate_sb.shadow_size = 8
+	hud_plate.add_theme_stylebox_override("panel", plate_sb)
+	add_child(hud_plate)
+
+	var hud_anchor: HBoxContainer = HBoxContainer.new()
+	hud_anchor.add_theme_constant_override("separation", 12)
+	hud_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_plate.add_child(hud_anchor)
+
+	_diamond = PlayerSilhouetteDiamond.new()
+	hud_anchor.add_child(_diamond)
+
+	var bars_vbox: VBoxContainer = VBoxContainer.new()
+	bars_vbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bars_vbox.add_theme_constant_override("separation", 6)
+	bars_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_anchor.add_child(bars_vbox)
+
+	# Fila 1: SALUD con estela de daño retrasada (Sekiro/Sifu)
+	var hp_holder: Control = Control.new()
+	hp_holder.custom_minimum_size = Vector2(252.0, 12.0)
+	hp_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bars_vbox.add_child(hp_holder)
+
+	var trail_fill: StyleBoxFlat = _make_sleek_fill(Color(0.86, 0.22, 0.20, 0.85))
+	_hp_trail_bar = _make_sleek_bar(252.0, 12.0, trail_fill, Color(0.55, 0.65, 0.72, 0.50))
+	_hp_trail_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hp_holder.add_child(_hp_trail_bar)
+
+	_hp_fill = _make_sleek_fill(Color(0.94, 0.96, 0.98, 0.98))
+	_hp_bar = _make_sleek_bar(252.0, 12.0, _hp_fill, Color(0.0, 0.0, 0.0, 0.0))
+	var empty_bg: StyleBoxEmpty = StyleBoxEmpty.new()
+	_hp_bar.add_theme_stylebox_override("background", empty_bg)
+	_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hp_holder.add_child(_hp_bar)
+
+	# Fila 2: ESTAMINA delgada en verde salvia luminoso
+	_stamina_fill = _make_sleek_fill(Color(0.42, 0.88, 0.64, 0.96))
+	_stamina_bar = _make_sleek_bar(188.0, 6.0, _stamina_fill, Color(0.35, 0.58, 0.48, 0.45))
+	bars_vbox.add_child(_stamina_bar)
+
+	# Fila 3: EQUILIBRIO (Sekiro) dorado -> naranja -> rojo
+	_balance_fill = _make_sleek_fill(Color(0.96, 0.78, 0.26, 0.95))
+	_balance_bar = _make_sleek_bar(148.0, 4.0, _balance_fill, Color(0.55, 0.46, 0.24, 0.45))
+	bars_vbox.add_child(_balance_bar)
+
+	# Cápsula compacta de arma equipada (oculta a mano limpia)
+	_weapon_pill = PanelContainer.new()
+	_weapon_pill.visible = false
+	_weapon_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var wp_sb: StyleBoxFlat = StyleBoxFlat.new()
+	wp_sb.bg_color = Color(0.10, 0.14, 0.18, 0.82)
+	wp_sb.border_color = Color(0.95, 0.74, 0.28, 0.65)
+	wp_sb.border_width_left = 2
+	wp_sb.corner_radius_top_left = 3
+	wp_sb.corner_radius_top_right = 3
+	wp_sb.corner_radius_bottom_left = 3
+	wp_sb.corner_radius_bottom_right = 3
+	wp_sb.content_margin_left = 6
+	wp_sb.content_margin_right = 6
+	wp_sb.content_margin_top = 2
+	wp_sb.content_margin_bottom = 2
+	_weapon_pill.add_theme_stylebox_override("panel", wp_sb)
+	bars_vbox.add_child(_weapon_pill)
+
+	_weapon_badge = Label.new()
+	_weapon_badge.text = ""
+	_weapon_badge.add_theme_font_size_override("font_size", 11)
+	_weapon_badge.modulate = Color(0.96, 0.86, 0.55, 0.96)
+	_weapon_pill.add_child(_weapon_badge)
+
+	# Botón minimalista contextual inferior-central (solo la tecla [E] o [F] cuando aplica, sin texto extra)
+	_key_prompt_pill = PanelContainer.new()
+	_key_prompt_pill.name = "MinimalKeyPrompt"
+	_key_prompt_pill.visible = false
+	_key_prompt_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_key_prompt_pill.anchor_left = 0.5
+	_key_prompt_pill.anchor_top = 1.0
+	_key_prompt_pill.anchor_right = 0.5
+	_key_prompt_pill.anchor_bottom = 1.0
+	_key_prompt_pill.offset_left = -22.0
+	_key_prompt_pill.offset_top = -76.0
+	_key_prompt_pill.offset_right = 22.0
+	_key_prompt_pill.offset_bottom = -32.0
+	var kp_sb: StyleBoxFlat = StyleBoxFlat.new()
+	kp_sb.bg_color = Color(0.025, 0.036, 0.050, 0.84)
+	kp_sb.border_color = Color(0.82, 0.90, 0.96, 0.85)
+	kp_sb.border_width_left = 2
+	kp_sb.border_width_top = 2
+	kp_sb.border_width_right = 2
+	kp_sb.border_width_bottom = 2
+	kp_sb.corner_radius_top_left = 5
+	kp_sb.corner_radius_top_right = 5
+	kp_sb.corner_radius_bottom_left = 5
+	kp_sb.corner_radius_bottom_right = 5
+	_key_prompt_pill.add_theme_stylebox_override("panel", kp_sb)
+	add_child(_key_prompt_pill)
+
+	_key_prompt_label = Label.new()
+	_key_prompt_label.text = "E"
+	_key_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_key_prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_key_prompt_label.add_theme_font_size_override("font_size", 18)
+	_key_prompt_pill.add_child(_key_prompt_label)
+
+	# Micro-recordatorio discreto en esquina inferior derecha
+	_f3_pill = PanelContainer.new()
+	_f3_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_f3_pill.anchor_left = 1.0
+	_f3_pill.anchor_top = 1.0
+	_f3_pill.anchor_right = 1.0
+	_f3_pill.anchor_bottom = 1.0
+	_f3_pill.offset_left = -134.0
+	_f3_pill.offset_top = -34.0
+	_f3_pill.offset_right = -16.0
+	_f3_pill.offset_bottom = -10.0
+	var f3_sb: StyleBoxFlat = StyleBoxFlat.new()
+	f3_sb.bg_color = Color(0.025, 0.035, 0.048, 0.48)
+	f3_sb.border_color = Color(0.55, 0.66, 0.74, 0.20)
+	f3_sb.border_width_left = 1
+	f3_sb.border_width_top = 1
+	f3_sb.border_width_right = 1
+	f3_sb.border_width_bottom = 1
+	f3_sb.corner_radius_top_left = 4
+	f3_sb.corner_radius_top_right = 4
+	f3_sb.corner_radius_bottom_left = 4
+	f3_sb.corner_radius_bottom_right = 4
+	f3_sb.content_margin_left = 8
+	f3_sb.content_margin_right = 8
+	_f3_pill.add_theme_stylebox_override("panel", f3_sb)
+	add_child(_f3_pill)
+
+	var f3_lbl: Label = Label.new()
+	f3_lbl.text = "[ESC]  ·  [F3]"
+	f3_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	f3_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	f3_lbl.add_theme_font_size_override("font_size", 11)
+	f3_lbl.modulate = Color(0.76, 0.84, 0.90, 0.62)
+	_f3_pill.add_child(f3_lbl)
+
+	# Barra minimalista superior-central para Duelo contra Jefe (oculta hasta que el Jefe entra en combate)
+	_boss_plate = PanelContainer.new()
+	_boss_plate.name = "BossMinimalHUD"
+	_boss_plate.visible = false
+	_boss_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_plate.anchor_left = 0.5
+	_boss_plate.anchor_top = 0.0
+	_boss_plate.anchor_right = 0.5
+	_boss_plate.anchor_bottom = 0.0
+	_boss_plate.offset_left = -182.0
+	_boss_plate.offset_top = 18.0
+	_boss_plate.offset_right = 182.0
+	_boss_plate.offset_bottom = 66.0
+	var b_sb: StyleBoxFlat = StyleBoxFlat.new()
+	b_sb.bg_color = Color(0.03, 0.025, 0.032, 0.72)
+	b_sb.border_color = Color(0.86, 0.24, 0.22, 0.45)
+	b_sb.border_width_left = 1
+	b_sb.border_width_top = 2
+	b_sb.border_width_right = 1
+	b_sb.border_width_bottom = 1
+	b_sb.corner_radius_top_left = 4
+	b_sb.corner_radius_top_right = 4
+	b_sb.corner_radius_bottom_left = 4
+	b_sb.corner_radius_bottom_right = 4
+	b_sb.content_margin_left = 12
+	b_sb.content_margin_right = 12
+	b_sb.content_margin_top = 6
+	b_sb.content_margin_bottom = 8
+	_boss_plate.add_theme_stylebox_override("panel", b_sb)
+	add_child(_boss_plate)
+
+	var boss_vb: VBoxContainer = VBoxContainer.new()
+	boss_vb.add_theme_constant_override("separation", 4)
+	boss_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_plate.add_child(boss_vb)
+
+	_boss_name_label = Label.new()
+	_boss_name_label.text = "EL CARNICERO"
+	_boss_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_name_label.add_theme_font_size_override("font_size", 11)
+	_boss_name_label.modulate = Color(0.95, 0.86, 0.84, 0.92)
+	boss_vb.add_child(_boss_name_label)
+
+	var bhp_holder: Control = Control.new()
+	bhp_holder.custom_minimum_size = Vector2(338.0, 9.0)
+	bhp_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_vb.add_child(bhp_holder)
+
+	_boss_hp_trail_bar = _make_sleek_bar(338.0, 9.0, _make_sleek_fill(Color(0.98, 0.65, 0.25, 0.85)), Color(0.65, 0.30, 0.28, 0.55))
+	_boss_hp_trail_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bhp_holder.add_child(_boss_hp_trail_bar)
+
+	_boss_hp_bar = _make_sleek_bar(338.0, 9.0, _make_sleek_fill(Color(0.88, 0.20, 0.20, 0.96)), Color(0.0, 0.0, 0.0, 0.0))
+	_boss_hp_bar.add_theme_stylebox_override("background", StyleBoxEmpty.new())
+	_boss_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bhp_holder.add_child(_boss_hp_bar)
+
+	_boss_balance_bar = _make_sleek_bar(338.0, 3.0, _make_sleek_fill(Color(0.96, 0.78, 0.28, 0.92)), Color(0.55, 0.45, 0.20, 0.38))
+	boss_vb.add_child(_boss_balance_bar)
+
+
+func _apply_debug_visibility() -> void:
+	if legacy_top_left != null:
+		legacy_top_left.visible = show_debug_telemetry
+		legacy_top_left.position.y = 92.0
+	if director_label != null:
+		director_label.visible = show_debug_telemetry
+	if controls_hint != null:
+		controls_hint.visible = show_debug_telemetry
+	if phase_label != null:
+		phase_label.visible = show_debug_telemetry
+		if show_debug_telemetry:
+			phase_label.modulate.a = 1.0
+	if feedback_label != null:
+		feedback_label.visible = show_debug_telemetry
+
+
+func _make_sleek_bar(width: float, height: float, fill_style: StyleBoxFlat, border_col: Color) -> ProgressBar:
+	var bar: ProgressBar = ProgressBar.new()
+	bar.custom_minimum_size = Vector2(width, height)
+	bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	bar.show_percentage = false
+	bar.max_value = 100.0
+	bar.value = 100.0
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var bg: StyleBoxFlat = StyleBoxFlat.new()
+	bg.bg_color = Color(0.05, 0.06, 0.08, 0.74)
+	bg.border_color = border_col
+	bg.border_width_left = 1
+	bg.border_width_top = 1
+	bg.border_width_right = 1
+	bg.border_width_bottom = 1
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill_style)
+	return bar
+
+
+func _make_sleek_fill(col: Color) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = col
+	return sb
+
+
+func _show_feedback(message: String, color: Color, duration: float = 1.35) -> void:
+	# En juego normal NO saturar la pantalla con texto; solo visible si el usuario activa Debug [F3]
+	if not show_debug_telemetry:
+		return
+	_feedback_timer = duration
+	if feedback_label != null:
+		feedback_label.visible = true
+		feedback_label.text = message
+		feedback_label.modulate = color
+
+
+func _on_hp_changed(current: float, maximum: float) -> void:
+	var max_v: float = maxf(1.0, maximum)
+	var cur_v: float = clampf(current, 0.0, max_v)
+	_hp_target_value = cur_v
+	if _hp_trail_bar != null:
+		_hp_trail_bar.max_value = max_v
+		if _hp_trail_value < cur_v:
+			_hp_trail_value = cur_v
+			_hp_trail_bar.value = cur_v
+	if _hp_bar != null:
+		_hp_bar.max_value = max_v
+		_hp_bar.value = cur_v
+		var r: float = cur_v / max_v
+		if _hp_fill != null:
+			_hp_fill.bg_color = Color(0.95, 0.30, 0.26, 0.98) if r <= 0.28 else Color(0.94, 0.96, 0.98, 0.98)
+
+
+func _on_stamina_changed(current: float, maximum: float) -> void:
+	if _stamina_bar != null:
+		_stamina_bar.max_value = maxf(1.0, maximum)
+		_stamina_bar.value = clampf(current, 0.0, maximum)
+		var ratio: float = current / maxf(1.0, maximum)
+		if _stamina_fill != null:
+			_stamina_fill.bg_color = Color(0.96, 0.34, 0.26, 0.95) if ratio < 0.22 else Color(0.56, 0.80, 0.64, 0.95)
+
+
+func _on_structure_changed(current: float, maximum: float) -> void:
+	if _balance_bar != null:
+		_balance_bar.max_value = maxf(1.0, maximum)
+		_balance_bar.value = clampf(current, 0.0, maximum)
+		var ratio: float = current / maxf(1.0, maximum)
+		if _balance_fill != null:
+			if ratio <= 0.30:
+				_balance_fill.bg_color = Color(1.0, 0.24, 0.20, 0.98)
+			elif ratio <= 0.60:
+				_balance_fill.bg_color = Color(1.0, 0.58, 0.16, 0.95)
+			else:
+				_balance_fill.bg_color = Color(0.95, 0.80, 0.28, 0.92)
+
+
+func _on_damage_status_changed(new_status: CombatEnums.DamageStatus) -> void:
+	if _diamond != null:
+		_diamond.set_damage_status(new_status)
+
+
+func _on_player_balance_lost(direction: CombatEnums.BalanceLossDirection, caused_fall: bool) -> void:
+	var dir_txt: String = "ATRÁS"
+	match direction:
+		CombatEnums.BalanceLossDirection.LEFT:
+			dir_txt = "IZQUIERDA"
+		CombatEnums.BalanceLossDirection.RIGHT:
+			dir_txt = "DERECHA"
+		CombatEnums.BalanceLossDirection.FORWARD:
+			dir_txt = "ADELANTE"
+	if caused_fall:
+		_show_feedback("⚠ EQUILIBRIO ROTO — CAÍDA HACIA %s" % dir_txt, Color(1.0, 0.28, 0.24, 1.0), 1.5)
+	else:
+		_show_feedback("⚠ EQUILIBRIO CRÍTICO — [ESPACIO] Esquivar / [Q] Parry", Color(1.0, 0.72, 0.22, 1.0), 1.4)
+
+
+func _on_player_body_part_damaged(part: CombatEnums.BodyPart, integrity: float, max_integrity: float, impact_pos: Vector3) -> void:
+	var ratio: float = integrity / maxf(1.0, max_integrity)
+	var is_hit: bool = impact_pos != Vector3.ZERO
+	if _diamond != null:
+		_diamond.set_body_part_integrity(part, ratio, is_hit)
+	if is_hit and part == CombatEnums.BodyPart.HEAD and ratio < 0.72:
+		# Cara/cabeza debilitada amplifica con fuerza la borrosidad y aberración al recibir más golpes faciales
+		var head_sev: float = clampf((0.72 - ratio) / 0.72, 0.0, 1.0)
+		trigger_impact_vision_blur(lerpf(0.42, 0.98, head_sev), lerpf(0.010, 0.022, head_sev), lerpf(0.55, 0.88, head_sev))
+	if is_hit:
+		_show_feedback("IMPACTO %s (%d%%)" % [CombatEnums.body_part_to_label(part), int(round(ratio * 100.0))], Color(1.0, 0.66, 0.34, 1.0), 0.95)
+
+
+func _on_player_parry_executed(_attacker: Node3D, _attack_data: AttackData) -> void:
+	# Un Parry perfecto aclara al instante la visión borrosa y devuelve el foco de combate
+	_blur_intensity *= 0.22
+	_blur_vignette *= 0.30
+	_show_feedback("★ PARRY — ¡EQUILIBRIO RECUPERADO!", Color(0.40, 0.96, 1.0, 1.0), 1.2)
+
+
+func _on_player_critical_recovery_evade(maneuver: CombatEnums.DodgeManeuver, _attacker: Node3D) -> void:
+	_blur_intensity *= 0.28
+	_blur_vignette *= 0.35
+	var m_txt: String = CombatEnums.dodge_maneuver_to_string(maneuver)
+	_show_feedback("★ ESQUIVE CRÍTICO (%s) — +EQUILIBRIO" % m_txt, Color(1.0, 0.84, 0.28, 1.0), 1.2)
+
+
+func _on_planted_evade_succeeded(maneuver: CombatEnums.DodgeManeuver, _attacker: Node3D) -> void:
+	var name_str: String = CombatEnums.dodge_maneuver_to_string(maneuver)
+	_show_feedback("★ ESQUIVE LIMPIO (%s) — ¡CONTRA!" % name_str, Color(0.42, 0.98, 0.68, 1.0), 1.15)
+
+
+func _on_moveset_changed(new_moveset: MovesetResource) -> void:
+	if weapon_label != null and new_moveset != null and not new_moveset.is_weapon_moveset:
+		weapon_label.text = "Estilo: %s" % new_moveset.display_name
+	if _weapon_badge != null and new_moveset != null and not new_moveset.is_weapon_moveset:
+		_weapon_badge.text = ""
+	if _weapon_pill != null and new_moveset != null and not new_moveset.is_weapon_moveset:
+		_weapon_pill.visible = false
+
+
+func _on_player_attack_started(attack_data: AttackData, _target: Node3D) -> void:
+	if attack_data == null or not show_debug_telemetry:
+		return
+	var color: Color = Color(0.92, 0.95, 1.0, 1.0)
+	if attack_data.attack_type == CombatEnums.AttackType.HEAVY:
+		color = Color(1.0, 0.55, 0.25, 1.0)
+	elif attack_data.attack_type == CombatEnums.AttackType.COUNTER:
+		color = Color(0.3, 1.0, 0.6, 1.0)
+	_show_feedback(attack_data.display_name, color, 0.55)
+
+
+func _on_weapon_equipped(weapon_name: String, _moveset: MovesetResource, durability: int) -> void:
+	if weapon_label != null:
+		weapon_label.text = "Arma: %s (%d/%d)" % [weapon_name, durability, durability]
+	if _weapon_badge != null:
+		_weapon_badge.text = "▸ %s  %d/%d" % [weapon_name.to_upper(), durability, durability]
+	if _weapon_pill != null:
+		_weapon_pill.visible = true
+	_show_feedback("Arma: %s" % weapon_name, Color(1.0, 0.80, 0.30, 1.0), 1.1)
+
+
+func _on_weapon_durability_changed(weapon_name: String, remaining: int, max_durability: int) -> void:
+	if weapon_label != null:
+		weapon_label.text = "Arma: %s (%d/%d)" % [weapon_name, remaining, max_durability]
+	if _weapon_badge != null:
+		_weapon_badge.text = "▸ %s  %d/%d" % [weapon_name.to_upper(), remaining, max_durability]
+
+
+func _on_weapon_broken(weapon_name: String) -> void:
+	if _weapon_badge != null:
+		_weapon_badge.text = ""
+	if _weapon_pill != null:
+		_weapon_pill.visible = false
+	_show_feedback("%s rota" % weapon_name, Color(1.0, 0.48, 0.36, 1.0), 1.2)
+
+
+func _on_phase_changed(_old_phase: CombatEnums.StagePhase, _new_phase: CombatEnums.StagePhase, banner_text: String) -> void:
+	if phase_label != null:
+		phase_label.text = banner_text
+		phase_label.modulate.a = 1.0
+		_phase_banner_timer = 4.2
+
+
+func _on_wave_spawned(wave_name: String, spawned_count: int) -> void:
+	_show_feedback("%s (+%d)" % [wave_name, spawned_count], Color(1.0, 0.56, 0.32, 1.0), 1.8)
+
+
+func _on_boss_duel_activated(boss: EnemyAIController, _was_provoked_early: bool) -> void:
+	if boss == null or not is_instance_valid(boss) or boss.combat_component == null:
+		return
+	_active_boss = boss
+	if _boss_name_label != null and boss.stats != null:
+		_boss_name_label.text = boss.stats.display_name.to_upper()
+	var cc: CombatComponent = boss.combat_component
+	_boss_hp_target_val = cc.current_hp
+	_boss_hp_trail_val = cc.current_hp
+	if _boss_hp_bar != null:
+		_boss_hp_bar.max_value = maxf(1.0, cc.max_hp)
+		_boss_hp_bar.value = cc.current_hp
+	if _boss_hp_trail_bar != null:
+		_boss_hp_trail_bar.max_value = maxf(1.0, cc.max_hp)
+		_boss_hp_trail_bar.value = cc.current_hp
+	if _boss_balance_bar != null:
+		_boss_balance_bar.max_value = maxf(1.0, cc.max_structure)
+		_boss_balance_bar.value = cc.current_structure
+	if not cc.hp_changed.is_connected(_on_boss_hp_changed):
+		cc.hp_changed.connect(_on_boss_hp_changed)
+	if not cc.structure_changed.is_connected(_on_boss_structure_changed):
+		cc.structure_changed.connect(_on_boss_structure_changed)
+	if not cc.died.is_connected(_on_boss_died):
+		cc.died.connect(_on_boss_died)
+	if _boss_plate != null:
+		_boss_plate.visible = true
+
+
+func _on_boss_hp_changed(current: float, maximum: float) -> void:
+	var max_v: float = maxf(1.0, maximum)
+	var cur_v: float = clampf(current, 0.0, max_v)
+	_boss_hp_target_val = cur_v
+	if _boss_hp_trail_bar != null:
+		_boss_hp_trail_bar.max_value = max_v
+		if _boss_hp_trail_val < cur_v:
+			_boss_hp_trail_val = cur_v
+			_boss_hp_trail_bar.value = cur_v
+	if _boss_hp_bar != null:
+		_boss_hp_bar.max_value = max_v
+		_boss_hp_bar.value = cur_v
+
+
+func _on_boss_structure_changed(current: float, maximum: float) -> void:
+	if _boss_balance_bar != null:
+		var max_v: float = maxf(1.0, maximum)
+		var cur_v: float = clampf(current, 0.0, max_v)
+		_boss_balance_bar.max_value = max_v
+		_boss_balance_bar.value = cur_v
+		var fill_sb: StyleBoxFlat = _boss_balance_bar.get_theme_stylebox("fill") as StyleBoxFlat
+		if fill_sb != null:
+			var ratio: float = cur_v / max_v
+			# Cuando el Jefe entra en bajo equilibrio (<= 38%), la barra cambia a cian luminoso (ataques suaves bloqueables)
+			if ratio <= EnemyAIController.BOSS_LOW_BALANCE_THRESHOLD:
+				fill_sb.bg_color = Color(0.32, 0.94, 1.0, 0.96)
+			else:
+				fill_sb.bg_color = Color(0.96, 0.78, 0.28, 0.92)
+
+
+func _on_boss_died(_victim: Node3D) -> void:
+	_active_boss = null
+	if _boss_plate != null:
+		_boss_plate.visible = false
+
+
+func _on_tokens_changed(active_tokens: int, max_tokens: int, total_enemies: int) -> void:
+	if director_label == null:
+		return
+	var defeated: int = _stage_manager.get_total_defeated() if _stage_manager != null else 0
+	var expected: int = _stage_manager.get_total_expected() if _stage_manager != null else total_enemies
+	director_label.text = "Tokens: %d / %d | Activos: %d | Derrotados: %d / %d" % [
+		active_tokens,
+		max_tokens,
+		total_enemies,
+		defeated,
+		expected,
+	]
+
+
+func _on_visible_threats_updated(visible_count: int, primary_info: Dictionary) -> void:
+	if threat_label == null:
+		return
+	if primary_info.is_empty():
+		threat_label.text = "Amenaza: Ninguna (%d visibles)" % visible_count
+		threat_label.modulate = Color(0.75, 0.8, 0.88, 0.85)
+		return
+	var target_name: String = str(primary_info.get("display_name", "Rival"))
+	var tier: String = str(primary_info.get("threat_tier", "MEDIA"))
+	var dist: float = float(primary_info.get("distance", 0.0))
+	threat_label.text = "Fijado: %s [%s • %.1fm]" % [target_name, tier, dist]
+
+
+func _on_dodge_failed(_maneuver: CombatEnums.DodgeManeuver, fail_reason: String) -> void:
+	_show_feedback("✕ %s" % fail_reason, Color(1.0, 0.32, 0.28, 1.0), 1.0)
+
+
+func _on_arkham_counter_executed(_target: Node3D, plan: Dictionary) -> void:
+	var title: String = str(plan.get("title", "LLAVE"))
+	var color: Color = plan.get("accent_color", Color(0.32, 0.94, 1.0, 1.0)) as Color
+	_show_feedback("★ %s" % title, color, 1.15)
+
+
+func _on_situation_updated(sit: Dictionary) -> void:
+	if situation_label == null:
+		return
+	var l_txt: String = "IZQ ✓" if bool(sit.get("left_clear", true)) else "IZQ PARED"
+	var r_txt: String = "DER ✓" if bool(sit.get("right_clear", true)) else "DER PARED"
+	var b_txt: String = "ATRÁS ✓" if bool(sit.get("back_clear", true)) else "ATRÁS PARED"
+	situation_label.text = "%s\nEspacio: %s • %s • %s" % [_surround_summary, l_txt, r_txt, b_txt]
+
+
+func _on_surround_context_updated(context: Dictionary) -> void:
+	var formation: CombatEnums.GuardFormation = context.get("formation", CombatEnums.GuardFormation.RELAXED) as CombatEnums.GuardFormation
+	var nearby: int = int(context.get("nearby_count", 0))
+	_surround_summary = "Postura: %s (%d cerca)" % [CombatEnums.guard_formation_to_label(formation), nearby]
+	if formation == CombatEnums.GuardFormation.SURROUNDED_360 and _last_guard_formation != CombatEnums.GuardFormation.SURROUNDED_360:
+		_show_feedback("⚠ RODEADO — Guardia 360°", Color(1.0, 0.64, 0.26, 1.0), 1.3)
+	_last_guard_formation = formation
+
+
+func _on_stealth_state_changed(_is_stealth: bool, stealth_target_ready: bool) -> void:
+	_stealth_key_ready = stealth_target_ready

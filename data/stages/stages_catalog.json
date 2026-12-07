@@ -1,0 +1,38 @@
+{
+  "catalog_version": "1.0",
+  "stages": [
+    {
+      "stage_id": "stage_01_alley",
+      "stage_number": 1,
+      "title": "El Callejón",
+      "subtitle": "Sigilo, confrontación callejera y emboscada de banda",
+      "description": "Atraviesa el callejón nocturno. Puedes neutralizar a los vigías en sigilo o enfrentarte a la banda usando el entorno, llaves y guardia plantada.",
+      "difficulty": "NORMAL",
+      "scene_path": "res://scenes/stages/alley_stage_01.tscn",
+      "config_path": "res://data/stages/stage_01_alley.json",
+      "unlocked": true
+    },
+    {
+      "stage_id": "stage_02_daredevil",
+      "stage_number": 2,
+      "title": "Pasillos",
+      "subtitle": "Edificio de 3 pisos, escaleras, puertas y Jefe Adaptativo",
+      "description": "Ábrete paso por 3 pisos conectados por escaleras: pasillo estrecho con puertas físicas, vestíbulo de apartamentos y el ático final donde El Carnicero analiza tu estilo y te espera para un duelo de honor.",
+      "difficulty": "ALTA",
+      "scene_path": "res://scenes/stages/daredevil_hallway_stage_02.tscn",
+      "config_path": "res://data/stages/stage_02_daredevil.json",
+      "unlocked": true
+    },
+    {
+      "stage_id": "stage_03_docks",
+      "stage_number": 3,
+      "title": "Muelle Nocturno",
+      "subtitle": "Venta de droga en el puerto, abordaje al barco y Don Moretti",
+      "description": "Irrumpe en un intercambio nocturno de contrabando bajo la lluvia, ábrete paso por los contenedores y el muelle, aborda el buque carguero S.S. Nocturno y enfrenta al líder de la mafia en el puente superior.",
+      "difficulty": "EXPERTA",
+      "scene_path": "res://scenes/stages/docks_stage_03.tscn",
+      "config_path": "res://data/stages/stage_03_docks.json",
+      "unlocked": true
+    }
+  ]
+}

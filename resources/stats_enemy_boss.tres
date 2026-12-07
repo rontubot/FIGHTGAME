@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/CharacterStatsResource.gd" id="1_stats"]
+
+[resource]
+script = ExtResource("1_stats")
+character_id = &"enemy_boss_carnicero"
+display_name = "EL CARNICERO"
+archetype = 2
+max_hp = 235.0
+max_stamina = 185.0
+stamina_regen_rate = 30.0
+stamina_regen_delay = 0.65
+max_structure = 135.0
+structure_regen_rate = 8.5
+structure_regen_delay = 3.2
+exploration_walk_speed = 1.85
+move_speed = 3.55
+weight = 96.0
+rotation_speed = 16.0
+base_moveset_path = "res://data/movesets/protagonist_unarmed.json"
+visual_tint = Color(0.76, 0.14, 0.16, 1)
+visual_scale = 1.14
+aggression_level = 1.9
+threat_weight_multiplier = 2.0

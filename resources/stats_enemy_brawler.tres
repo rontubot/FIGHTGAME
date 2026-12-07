@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/CharacterStatsResource.gd" id="1_stats"]
+
+[resource]
+script = ExtResource("1_stats")
+character_id = &"enemy_brawler"
+display_name = "Brawler"
+archetype = 0
+max_hp = 75.0
+max_structure = 65.0
+structure_regen_rate = 8.0
+structure_regen_delay = 3.0
+exploration_walk_speed = 1.55
+move_speed = 2.75
+weight = 75.0
+rotation_speed = 11.0
+base_moveset_path = "res://data/movesets/protagonist_unarmed.json"
+visual_tint = Color(0.84, 0.22, 0.22, 1)
+visual_scale = 1.0
+aggression_level = 1.0
+threat_weight_multiplier = 1.0

@@ -1,0 +1,245 @@
+class_name InteractiveDoor
+extends Node3D
+## Puerta física interactiva modular (100% reutilizable en cualquier Stage / UGC).
+## - Pertenece al grupo `env_door` (y su hoja rígida `DoorBody` también está en `env_door` y `env_wall`).
+## - Se abre/cierra con `[E]`, cede al pasar corriendo o empujarla, y se AZOTA VIOLENTAMENTE con daño extra
+##   cuando un luchador es golpeado, empujado o contraatacado contra ella (estilo pelea del pasillo de Daredevil).
+
+signal door_slammed(door: InteractiveDoor, victim: Node3D, slam_dir: Vector3)
+signal door_toggled(door: InteractiveDoor, is_open: bool)
+
+@export var door_width: float = 1.05
+@export var door_height: float = 2.28
+@export var door_thickness: float = 0.08
+@export var open_angle_deg: float = 96.0
+@export var swing_sign: float = 1.0
+@export var starts_open: bool = false
+@export var door_color: Color = Color(0.28, 0.20, 0.14, 1.0)
+@export var frame_color: Color = Color(0.14, 0.12, 0.10, 1.0)
+@export var wall_hp_bonus: float = 13.0
+@export var wall_structure_bonus: float = 36.0
+
+var hinge_pivot: Node3D = null
+var door_body: StaticBody3D = null
+var is_open: bool = false
+
+var _current_angle_deg: float = 0.0
+var _angular_vel_deg: float = 0.0
+var _built: bool = false
+var _slam_cooldown: float = 0.0
+var _creak_cooldown: float = 0.0
+var _push_active_this_frame: bool = false
+
+
+func _ready() -> void:
+	add_to_group(&"env_door")
+	ensure_built()
+	if starts_open:
+		is_open = true
+		_current_angle_deg = open_angle_deg * swing_sign
+		if hinge_pivot != null:
+			hinge_pivot.rotation.y = deg_to_rad(_current_angle_deg)
+
+
+func ensure_built() -> void:
+	if _built:
+		return
+	_built = true
+
+	var frame_mat: StandardMaterial3D = StandardMaterial3D.new()
+	frame_mat.albedo_color = frame_color
+	frame_mat.roughness = 0.72
+
+	var wood_mat: StandardMaterial3D = StandardMaterial3D.new()
+	wood_mat.albedo_color = door_color
+	wood_mat.roughness = 0.62
+	wood_mat.clearcoat_enabled = true
+	wood_mat.clearcoat = 0.15
+
+	var brass_mat: StandardMaterial3D = StandardMaterial3D.new()
+	brass_mat.albedo_color = Color(0.72, 0.58, 0.28, 1.0)
+	brass_mat.metallic = 0.85
+	brass_mat.roughness = 0.30
+
+	# Marco de puerta (jambas izquierda, derecha y dintel superior)
+	_add_frame_box(Vector3(-door_width * 0.5 - 0.04, door_height * 0.5, 0.0), Vector3(0.09, door_height + 0.08, 0.18), frame_mat)
+	_add_frame_box(Vector3(door_width * 0.5 + 0.04, door_height * 0.5, 0.0), Vector3(0.09, door_height + 0.08, 0.18), frame_mat)
+	_add_frame_box(Vector3(0.0, door_height + 0.05, 0.0), Vector3(door_width + 0.18, 0.10, 0.20), frame_mat)
+
+	# Bisagra en el borde izquierdo (-door_width * 0.5)
+	hinge_pivot = Node3D.new()
+	hinge_pivot.name = "HingePivot"
+	hinge_pivot.position = Vector3(-door_width * 0.5, 0.0, 0.0)
+	add_child(hinge_pivot)
+
+	# Cuerpo colisionable de la hoja de puerta
+	door_body = StaticBody3D.new()
+	door_body.name = "DoorBody"
+	door_body.collision_layer = 1
+	door_body.collision_mask = 0
+	door_body.add_to_group(&"env_door")
+	door_body.add_to_group(&"env_wall")
+	door_body.set_meta(&"door_controller", self)
+	door_body.set_meta(&"env_damage_bonus", wall_hp_bonus)
+	door_body.set_meta(&"env_structure_bonus", wall_structure_bonus)
+	hinge_pivot.add_child(door_body)
+
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var box_shape: BoxShape3D = BoxShape3D.new()
+	box_shape.size = Vector3(door_width, door_height, door_thickness)
+	col.shape = box_shape
+	col.position = Vector3(door_width * 0.5, door_height * 0.5, 0.0)
+	door_body.add_child(col)
+
+	# Panel visual de madera con molduras y picaporte metálico
+	var panel: MeshInstance3D = MeshInstance3D.new()
+	var pm: BoxMesh = BoxMesh.new()
+	pm.size = Vector3(door_width, door_height, door_thickness)
+	pm.material = wood_mat
+	panel.mesh = pm
+	panel.position = Vector3(door_width * 0.5, door_height * 0.5, 0.0)
+	door_body.add_child(panel)
+
+	# Molduras rehundidas sutiles para lectura visual clara en pasillos oscuros
+	for py: float in [0.65, 1.62]:
+		var trim: MeshInstance3D = MeshInstance3D.new()
+		var tm: BoxMesh = BoxMesh.new()
+		tm.size = Vector3(door_width * 0.68, 0.68, door_thickness + 0.018)
+		tm.material = frame_mat
+		trim.mesh = tm
+		trim.position = Vector3(door_width * 0.5, py, 0.0)
+		door_body.add_child(trim)
+
+	# Picaporte en ambas caras
+	var knob: MeshInstance3D = MeshInstance3D.new()
+	var km: BoxMesh = BoxMesh.new()
+	km.size = Vector3(0.08, 0.05, door_thickness + 0.12)
+	km.material = brass_mat
+	knob.mesh = km
+	knob.position = Vector3(door_width - 0.14, 1.02, 0.0)
+	door_body.add_child(knob)
+
+
+func _physics_process(delta: float) -> void:
+	if _slam_cooldown > 0.0:
+		_slam_cooldown = maxf(0.0, _slam_cooldown - delta)
+	if _creak_cooldown > 0.0:
+		_creak_cooldown = maxf(0.0, _creak_cooldown - delta)
+	if hinge_pivot == null:
+		return
+
+	# Bisagra física libre con rozamiento realista: la puerta se mueve exactamente según el empuje recibido
+	# y se frena/asienta naturalmente donde la dejes sin volver mágicamente a un ángulo prefijado.
+	var damping: float = 3.2 if _push_active_this_frame else 5.8
+	_angular_vel_deg *= exp(-damping * delta)
+	if not _push_active_this_frame:
+		_angular_vel_deg = move_toward(_angular_vel_deg, 0.0, 95.0 * delta)
+	_push_active_this_frame = false
+
+	_current_angle_deg += _angular_vel_deg * delta
+
+	var min_ang: float = -112.0
+	var max_ang: float = 112.0
+	if _current_angle_deg < min_ang:
+		_current_angle_deg = min_ang
+		_angular_vel_deg = absf(_angular_vel_deg) * 0.25
+	elif _current_angle_deg > max_ang:
+		_current_angle_deg = max_ang
+		_angular_vel_deg = -absf(_angular_vel_deg) * 0.25
+
+	hinge_pivot.rotation.y = deg_to_rad(_current_angle_deg)
+	is_open = absf(_current_angle_deg) > 22.0
+
+
+## Devuelve el punto más cercano sobre la hoja física de la puerta a una posición dada (en coordenadas globales).
+func get_closest_point_on_panel(world_pos: Vector3) -> Vector3:
+	if hinge_pivot == null:
+		return global_position + Vector3(0.0, 1.05, 0.0)
+	var hinge_p: Vector3 = hinge_pivot.global_position
+	var panel_dir: Vector3 = hinge_pivot.global_transform.basis.x
+	panel_dir.y = 0.0
+	panel_dir = panel_dir.normalized() if panel_dir.length_squared() > 0.001 else Vector3.RIGHT
+	var along: float = clampf((world_pos - hinge_p).dot(panel_dir), 0.12, door_width - 0.08)
+	return hinge_p + panel_dir * along + Vector3(0.0, 1.05, 0.0)
+
+
+## Empuje físico real por contacto/brazo del jugador o NPC:
+## convierte la velocidad real del personaje en par angular de bisagra para que la puerta ceda al ritmo exacto de tu movimiento.
+func push_by_actor(actor_pos: Vector3, intended_world_vel: Vector3, delta: float) -> bool:
+	if hinge_pivot == null:
+		return false
+	var flat_vel: Vector3 = Vector3(intended_world_vel.x, 0.0, intended_world_vel.z)
+	if flat_vel.length_squared() < 0.02:
+		return false
+
+	var hinge_p: Vector3 = hinge_pivot.global_position
+	var panel_dir: Vector3 = hinge_pivot.global_transform.basis.x
+	panel_dir.y = 0.0
+	panel_dir = panel_dir.normalized() if panel_dir.length_squared() > 0.001 else Vector3.RIGHT
+
+	var panel_normal: Vector3 = hinge_pivot.global_transform.basis.z
+	panel_normal.y = 0.0
+	panel_normal = panel_normal.normalized() if panel_normal.length_squared() > 0.001 else Vector3.BACK
+
+	var to_actor: Vector3 = actor_pos - hinge_p
+	to_actor.y = 0.0
+	var along: float = to_actor.dot(panel_dir)
+	var signed_perp: float = to_actor.dot(panel_normal)
+	if along < -0.25 or along > door_width + 0.35 or absf(signed_perp) > 0.98:
+		return false
+
+	# Solo empujar si el personaje se mueve HACIA la hoja de la puerta (no alejándose de ella)
+	var push_speed: float = flat_vel.dot(panel_normal)
+	if signed_perp * push_speed > 0.0:
+		return false
+
+	var lever_arm: float = clampf(along, 0.30, door_width)
+	# En Godot (+Y arriba), rotar +X hacia +Z corresponde a ángulo negativo (-Y)
+	var target_ang_vel: float = -rad_to_deg(push_speed / lever_arm) * 1.48
+	target_ang_vel = clampf(target_ang_vel, -320.0, 320.0)
+
+	var was_nearly_still: bool = absf(_angular_vel_deg) < 18.0
+	_angular_vel_deg = lerpf(_angular_vel_deg, target_ang_vel, clampf(delta * 16.0, 0.0, 1.0))
+	_push_active_this_frame = true
+
+	if was_nearly_still and absf(target_ang_vel) > 26.0 and _creak_cooldown <= 0.0:
+		_creak_cooldown = 0.70
+		SoundManager.play_sfx_3d(&"door_open", global_position + Vector3(0.0, 1.1, 0.0), -3.5, randf_range(0.92, 1.08), 180)
+	return true
+
+
+## Patada / irrupción dramática cuando refuerzos enemigos salen de una habitación hacia el pasillo.
+func burst_open_for_spawn() -> void:
+	is_open = true
+	_angular_vel_deg = 440.0 * swing_sign
+	SoundManager.play_sfx_3d(&"door_slam", global_position + Vector3(0.0, 1.1, 0.0), 1.0, 0.96, 180)
+	door_toggled.emit(self, true)
+
+
+## Impacto violento de un cuerpo (golpe, empujón o contraataque `[E]`) contra la puerta:
+## la puerta vuela abierta con golpe seco y rebote físico real.
+func slam_with_body(victim: Node3D, impact_dir: Vector3, impact_strength: float = 1.0) -> void:
+	if _slam_cooldown > 0.0:
+		return
+	_slam_cooldown = 0.32
+	var local_dir: Vector3 = global_transform.basis.inverse() * impact_dir
+	var dir_sign: float = 1.0 if local_dir.z <= 0.0 else -1.0
+	is_open = true
+	_angular_vel_deg = clampf(520.0 * impact_strength, 300.0, 760.0) * dir_sign
+	SoundManager.play_sfx_3d(&"door_slam", global_position + Vector3(0.0, 1.15, 0.0), 2.0, randf_range(0.90, 1.04), 120)
+	door_slammed.emit(self, victim, impact_dir)
+
+
+func _compute_swing_away_from(actor_pos: Vector3) -> float:
+	var local_p: Vector3 = to_local(actor_pos)
+	return -1.0 if local_p.z < 0.0 else 1.0
+
+
+func _add_frame_box(pos: Vector3, box_size: Vector3, mat: Material) -> void:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = box_size
+	bm.material = mat
+	mi.mesh = bm
+	mi.position = pos
+	add_child(mi)

@@ -1,0 +1,337 @@
+{
+	"version": "2.0",
+	"description": "Banco de Sonidos Reales Data-Driven y UGC-Ready (82 grabaciones reales de combate, foley, voces y atmósfera en res://audio/).",
+	"sounds": {
+		"rain_loop": {
+			"files": [
+				"res://audio/ambience/rain_loop_01.ogg",
+				"res://audio/ambience/rain_loop_02.ogg"
+			],
+			"volume_db": -12.0,
+			"pitch_min": 0.98,
+			"pitch_max": 1.02,
+			"loop": true
+		},
+		"alley_ambience": {
+			"files": [
+				"res://audio/ambience/street_traffic_loop.ogg"
+			],
+			"volume_db": -17.5,
+			"pitch_min": 0.96,
+			"pitch_max": 1.02,
+			"loop": true
+		},
+		"hallway_hum": {
+			"files": [
+				"res://audio/ambience/hallway_hum_loop.mp3"
+			],
+			"volume_db": -18.5,
+			"pitch_min": 0.94,
+			"pitch_max": 1.0,
+			"loop": true
+		},
+		"neon_hum": {
+			"files": [
+				"res://audio/ambience/neon_hum_loop.mp3"
+			],
+			"volume_db": -14.0,
+			"pitch_min": 0.98,
+			"pitch_max": 1.02,
+			"max_distance": 13.5,
+			"loop": true
+		},
+		"neon_flicker": {
+			"files": [
+				"res://audio/ambience/neon_flicker_01.mp3",
+				"res://audio/ambience/neon_flicker_02.mp3"
+			],
+			"volume_db": -12.5,
+			"pitch_min": 0.92,
+			"pitch_max": 1.12,
+			"max_distance": 14.0
+		},
+		"car_pass_wet": {
+			"files": [
+				"res://audio/ambience/car_pass_street.ogg"
+			],
+			"volume_db": -10.5,
+			"pitch_min": 0.88,
+			"pitch_max": 1.12,
+			"max_distance": 38.0
+		},
+		"alley_drip": {
+			"file": "",
+			"volume_db": -18.0,
+			"pitch_min": 0.88,
+			"pitch_max": 1.24,
+			"max_distance": 14.0
+		},
+		"footstep_wet": {
+			"files": [
+				"res://audio/foley/footstep_01.ogg",
+				"res://audio/foley/footstep_02.ogg",
+				"res://audio/foley/footstep_03.ogg",
+				"res://audio/foley/footstep_04.ogg"
+			],
+			"volume_db": -11.5,
+			"pitch_min": 0.88,
+			"pitch_max": 1.14,
+			"max_distance": 13.0
+		},
+		"door_open": {
+			"files": [
+				"res://audio/foley/door_open_01.ogg",
+				"res://audio/foley/door_open_02.ogg"
+			],
+			"volume_db": -5.5,
+			"pitch_min": 0.92,
+			"pitch_max": 1.08,
+			"max_distance": 18.0
+		},
+		"door_slam": {
+			"files": [
+				"res://audio/foley/door_slam_01.ogg",
+				"res://audio/foley/door_slam_02.ogg",
+				"res://audio/foley/door_slam_03.ogg",
+				"res://audio/foley/door_slam_04.ogg"
+			],
+			"volume_db": -1.5,
+			"pitch_min": 0.88,
+			"pitch_max": 1.06,
+			"max_distance": 24.0
+		},
+		"dodge_slip": {
+			"files": [
+				"res://audio/combat/dodge_slip_01.wav",
+				"res://audio/combat/dodge_slip_02.wav",
+				"res://audio/combat/dodge_slip_03.wav"
+			],
+			"volume_db": -5.5,
+			"pitch_min": 0.96,
+			"pitch_max": 1.14,
+			"max_distance": 13.0
+		},
+		"whoosh_light": {
+			"files": [
+				"res://audio/combat/whoosh_light_01.wav",
+				"res://audio/combat/whoosh_light_02.wav",
+				"res://audio/combat/whoosh_light_03.wav",
+				"res://audio/combat/whoosh_light_04.wav"
+			],
+			"volume_db": -6.5,
+			"pitch_min": 0.94,
+			"pitch_max": 1.14,
+			"max_distance": 13.0
+		},
+		"whoosh_heavy": {
+			"files": [
+				"res://audio/combat/whoosh_heavy_01.wav",
+				"res://audio/combat/whoosh_heavy_02.wav",
+				"res://audio/combat/whoosh_heavy_03.wav"
+			],
+			"volume_db": -3.5,
+			"pitch_min": 0.86,
+			"pitch_max": 1.04,
+			"max_distance": 15.0
+		},
+		"hit_light": {
+			"files": [
+				"res://audio/combat/punch_light_01.ogg",
+				"res://audio/combat/punch_light_02.ogg",
+				"res://audio/combat/punch_light_03.ogg",
+				"res://audio/combat/punch_light_04.ogg",
+				"res://audio/combat/punch_light_05.ogg",
+				"res://audio/combat/punch_light_06.ogg"
+			],
+			"volume_db": -1.5,
+			"pitch_min": 0.90,
+			"pitch_max": 1.12,
+			"max_distance": 18.0
+		},
+		"hit_heavy": {
+			"files": [
+				"res://audio/combat/punch_heavy_01.ogg",
+				"res://audio/combat/punch_heavy_02.ogg",
+				"res://audio/combat/punch_heavy_03.ogg",
+				"res://audio/combat/punch_heavy_04.ogg",
+				"res://audio/combat/punch_heavy_05.ogg",
+				"res://audio/combat/punch_heavy_06.ogg",
+				"res://audio/combat/punch_heavy_07.ogg",
+				"res://audio/combat/punch_heavy_08.ogg"
+			],
+			"volume_db": 0.5,
+			"pitch_min": 0.84,
+			"pitch_max": 1.04,
+			"max_distance": 22.0
+		},
+		"hit_block": {
+			"files": [
+				"res://audio/combat/guard_block_01.ogg",
+				"res://audio/combat/guard_block_02.ogg",
+				"res://audio/combat/guard_block_03.ogg",
+				"res://audio/combat/guard_block_04.ogg"
+			],
+			"volume_db": -3.5,
+			"pitch_min": 0.82,
+			"pitch_max": 1.02,
+			"max_distance": 16.0
+		},
+		"hit_counter_lock": {
+			"files": [
+				"res://audio/combat/counter_lock_01.ogg",
+				"res://audio/combat/counter_lock_02.ogg"
+			],
+			"volume_db": 0.0,
+			"pitch_min": 0.88,
+			"pitch_max": 1.04,
+			"max_distance": 20.0
+		},
+		"hit_ko_finisher": {
+			"files": [
+				"res://audio/combat/ko_finisher_01.ogg",
+				"res://audio/combat/ko_finisher_02.ogg"
+			],
+			"volume_db": 1.5,
+			"pitch_min": 0.82,
+			"pitch_max": 0.98,
+			"max_distance": 24.0
+		},
+		"shove_impact": {
+			"files": [
+				"res://audio/combat/shove_01.ogg",
+				"res://audio/combat/shove_02.ogg"
+			],
+			"volume_db": -2.5,
+			"pitch_min": 0.86,
+			"pitch_max": 1.04,
+			"max_distance": 16.0
+		},
+		"wall_slam": {
+			"files": [
+				"res://audio/combat/wall_slam_01.ogg",
+				"res://audio/combat/wall_slam_02.ogg",
+				"res://audio/combat/wall_slam_03.ogg"
+			],
+			"volume_db": 0.5,
+			"pitch_min": 0.84,
+			"pitch_max": 1.02,
+			"max_distance": 22.0
+		},
+		"body_fall_wet": {
+			"files": [
+				"res://audio/combat/body_fall_01.wav",
+				"res://audio/combat/body_fall_02.ogg"
+			],
+			"volume_db": -2.0,
+			"pitch_min": 0.88,
+			"pitch_max": 1.06,
+			"max_distance": 18.0
+		},
+		"breath_calm": {
+			"files": [
+				"res://audio/vocals/breath_tired.ogg"
+			],
+			"volume_db": -21.0,
+			"pitch_min": 0.84,
+			"pitch_max": 0.94,
+			"max_distance": 8.0
+		},
+		"breath_heavy": {
+			"files": [
+				"res://audio/vocals/breath_tired.ogg"
+			],
+			"volume_db": -10.5,
+			"pitch_min": 0.96,
+			"pitch_max": 1.12,
+			"max_distance": 10.0
+		},
+		"exert_light": {
+			"files": [
+				"res://audio/vocals/exert_light_01.wav",
+				"res://audio/vocals/exert_light_02.wav",
+				"res://audio/vocals/exert_light_03.wav"
+			],
+			"volume_db": -8.5,
+			"pitch_min": 0.92,
+			"pitch_max": 1.10,
+			"max_distance": 14.0
+		},
+		"exert_heavy": {
+			"files": [
+				"res://audio/vocals/exert_heavy_01.wav",
+				"res://audio/vocals/exert_heavy_02.wav",
+				"res://audio/vocals/exert_heavy_03.wav"
+			],
+			"volume_db": -5.5,
+			"pitch_min": 0.88,
+			"pitch_max": 1.06,
+			"max_distance": 16.0
+		},
+		"pain_light": {
+			"files": [
+				"res://audio/vocals/pain_light_01.wav",
+				"res://audio/vocals/pain_light_02.wav",
+				"res://audio/vocals/pain_light_03.wav",
+				"res://audio/vocals/pain_light_04.wav"
+			],
+			"volume_db": -5.5,
+			"pitch_min": 0.90,
+			"pitch_max": 1.12,
+			"max_distance": 16.0
+		},
+		"pain_heavy": {
+			"files": [
+				"res://audio/vocals/pain_heavy_01.wav",
+				"res://audio/vocals/pain_heavy_02.wav",
+				"res://audio/vocals/pain_heavy_03.wav",
+				"res://audio/vocals/pain_heavy_04.wav"
+			],
+			"volume_db": -3.0,
+			"pitch_min": 0.86,
+			"pitch_max": 1.08,
+			"max_distance": 18.0
+		},
+		"pain_ko": {
+			"files": [
+				"res://audio/vocals/pain_ko_01.wav",
+				"res://audio/vocals/pain_ko_02.wav",
+				"res://audio/vocals/pain_ko_03.wav"
+			],
+			"volume_db": -2.5,
+			"pitch_min": 0.84,
+			"pitch_max": 1.04,
+			"max_distance": 20.0
+		},
+		"aggro_threat": {
+			"files": [
+				"res://audio/vocals/aggro_threat_01.wav",
+				"res://audio/vocals/aggro_threat_02.wav"
+			],
+			"volume_db": -6.0,
+			"pitch_min": 0.84,
+			"pitch_max": 1.06,
+			"max_distance": 18.0
+		},
+		"aggro_shove": {
+			"files": [
+				"res://audio/vocals/aggro_shove_01.wav",
+				"res://audio/vocals/aggro_shove_02.wav"
+			],
+			"volume_db": -4.0,
+			"pitch_min": 0.86,
+			"pitch_max": 1.08,
+			"max_distance": 18.0
+		},
+		"aggro_charge": {
+			"files": [
+				"res://audio/vocals/aggro_charge_01.wav",
+				"res://audio/vocals/aggro_charge_02.wav",
+				"res://audio/vocals/aggro_charge_03.wav"
+			],
+			"volume_db": -4.5,
+			"pitch_min": 0.84,
+			"pitch_max": 1.08,
+			"max_distance": 18.0
+		}
+	}
+}

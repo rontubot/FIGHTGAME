@@ -1,0 +1,134 @@
+{
+  "stage_id": "stage_02_daredevil",
+  "stage_name": "Stage 2: Pasillos (3 Pisos)",
+  "next_stage_scene": "res://scenes/stages/docks_stage_03.tscn",
+  "camera": {
+    "exploration_spring_length": 2.25,
+    "combat_spring_length": 2.45,
+    "escalation_spring_length": 2.65,
+    "transition_duration": 0.65
+  },
+  "combat_director": {
+    "ignition_max_tokens": 2,
+    "escalation_max_tokens": 3
+  },
+  "ignition_spawns": [
+    {
+      "spawner_id": "hall_ignition_left",
+      "archetype": "BRAWLER",
+      "stats_path": "res://resources/stats_enemy_brawler.tres"
+    },
+    {
+      "spawner_id": "hall_ignition_right",
+      "archetype": "BRAWLER",
+      "stats_path": "res://resources/stats_enemy_brawler.tres"
+    }
+  ],
+  "escalation_waves": [
+    {
+      "wave_name": "Piso 1 — Puertas Laterales",
+      "trigger_when_alive_lte": 1,
+      "delay": 0.55,
+      "spawns": [
+        {
+          "spawner_id": "hall_door_left_mid",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "hall_door_right_mid",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "Piso 1 — Fondo del Pasillo",
+      "trigger_when_alive_lte": 1,
+      "delay": 0.85,
+      "spawns": [
+        {
+          "spawner_id": "hall_door_left_far",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "hall_door_right_far",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "Piso 2 — Emboscada en los Apartamentos",
+      "trigger_zone_id": "floor2_trigger",
+      "trigger_when_alive_lte": 4,
+      "delay": 0.35,
+      "spawns": [
+        {
+          "spawner_id": "f2_door_left_south",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "f2_door_right_south",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "f2_lounge_center",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "Piso 2 — Guardia de Escalera",
+      "trigger_zone_id": "floor2_trigger",
+      "trigger_when_alive_lte": 1,
+      "delay": 0.85,
+      "spawns": [
+        {
+          "spawner_id": "f2_door_left_north",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "f2_door_right_north",
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_heavy.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "Piso 3 — El Ático de El Carnicero",
+      "trigger_zone_id": "floor3_boss_trigger",
+      "trigger_when_alive_lte": 4,
+      "delay": 0.25,
+      "spawns": [
+        {
+          "spawner_id": "f3_guard_left",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "f3_guard_right",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "f3_guard_front",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "f3_boss_throne",
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_boss.tres",
+          "is_boss": true,
+          "boss_wait_for_henchmen": true
+        }
+      ]
+    }
+  ]
+}

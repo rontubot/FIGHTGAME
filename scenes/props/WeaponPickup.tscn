@@ -1,0 +1,44 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/props/WeaponProp.gd" id="1_weapon_prop"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_pipe"]
+size = Vector3(0.4, 0.3, 1.15)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pipe"]
+resource_local_to_scene = true
+albedo_color = Color(0.95, 0.62, 0.16, 1)
+metallic = 0.65
+roughness = 0.35
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_pipe"]
+material = SubResource("StandardMaterial3D_pipe")
+top_radius = 0.045
+bottom_radius = 0.045
+height = 1.05
+
+[node name="WeaponPickup" type="Area3D" groups=["env_weapon"]]
+collision_layer = 8
+collision_mask = 2
+script = ExtResource("1_weapon_prop")
+weapon_name = "Lead Pipe"
+weapon_moveset_path = "res://data/movesets/weapon_lead_pipe.json"
+durability = 6
+metadata/weapon_moveset_path = "res://data/movesets/weapon_lead_pipe.json"
+metadata/weapon_durability = 6
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.18, 0)
+shape = SubResource("BoxShape3D_pipe")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0.12, 0)
+mesh = SubResource("CylinderMesh_pipe")
+
+[node name="Label3D" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, 0)
+billboard = 1
+modulate = Color(1, 0.78, 0.25, 1)
+text = "[E] Lead Pipe"
+font_size = 28
+outline_size = 6

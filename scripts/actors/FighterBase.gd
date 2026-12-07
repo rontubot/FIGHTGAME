@@ -1,0 +1,644 @@
+class_name FighterBase
+extends CharacterBody3D
+## Clase base modular para todo luchador 3D (Protagonista y Enemigos).
+## Conecta los 3 componentes de combate y expone los sockets 3D (`Marker3D`),
+## `ProceduralStickmanAnimator` (Greybox articulado), `AnimationTree` y `PhysicalBoneSimulator3D`.
+
+@export var stats: CharacterStatsResource = null
+@export var actor_group: StringName = &"enemies"
+@export var opponent_group: StringName = &"player"
+
+@export_group("3D Art Integration Paths (Optional in Greybox)")
+@export var animation_tree_path: NodePath
+@export var physical_bone_simulator_path: NodePath
+
+@onready var visual_root: Node3D = $VisualRoot
+@onready var combat_component: CombatComponent = $Components/CombatComponent
+@onready var dodge_component: AdaptiveDodgeComponent = $Components/AdaptiveDodgeComponent
+@onready var env_component: EnvironmentInteractionComponent = $Components/EnvironmentInteractionComponent
+@onready var threat_perception: ThreatPerceptionComponent = get_node_or_null("Components/ThreatPerceptionComponent") as ThreatPerceptionComponent
+@onready var situational_detector: SituationalCombatDetector = get_node_or_null("Components/SituationalCombatDetector") as SituationalCombatDetector
+@onready var floating_prompt: FloatingDefensePrompt3D = get_node_or_null("FloatingDefensePrompt3D") as FloatingDefensePrompt3D
+@onready var status_card: FloatingFighterStatusCard3D = get_node_or_null("FloatingFighterStatusCard3D") as FloatingFighterStatusCard3D
+
+var stickman_animator: ProceduralStickmanAnimator = null
+var humanoid_driver: HumanoidSkeletonDriver = null
+var animation_tree: AnimationTree = null
+var physical_bone_simulator: Node = null
+var is_stealthing: bool = false
+var is_unaware_for_stealth: bool = false
+
+var _sockets: Dictionary = {}
+var _body_mesh: MeshInstance3D = null
+var _weapon_visual: Node3D = null
+var _base_tint: Color = Color(0.7, 0.7, 0.7, 1.0)
+var _gravity: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+var _prev_visual_yaw: float = 0.0
+var _voice_pitch_mult: float = 1.0
+var _prev_planted_lean_mag: float = 0.0
+
+
+func _ready() -> void:
+	floor_max_angle = deg_to_rad(52.0)
+	floor_snap_length = 0.22
+	add_to_group(actor_group)
+	_cache_visual_nodes()
+	_cache_sockets()
+	_resolve_art_nodes()
+	_initialize_components()
+
+
+func _initialize_components() -> void:
+	if stats == null:
+		stats = CharacterStatsResource.new()
+
+	_base_tint = stats.visual_tint
+	if actor_group == &"player":
+		_voice_pitch_mult = 1.0
+	elif stats.archetype == CombatEnums.EnemyArchetype.RUSHER:
+		_voice_pitch_mult = randf_range(1.06, 1.15)
+	elif stats.archetype == CombatEnums.EnemyArchetype.HEAVY_LEADER:
+		_voice_pitch_mult = randf_range(0.76, 0.84)
+	else:
+		_voice_pitch_mult = randf_range(0.90, 1.03)
+	if stickman_animator != null:
+		var preset: CombatEnums.CharacterVisualPreset = CombatEnums.CharacterVisualPreset.NPC_BRAWLER
+		if actor_group == &"player":
+			preset = CombatEnums.CharacterVisualPreset.PROTAGONIST
+		elif stats.archetype == CombatEnums.EnemyArchetype.RUSHER:
+			preset = CombatEnums.CharacterVisualPreset.NPC_RUSHER
+		elif stats.archetype == CombatEnums.EnemyArchetype.HEAVY_LEADER:
+			preset = CombatEnums.CharacterVisualPreset.NPC_HEAVY
+		stickman_animator.apply_character_preset(preset, _base_tint)
+	else:
+		_apply_body_tint(_base_tint)
+
+	if visual_root != null and not is_equal_approx(stats.visual_scale, 1.0):
+		visual_root.scale = Vector3.ONE * stats.visual_scale
+
+	if situational_detector != null:
+		situational_detector.setup(self, visual_root)
+
+	if dodge_component != null:
+		dodge_component.setup(self, visual_root)
+		if situational_detector != null:
+			dodge_component.bind_situational_detector(situational_detector)
+		if floating_prompt != null:
+			dodge_component.bind_floating_prompt(floating_prompt)
+		dodge_component.dodge_started.connect(_on_dodge_started)
+		dodge_component.dodge_finished.connect(_on_dodge_finished)
+		dodge_component.stance_changed.connect(_on_stance_changed)
+		dodge_component.planted_stance_changed.connect(_on_planted_stance_changed)
+		if animation_tree != null:
+			dodge_component.bind_animation_tree(animation_tree)
+		if physical_bone_simulator != null:
+			dodge_component.bind_physical_bone_simulator(physical_bone_simulator)
+
+	if env_component != null:
+		env_component.setup(self, visual_root)
+		env_component.weapon_equipped.connect(_on_weapon_equipped)
+		env_component.weapon_broken.connect(_on_weapon_broken)
+
+	if threat_perception != null:
+		threat_perception.setup(self, visual_root, opponent_group)
+		threat_perception.surround_context_updated.connect(_on_surround_context_updated)
+	if visual_root != null:
+		_prev_visual_yaw = visual_root.rotation.y
+
+	if status_card != null:
+		status_card.bind_fighter(self, stats.display_name, actor_group == &"player")
+
+	if combat_component != null:
+		combat_component.setup(self, visual_root, stats, dodge_component, env_component, opponent_group)
+		if threat_perception != null and actor_group == &"player":
+			combat_component.bind_threat_perception(threat_perception)
+		if situational_detector != null:
+			combat_component.bind_situational_detector(situational_detector)
+		combat_component.hp_changed.connect(_on_vitals_updated)
+		combat_component.stamina_changed.connect(_on_vitals_updated)
+		combat_component.structure_changed.connect(_on_vitals_updated)
+		combat_component.damage_status_changed.connect(_on_damage_status_changed)
+		combat_component.body_part_damaged.connect(_on_body_part_damaged_visual)
+		combat_component.attack_started.connect(_on_attack_started)
+		combat_component.attack_phase_changed.connect(_on_attack_phase_changed)
+		combat_component.attack_landed.connect(_on_attack_landed)
+		combat_component.parry_executed.connect(_on_parry_executed_visual)
+		combat_component.hit_received.connect(_on_hit_received)
+		combat_component.physical_impact_applied.connect(_on_physical_impact_applied)
+		combat_component.counter_choreography_phase.connect(_on_counter_choreography_phase)
+		combat_component.grapple_victim_phase_changed.connect(_on_grapple_victim_phase_changed)
+		combat_component.state_changed.connect(_on_combat_state_changed)
+		combat_component.died.connect(_on_fighter_died)
+		_sync_status_card_vitals()
+		_on_damage_status_changed(combat_component.get_damage_status())
+
+
+func get_threat_profile() -> Dictionary:
+	var alive: bool = combat_component != null and combat_component.is_alive()
+	var state: CombatEnums.CombatState = combat_component.current_state if combat_component != null else CombatEnums.CombatState.IDLE
+	var has_wep: bool = env_component != null and env_component.has_weapon_equipped()
+	var hp_ratio: float = 1.0
+	var structure_ratio: float = 1.0
+	if combat_component != null:
+		hp_ratio = combat_component.current_hp / maxf(1.0, combat_component.max_hp)
+		structure_ratio = combat_component.current_structure / maxf(1.0, combat_component.max_structure)
+	var planar_speed: float = Vector2(velocity.x, velocity.z).length()
+	return {
+		"alive": alive,
+		"display_name": stats.display_name if stats != null else name,
+		"visual_scale": stats.visual_scale if stats != null else 1.0,
+		"weight": stats.weight if stats != null else 75.0,
+		"aggression_level": stats.aggression_level if stats != null else 1.0,
+		"threat_weight_multiplier": stats.threat_weight_multiplier if stats != null else 1.0,
+		"is_attacking": state == CombatEnums.CombatState.STARTUP or state == CombatEnums.CombatState.ACTIVE,
+		"has_attack_token": CombatDirector.has_attack_token(self),
+		"has_weapon": has_wep,
+		"is_structure_broken": state == CombatEnums.CombatState.STRUCTURE_BROKEN,
+		"hp_ratio": hp_ratio,
+		"structure_ratio": structure_ratio,
+		"is_stealthing": is_stealthing,
+		"is_unaware_for_stealth": is_unaware_for_stealth,
+		"current_speed": planar_speed,
+	}
+
+
+func receive_hit(
+	attacker: Node3D,
+	attack_data: AttackData,
+	hit_direction: Vector3,
+	impact_world_pos: Vector3 = Vector3.ZERO,
+	forced_body_part: int = -1
+) -> bool:
+	if combat_component == null:
+		return false
+	return combat_component.receive_hit(attacker, attack_data, hit_direction, impact_world_pos, forced_body_part)
+
+
+func get_socket_global_position(socket_name: StringName) -> Vector3:
+	if _sockets.has(socket_name):
+		var marker: Variant = _sockets[socket_name]
+		if marker is Node3D and is_instance_valid(marker):
+			return (marker as Node3D).global_position
+	if socket_name == &"knee_r" and stickman_animator != null and stickman_animator.knee_r != null:
+		return stickman_animator.knee_r.global_position
+	if socket_name == &"knee_l" and stickman_animator != null and stickman_animator.knee_l != null:
+		return stickman_animator.knee_l.global_position
+	return global_position + Vector3(0.0, 1.05, 0.0)
+
+
+func apply_gravity(delta: float) -> void:
+	if not is_on_floor():
+		velocity.y -= _gravity * delta
+	else:
+		velocity.y = 0.0
+
+
+func rotate_visual_toward(direction: Vector3, delta: float) -> void:
+	if visual_root == null:
+		return
+	var flat: Vector3 = Vector3(direction.x, 0.0, direction.z)
+	if flat.length_squared() < 0.001:
+		return
+	var target_yaw: float = atan2(-flat.x, -flat.z)
+	var rot_speed: float = stats.rotation_speed if stats != null else 14.0
+	visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, clampf(rot_speed * delta, 0.0, 1.0))
+
+
+func update_locomotion_animation(world_velocity: Vector3) -> void:
+	if visual_root == null:
+		return
+	var max_spd: float = maxf(0.1, stats.move_speed if stats != null else 5.0)
+	var local_vel: Vector3 = visual_root.global_transform.basis.inverse() * world_velocity
+	var dt: float = maxf(0.008, get_physics_process_delta_time())
+	var yaw_rate: float = angle_difference(_prev_visual_yaw, visual_root.rotation.y) / dt
+	_prev_visual_yaw = visual_root.rotation.y
+
+	if stickman_animator != null:
+		stickman_animator.set_locomotion(local_vel, max_spd)
+		stickman_animator.set_body_angular_velocity(yaw_rate)
+		_update_head_look_at_target()
+
+	if animation_tree != null and animation_tree.active:
+		var blend_vec: Vector2 = Vector2(
+			clampf(local_vel.x / max_spd, -1.0, 1.0),
+			clampf(-local_vel.z / max_spd, -1.0, 1.0)
+		)
+		animation_tree.set("parameters/locomotion/blend_position", blend_vec)
+
+
+func set_combat_readiness(readiness: float, aggression: float = 0.0) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_combat_readiness(readiness, aggression)
+
+
+## Detecta puertas físicas cercanas (`InteractiveDoor`), apoya automáticamente el brazo más cómodo sobre la hoja
+## y empuja la puerta en proporción exacta a tu velocidad y dirección de movimiento (sin pulsar [E]).
+func update_door_push_interaction(intended_world_vel: Vector3, delta: float) -> void:
+	if stickman_animator == null or not is_inside_tree():
+		return
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	if combat_component == null or not combat_component.is_alive() or not combat_component.can_move():
+		stickman_animator.set_door_push_pose(0.0, 1.0, 0.0)
+		return
+
+	var best_door: InteractiveDoor = null
+	var best_panel_pt: Vector3 = Vector3.ZERO
+	var best_dist: float = 1.18
+
+	var ref_basis: Basis = visual_root.global_transform.basis if visual_root != null else global_transform.basis
+	var fwd: Vector3 = -ref_basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+
+	for node: Node in tree.get_nodes_in_group(&"env_door"):
+		if not (node is InteractiveDoor):
+			continue
+		var door: InteractiveDoor = node as InteractiveDoor
+		if absf(door.global_position.y - global_position.y) > 1.55:
+			continue
+		var panel_pt: Vector3 = door.get_closest_point_on_panel(global_position)
+		var to_panel: Vector3 = panel_pt - global_position
+		to_panel.y = 0.0
+		var dist: float = to_panel.length()
+		if dist < best_dist:
+			# Solo apoyar el brazo si la puerta está delante o a un costado frontal (no detrás de la espalda)
+			var align: float = fwd.dot(to_panel / maxf(0.01, dist))
+			if align > 0.05:
+				best_dist = dist
+				best_door = door
+				best_panel_pt = panel_pt
+
+	if best_door == null:
+		stickman_animator.set_door_push_pose(0.0, 1.0, 0.0)
+		return
+
+	var local_panel: Vector3 = ref_basis.inverse() * (best_panel_pt - global_position)
+	var arm_side: float = -1.0 if local_panel.x < -0.05 else 1.0
+	var brace_w: float = clampf((1.15 - best_dist) / 0.52, 0.0, 1.0)
+	var pushed: bool = false
+	if best_dist < 0.96 and intended_world_vel.length_squared() > 0.04:
+		pushed = best_door.push_by_actor(global_position, intended_world_vel, delta)
+	var push_effort: float = clampf(intended_world_vel.length() / 2.2, 0.25, 1.0) if pushed else 0.15
+	stickman_animator.set_door_push_pose(brace_w, arm_side, push_effort)
+
+
+## Hook preparado para Godot 4.3+ PhysicalBoneSimulator3D (reacciones físicas parciales o ragdoll al morir).
+func trigger_physical_hit_reaction(bone_names: Array[StringName] = [], duration: float = 0.25) -> void:
+	if physical_bone_simulator == null:
+		return
+	if physical_bone_simulator.has_method(&"physical_bones_start_simulation"):
+		if bone_names.is_empty():
+			physical_bone_simulator.call(&"physical_bones_start_simulation")
+		else:
+			physical_bone_simulator.call(&"physical_bones_start_simulation", bone_names)
+		if duration > 0.0:
+			get_tree().create_timer(duration).timeout.connect(func() -> void:
+				if is_instance_valid(physical_bone_simulator) and combat_component != null and combat_component.is_alive():
+					if physical_bone_simulator.has_method(&"physical_bones_stop_simulation"):
+						physical_bone_simulator.call(&"physical_bones_stop_simulation")
+			)
+
+
+func _cache_visual_nodes() -> void:
+	if visual_root == null:
+		return
+	stickman_animator = visual_root.get_node_or_null("StickmanAnimator") as ProceduralStickmanAnimator
+	if stickman_animator != null:
+		stickman_animator.ensure_rig_built()
+
+	humanoid_driver = visual_root.get_node_or_null("HumanoidModel") as HumanoidSkeletonDriver
+	if humanoid_driver != null:
+		humanoid_driver.ensure_initialized()
+
+	_body_mesh = visual_root.get_node_or_null("BodyMesh") as MeshInstance3D
+	_weapon_visual = visual_root.get_node_or_null("CombatSockets/weapon_socket/WeaponVisual") as Node3D
+	if _weapon_visual != null:
+		_weapon_visual.visible = false
+
+
+func _cache_sockets() -> void:
+	_sockets.clear()
+	if visual_root == null:
+		return
+	# Priorizar los sockets reales del modelo 3D (`HumanoidModel` / BoneAttachment3D) cuando existe
+	var search_roots: Array[Node] = []
+	if humanoid_driver != null:
+		search_roots.append(humanoid_driver)
+	search_roots.append(visual_root)
+
+	for root_n: Node in search_roots:
+		var queue: Array[Node] = [root_n]
+		while not queue.is_empty():
+			var current: Node = queue.pop_front() as Node
+			if current is Marker3D:
+				var key: StringName = StringName(current.name.to_lower())
+				if not _sockets.has(key):
+					_sockets[key] = current
+			for child: Node in current.get_children():
+				queue.append(child)
+
+
+func _resolve_art_nodes() -> void:
+	if not animation_tree_path.is_empty():
+		animation_tree = get_node_or_null(animation_tree_path) as AnimationTree
+	elif visual_root != null:
+		animation_tree = visual_root.get_node_or_null("AnimationTree") as AnimationTree
+
+	if not physical_bone_simulator_path.is_empty():
+		physical_bone_simulator = get_node_or_null(physical_bone_simulator_path)
+
+
+func _apply_body_tint(color: Color) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_body_tint_override(color)
+		return
+	if _body_mesh == null:
+		return
+	var mat: Material = _body_mesh.get_active_material(0)
+	if mat is StandardMaterial3D:
+		var dup_mat: StandardMaterial3D = (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+		dup_mat.albedo_color = color
+		_body_mesh.set_surface_override_material(0, dup_mat)
+
+
+func _flash_color(flash: Color, duration: float = 0.14) -> void:
+	_apply_body_tint(flash)
+	get_tree().create_timer(duration).timeout.connect(func() -> void:
+		if not is_instance_valid(self) or combat_component == null:
+			return
+		if combat_component.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+			_apply_body_tint(Color(1.0, 0.85, 0.15, 1.0))
+		elif combat_component.current_state == CombatEnums.CombatState.GUARDING:
+			_apply_body_tint(_base_tint.lightened(0.32))
+		elif combat_component.is_alive():
+			if stickman_animator != null:
+				stickman_animator.restore_base_tint()
+			else:
+				_apply_body_tint(_base_tint)
+	)
+
+
+func _on_attack_started(attack_data: AttackData, _target: Node3D) -> void:
+	if animation_tree != null and animation_tree.active:
+		var pb_var: Variant = animation_tree.get("parameters/playback")
+		if pb_var is AnimationNodeStateMachinePlayback:
+			(pb_var as AnimationNodeStateMachinePlayback).travel(attack_data.animation_state)
+
+	# Si no hay stickman articulado (fallback cápsula), usar inclinación simple
+	if stickman_animator == null:
+		if attack_data.attack_type == CombatEnums.AttackType.HEAVY:
+			_flash_color(Color(1.0, 0.42, 0.12, 1.0), attack_data.startup_time)
+		else:
+			_flash_color(Color(1.0, 0.92, 0.45, 1.0), attack_data.startup_time)
+		if visual_root != null:
+			var tween: Tween = create_tween()
+			tween.tween_property(visual_root, "rotation:x", 0.22, 0.08)
+			tween.tween_property(visual_root, "rotation:x", 0.0, 0.14)
+
+
+func _on_attack_phase_changed(attack_data: AttackData, phase: CombatEnums.CombatState, phase_duration: float) -> void:
+	if stickman_animator != null:
+		stickman_animator.notify_attack_phase(attack_data, phase, phase_duration)
+	if attack_data != null and phase == CombatEnums.CombatState.ACTIVE:
+		var chest_pos: Vector3 = global_position + Vector3(0.0, 1.28, 0.0)
+		var is_heavy: bool = attack_data.attack_type == CombatEnums.AttackType.HEAVY or attack_data.is_ko_finisher
+		SoundManager.play_sfx_3d(&"whoosh_heavy" if is_heavy else &"whoosh_light", chest_pos, 0.0, 1.0, 65)
+		if is_heavy:
+			SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 0.0, _voice_pitch_mult, 180)
+		elif randf() < 0.78:
+			SoundManager.play_sfx_3d(&"exert_light", chest_pos + Vector3(0.0, 0.25, 0.0), 0.0, _voice_pitch_mult, 140)
+
+
+func _on_body_part_damaged_visual(part: CombatEnums.BodyPart, integrity: float, max_integrity: float, _impact_pos: Vector3) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_body_part_integrity(part, integrity / maxf(1.0, max_integrity))
+
+
+func _on_attack_landed(_target: Node3D, attack_data: AttackData, was_blocked: bool) -> void:
+	if stickman_animator == null or attack_data == null:
+		return
+	var is_heavy: bool = attack_data.attack_type == CombatEnums.AttackType.HEAVY or attack_data.is_ko_finisher
+	stickman_animator.notify_strike_connected(was_blocked, is_heavy, attack_data.hitbox_socket)
+
+
+func _on_parry_executed_visual(attacker: Node3D, _attack_data: AttackData) -> void:
+	if stickman_animator == null or visual_root == null:
+		return
+	var from_right: bool = true
+	if attacker != null and is_instance_valid(attacker):
+		var local_att: Vector3 = visual_root.global_transform.basis.inverse() * (attacker.global_position - global_position)
+		from_right = local_att.x >= 0.0
+	stickman_animator.notify_parry_deflection(from_right)
+
+
+func _update_head_look_at_target() -> void:
+	if stickman_animator == null or visual_root == null or combat_component == null or not combat_component.is_alive():
+		return
+	var look_target: Node3D = null
+	if actor_group == &"player":
+		if threat_perception != null and threat_perception.primary_threat != null and is_instance_valid(threat_perception.primary_threat):
+			look_target = threat_perception.primary_threat
+		elif combat_component.soft_lock_target != null and is_instance_valid(combat_component.soft_lock_target):
+			look_target = combat_component.soft_lock_target
+	elif CombatDirector != null and CombatDirector.player_target != null and is_instance_valid(CombatDirector.player_target):
+		if stickman_animator.get_combat_readiness() >= 0.20:
+			look_target = CombatDirector.player_target
+
+	if look_target == null:
+		stickman_animator.set_look_at_angles(0.0, 0.0)
+		return
+
+	var to_t: Vector3 = (look_target.global_position + Vector3(0.0, 1.52, 0.0)) - (global_position + Vector3(0.0, 1.55, 0.0))
+	if to_t.length_squared() < 0.04 or to_t.length() > 11.0:
+		stickman_animator.set_look_at_angles(0.0, 0.0)
+		return
+	var local_dir: Vector3 = visual_root.global_transform.basis.inverse() * to_t.normalized()
+	# Solo girar cabeza si el objetivo está dentro del arco visual frontal/lateral
+	if local_dir.z > 0.15:
+		stickman_animator.set_look_at_angles(0.0, 0.0)
+		return
+	var yaw_deg: float = clampf(rad_to_deg(atan2(-local_dir.x, maxf(0.1, -local_dir.z))), -22.0, 22.0)
+	var pitch_deg: float = clampf(rad_to_deg(asin(clampf(local_dir.y, -0.6, 0.6))), -10.0, 10.0)
+	stickman_animator.set_look_at_angles(yaw_deg, pitch_deg)
+
+
+func _on_hit_received(_attacker: Node3D, attack_data: AttackData, hp_dmg: float, _st_dmg: float, was_blocked: bool) -> void:
+	var hit_pos: Vector3 = global_position + Vector3(0.0, 1.32, 0.0)
+	var voice_pos: Vector3 = global_position + Vector3(0.0, 1.56, 0.0)
+	if was_blocked:
+		_flash_color(Color(0.45, 0.85, 1.0, 1.0), 0.12)
+		SoundManager.play_sfx_3d(&"hit_block", hit_pos, 0.0, 1.0, 55)
+		if randf() < 0.45:
+			SoundManager.play_sfx_3d(&"exert_light", voice_pos, -2.5, _voice_pitch_mult, 220)
+	else:
+		_flash_color(Color(1.0, 0.15, 0.15, 1.0), 0.16)
+		var is_shove: bool = attack_data != null and attack_data.attack_id == &"npc_chest_shove"
+		var is_ko: bool = (attack_data != null and attack_data.is_ko_finisher) or (combat_component != null and not combat_component.is_alive())
+		var is_heavy: bool = (attack_data != null and attack_data.attack_type == CombatEnums.AttackType.HEAVY) or hp_dmg >= 18.0
+		if is_shove:
+			SoundManager.play_sfx_3d(&"shove_impact", hit_pos, 0.0, 1.0, 70)
+			SoundManager.play_sfx_3d(&"pain_light", voice_pos, -1.5, _voice_pitch_mult, 180)
+		elif is_ko:
+			SoundManager.play_sfx_3d(&"hit_ko_finisher", hit_pos, 0.0, 1.0, 90)
+			SoundManager.play_sfx_3d(&"pain_ko", voice_pos, 0.0, _voice_pitch_mult, 240)
+		elif is_heavy:
+			SoundManager.play_sfx_3d(&"hit_heavy", hit_pos, 0.0, 1.0, 60)
+			SoundManager.play_sfx_3d(&"pain_heavy", voice_pos, 0.0, _voice_pitch_mult, 200)
+			trigger_physical_hit_reaction([&"Spine", &"Chest"], 0.22)
+		else:
+			SoundManager.play_sfx_3d(&"hit_light", hit_pos, 0.0, 1.0, 55)
+			if randf() < 0.82:
+				SoundManager.play_sfx_3d(&"pain_light", voice_pos, 0.0, _voice_pitch_mult, 170)
+
+
+func _on_physical_impact_applied(
+	hit_zone: CombatEnums.HitZone,
+	local_hit_dir: Vector3,
+	connection_magnitude: float,
+	was_blocked: bool,
+	balance_ratio: float,
+	loss_dir: CombatEnums.BalanceLossDirection
+) -> void:
+	if stickman_animator != null:
+		stickman_animator.apply_physical_impact(hit_zone, local_hit_dir, connection_magnitude, was_blocked, balance_ratio, loss_dir)
+
+
+func _on_counter_choreography_phase(style: CombatEnums.CounterStyle, phase: int) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_counter_choreography(style, phase)
+	var pos: Vector3 = global_position + Vector3(0.0, 1.35, 0.0)
+	if phase == 1:
+		SoundManager.play_sfx_3d(&"hit_counter_lock", pos, 0.5, 1.0, 80)
+		SoundManager.play_sfx_3d(&"exert_heavy", pos + Vector3(0.0, 0.2, 0.0), 0.0, _voice_pitch_mult, 140)
+	elif phase == 2:
+		SoundManager.play_sfx_3d(&"whoosh_heavy", pos, 0.5, 1.06, 70)
+		SoundManager.play_sfx_3d(&"aggro_shove", pos + Vector3(0.0, 0.2, 0.0), -1.0, _voice_pitch_mult, 180)
+
+
+func _on_grapple_victim_phase_changed(phase: int) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_grapple_victim_phase(phase)
+	if phase == 1:
+		SoundManager.play_sfx_3d(&"pain_light", global_position + Vector3(0.0, 1.55, 0.0), 0.0, _voice_pitch_mult, 180)
+
+
+func _on_planted_stance_changed(active: bool, lean_vec: Vector2) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_planted_head_movement(active, lean_vec)
+	var lean_mag: float = lean_vec.length() if active else 0.0
+	if active and lean_mag >= 0.45 and _prev_planted_lean_mag < 0.35:
+		var pos: Vector3 = global_position + Vector3(0.0, 1.32, 0.0)
+		SoundManager.play_sfx_3d(&"dodge_slip", pos, -1.0, 1.05, 180)
+		SoundManager.play_sfx_3d(&"exert_light", pos + Vector3(0.0, 0.22, 0.0), -2.5, _voice_pitch_mult, 240)
+	_prev_planted_lean_mag = lean_mag
+
+
+func _on_surround_context_updated(context: Dictionary) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_surround_guard_context(context)
+
+
+func _on_vitals_updated(_current: float, _maximum: float) -> void:
+	_sync_status_card_vitals()
+
+
+func _sync_status_card_vitals() -> void:
+	if combat_component == null:
+		return
+	if status_card != null:
+		status_card.update_vitals(
+			combat_component.current_hp,
+			combat_component.max_hp,
+			combat_component.current_stamina,
+			combat_component.max_stamina,
+			combat_component.current_structure,
+			combat_component.max_structure
+		)
+	if stickman_animator != null:
+		stickman_animator.set_vital_condition(
+			combat_component.get_stamina_ratio(),
+			combat_component.get_damage_status()
+		)
+
+
+func _on_damage_status_changed(new_status: CombatEnums.DamageStatus) -> void:
+	if status_card != null:
+		status_card.update_damage_status(new_status)
+	if stickman_animator != null and combat_component != null:
+		stickman_animator.set_vital_condition(combat_component.get_stamina_ratio(), new_status)
+
+
+func _on_combat_state_changed(_old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_combat_state(new_state)
+
+	match new_state:
+		CombatEnums.CombatState.STRUCTURE_BROKEN:
+			_apply_body_tint(Color(1.0, 0.85, 0.15, 1.0))
+			SoundManager.play_sfx_3d(&"pain_heavy", global_position + Vector3(0.0, 1.55, 0.0), 0.5, _voice_pitch_mult, 220)
+		CombatEnums.CombatState.WALL_SLAMMED:
+			_flash_color(Color(1.0, 0.3, 0.9, 1.0), 0.35)
+			trigger_physical_hit_reaction([&"Spine", &"Head"], 0.35)
+			SoundManager.play_sfx_3d(&"wall_slam", global_position + Vector3(0.0, 1.2, 0.0), 0.0, 1.0, 100)
+			SoundManager.play_sfx_3d(&"pain_heavy", global_position + Vector3(0.0, 1.55, 0.0), 0.5, _voice_pitch_mult, 220)
+		CombatEnums.CombatState.COUNTER_WHIFF:
+			SoundManager.play_sfx_3d(&"whoosh_light", global_position + Vector3(0.0, 1.3, 0.0), -1.0, 0.92, 100)
+		CombatEnums.CombatState.GUARDING:
+			_apply_body_tint(_base_tint.lightened(0.32))
+		CombatEnums.CombatState.IDLE:
+			if stickman_animator != null:
+				stickman_animator.restore_base_tint()
+			else:
+				_apply_body_tint(_base_tint)
+
+
+func _on_dodge_started(maneuver: CombatEnums.DodgeManeuver, is_perfect: bool, _attacker: Node3D) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_dodge_maneuver(maneuver)
+	var pos: Vector3 = global_position + Vector3(0.0, 1.25, 0.0)
+	SoundManager.play_sfx_3d(&"dodge_slip", pos, 1.8 if is_perfect else 0.0, 1.08 if is_perfect else 1.0, 120)
+	if randf() < 0.65:
+		SoundManager.play_sfx_3d(&"exert_light", pos + Vector3(0.0, 0.25, 0.0), -2.0, _voice_pitch_mult, 220)
+
+
+func _on_dodge_finished(_maneuver: CombatEnums.DodgeManeuver) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_dodge_maneuver(CombatEnums.DodgeManeuver.NONE)
+
+
+func _on_stance_changed(new_stance: CombatEnums.Stance) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_stance(new_stance)
+
+
+func _on_weapon_equipped(_weapon_name: String, _moveset: MovesetResource, _durability: int) -> void:
+	if humanoid_driver != null:
+		humanoid_driver.set_weapon_visible(true)
+	if stickman_animator != null:
+		stickman_animator.set_weapon_visible(true)
+	if _weapon_visual != null:
+		_weapon_visual.visible = true
+
+
+func _on_weapon_broken(_weapon_name: String) -> void:
+	if humanoid_driver != null:
+		humanoid_driver.set_weapon_visible(false)
+	if stickman_animator != null:
+		stickman_animator.set_weapon_visible(false)
+	if _weapon_visual != null:
+		_weapon_visual.visible = false
+
+
+func _on_fighter_died(_victim: Node3D) -> void:
+	SoundManager.play_sfx_3d(&"pain_ko", global_position + Vector3(0.0, 1.35, 0.0), 0.0, _voice_pitch_mult, 300)
+	trigger_physical_hit_reaction([], 0.0)
+	collision_layer = 0
+	collision_mask = 1
+	if stickman_animator != null:
+		stickman_animator.set_combat_state(CombatEnums.CombatState.DEAD)
+	elif visual_root != null:
+		var tween: Tween = create_tween()
+		tween.tween_property(visual_root, "rotation:x", -PI * 0.48, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tween.parallel().tween_property(visual_root, "position:y", -0.55, 0.28)

@@ -1,0 +1,1515 @@
+class_name EnemyAIController
+extends FighterBase
+## IA modular para NPCs con Detección Simétrica de Amenazas, Conversación Idle y Combate por Tokens.
+## - Antes del combate, los NPCs conversan entre sí (`CONVERSING_IDLE`) y NO inician combate si no te ven ni oyen.
+## - Detectan al jugador como amenaza real mediante `ThreatPerceptionComponent` (visión con cobertura + oído + sigilo).
+## - Pasan por sospecha (`[ ? ]`) antes de alertarse (`[ ! ]`), permitiendo elegir entre sigilo o pelea frontal.
+
+signal player_detected_threat(detector: EnemyAIController, player: FighterBase)
+signal confrontation_started(npc: EnemyAIController, warning_line: String)
+signal alert_state_changed(enemy: EnemyAIController, new_state: CombatEnums.NPCAlertState)
+signal boss_duel_started(boss: EnemyAIController, was_provoked_early: bool)
+
+enum NPCPersonality {
+	CAUTIOUS_ANALYST,
+	FLANKER,
+	BRUISER_INTIMIDATOR,
+}
+
+@export var engagement_distance: float = 1.14
+@export var separation_radius: float = 1.25
+@export var separation_weight: float = 2.4
+@export var start_active: bool = true
+@export var ally_alert_radius: float = 9.0
+@export var is_boss: bool = false
+
+@onready var status_label: Label3D = get_node_or_null("StatusLabel3D") as Label3D
+
+var is_combat_active: bool = false
+var is_boss_waiting: bool = false
+var alert_state: CombatEnums.NPCAlertState = CombatEnums.NPCAlertState.CONVERSING_IDLE
+var awareness: float = 0.0
+var conversation_partner: EnemyAIController = null
+var personality: NPCPersonality = NPCPersonality.CAUTIOUS_ANALYST
+
+var current_role: CombatEnums.EnemyTacticalRole = CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE
+var assigned_ring_pos: Vector3 = Vector3.ZERO
+var target_throwable: ThrowableProp = null
+
+var _attack_cadence_timer: float = 0.0
+var _taunt_timer: float = 0.0
+var _attacks_performed_with_token: int = 0
+var _max_combo_per_token: int = 2
+var _talk_offset: float = 0.0
+var _last_suspicious_pos: Vector3 = Vector3.ZERO
+var _confront_timer: float = 0.0
+var _shove_done: bool = false
+var _warning_line: String = ""
+var _is_confrontation_lead: bool = false
+## Defensa táctica equilibrada de NPCs (bloqueo, esquive y contraataques con cooldowns justos)
+var _defense_cooldown: float = 0.0
+var _guard_hold_timer: float = 0.0
+var _riposte_cooldown: float = 0.0
+var _consecutive_hits_taken: int = 0
+var _hit_chain_reset_timer: float = 0.0
+## Personalidad viva y psicología de grupo (análisis, flanqueo, fintas de distancia)
+var _orbit_dir: float = 1.0
+var _personality_timer: float = 0.0
+var _study_pause_timer: float = 0.0
+var _feint_phase: float = 0.0
+var _feint_cooldown: float = 0.0
+## Navegación consciente de paredes, esquinas y puertas (rodear cuartos y nunca atacar a través de muros)
+var _wall_slide_sign: float = 1.0
+var _wall_slide_lock_timer: float = 0.0
+var _stuck_check_timer: float = 0.0
+var _stuck_last_pos: Vector3 = Vector3.ZERO
+var _active_door_waypoint: Vector3 = Vector3.ZERO
+var _has_door_waypoint: bool = false
+var _door_nav_refresh_timer: float = 0.0
+## Sistema de Jefe Adaptativo y Duelo de Honor (espera a que acabes con sus secuaces salvo provocación)
+var _boss_anchor_pos: Vector3 = Vector3.ZERO
+var _boss_poll_timer: float = 0.0
+var _boss_player_hooked: bool = false
+var _adapt_light: float = 0.0
+var _adapt_heavy: float = 0.0
+var _adapt_high: float = 0.0
+var _adapt_mid: float = 0.0
+var _adapt_guard_pressure: float = 0.0
+var _adapt_counter_spam: float = 0.0
+var _boss_kick_cooldown: float = 0.0
+
+const BOSS_LOW_BALANCE_THRESHOLD: float = 0.38
+const THREAT_LINES: Array[String] = [
+	"¿Qué miras? Lárgate de aquí.",
+	"Te equivocaste de callejón.",
+	"Retrocede antes de que acabe mal.",
+]
+const SHOVE_LINES: Array[String] = [
+	"¡Fuera de aquí!",
+	"¡Te avisé, lárgate!",
+	"¡No me provoques!",
+]
+
+
+func _ready() -> void:
+	actor_group = &"enemies"
+	opponent_group = &"player"
+	_talk_offset = randf_range(0.0, TAU)
+	super._ready()
+
+	_configure_archetype_behavior()
+	_assign_living_personality()
+	_orbit_dir = 1.0 if randf() < 0.5 else -1.0
+	_personality_timer = randf_range(1.6, 3.6)
+	_feint_cooldown = randf_range(2.2, 4.5)
+	_wall_slide_sign = 1.0 if randf() < 0.5 else -1.0
+	_stuck_last_pos = global_position
+	_boss_anchor_pos = global_position
+	CombatDirector.tactical_assignment_updated.connect(_on_tactical_assignment_updated)
+	CombatDirector.token_granted.connect(_on_token_granted)
+	CombatDirector.token_revoked.connect(_on_token_revoked)
+
+	if combat_component != null:
+		combat_component.state_changed.connect(_on_enemy_state_changed)
+		combat_component.hit_received.connect(_on_enemy_hit_received)
+		combat_component.parry_executed.connect(_on_npc_parry_executed)
+		combat_component.hp_changed.connect(func(_c: float, _m: float) -> void: _refresh_debug_label())
+		combat_component.structure_changed.connect(func(_c: float, _m: float) -> void: _refresh_debug_label())
+
+	if CombatDirector.player_target != null and CombatDirector.player_target.threat_perception != null:
+		CombatDirector.player_target.threat_perception.primary_threat_changed.connect(
+			func(_new_threat: Node3D, _info: Dictionary) -> void: _refresh_debug_label()
+		)
+
+	if start_active:
+		activate_combat()
+	else:
+		_set_alert_state(CombatEnums.NPCAlertState.CONVERSING_IDLE)
+		_refresh_debug_label()
+
+
+func _exit_tree() -> void:
+	if CombatDirector != null:
+		if CombatDirector.tactical_assignment_updated.is_connected(_on_tactical_assignment_updated):
+			CombatDirector.tactical_assignment_updated.disconnect(_on_tactical_assignment_updated)
+		if CombatDirector.token_granted.is_connected(_on_token_granted):
+			CombatDirector.token_granted.disconnect(_on_token_granted)
+		if CombatDirector.token_revoked.is_connected(_on_token_revoked):
+			CombatDirector.token_revoked.disconnect(_on_token_revoked)
+		CombatDirector.unregister_enemy(self)
+
+
+func set_conversation_partner(partner: EnemyAIController) -> void:
+	conversation_partner = partner
+	if partner != null and is_instance_valid(partner) and not is_combat_active:
+		var look_dir: Vector3 = partner.global_position - global_position
+		look_dir.y = 0.0
+		if look_dir.length_squared() > 0.01:
+			rotate_visual_toward(look_dir, 1.0)
+
+
+func configure_as_boss(wait_for_henchmen: bool) -> void:
+	is_boss = true
+	personality = NPCPersonality.BRUISER_INTIMIDATOR
+	_max_combo_per_token = 4
+	engagement_distance = 1.18
+	_boss_anchor_pos = global_position
+	_hook_player_observation_for_boss()
+
+	if wait_for_henchmen:
+		is_boss_waiting = true
+		is_combat_active = false
+		is_unaware_for_stealth = false
+		awareness = 1.0
+		alert_state = CombatEnums.NPCAlertState.CONFRONTING
+		if CombatDirector != null:
+			CombatDirector.unregister_enemy(self)
+		if stickman_animator != null:
+			stickman_animator.set_conversation_mode(false, false, _talk_offset)
+			stickman_animator.set_confrontation_mode(1)
+	else:
+		begin_boss_duel(false)
+
+
+func begin_boss_duel(was_provoked_early: bool) -> void:
+	if not is_boss:
+		return
+	var was_waiting: bool = is_boss_waiting
+	is_boss_waiting = false
+	_hook_player_observation_for_boss()
+	if not is_combat_active:
+		activate_combat(was_provoked_early)
+	if was_waiting or was_provoked_early:
+		SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.62, 0.0), 2.5, 0.84, 240)
+	boss_duel_started.emit(self, was_provoked_early)
+
+
+func _hook_player_observation_for_boss() -> void:
+	if _boss_player_hooked:
+		return
+	var player: FighterBase = CombatDirector.player_target
+	if player != null and is_instance_valid(player) and player.combat_component != null:
+		if not player.combat_component.attack_started.is_connected(_on_observed_player_attack):
+			player.combat_component.attack_started.connect(_on_observed_player_attack)
+		if not player.combat_component.arkham_counter_executed.is_connected(_on_observed_player_counter):
+			player.combat_component.arkham_counter_executed.connect(_on_observed_player_counter)
+		if not player.combat_component.parry_executed.is_connected(_on_observed_player_parry):
+			player.combat_component.parry_executed.connect(_on_observed_player_parry)
+		_boss_player_hooked = true
+
+
+func _on_observed_player_counter(target_node: Node3D, _plan: Dictionary) -> void:
+	if not is_boss or combat_component == null or not combat_component.is_alive():
+		return
+	if target_node == self or (target_node != null and global_position.distance_to(target_node.global_position) < 16.0):
+		_adapt_counter_spam = minf(5.0, _adapt_counter_spam + (1.35 if target_node == self else 0.70))
+
+
+func _on_observed_player_parry(attacker_node: Node3D, _atk: AttackData) -> void:
+	if not is_boss or combat_component == null or not combat_component.is_alive():
+		return
+	if attacker_node == self:
+		_adapt_counter_spam = minf(5.0, _adapt_counter_spam + 1.05)
+
+
+## True cuando el Jefe perdió gran parte de su equilibrio (<= 38%) y sus golpes salen más suaves/lentos,
+## momento en el que SÍ se pueden bloquear [Q] para contraatacar o atrapar [E].
+func is_boss_low_balance() -> bool:
+	if not is_boss or combat_component == null:
+		return false
+	if combat_component.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+		return true
+	var bal_ratio: float = combat_component.current_structure / maxf(1.0, combat_component.max_structure)
+	return bal_ratio <= BOSS_LOW_BALANCE_THRESHOLD
+
+
+## Si el jugador abusa del contraataque [E], el Jefe se adapta y rompe el agarre con un empujón + contragolpe/patada.
+func try_break_player_counter(defender: Node3D) -> bool:
+	if not is_boss or combat_component == null or not combat_component.is_alive():
+		return false
+	# Si el Jefe está con poco equilibrio, el jugador se ganó la ventana de contraataque: no puede romperla
+	if is_boss_low_balance():
+		return false
+	if _adapt_counter_spam < 1.75:
+		return false
+	if combat_component.get_stamina_ratio() < 0.18:
+		return false
+	if combat_component.current_structure < combat_component.max_structure * 0.24:
+		return false
+
+	var break_chance: float = clampf(0.46 + (_adapt_counter_spam - 1.75) * 0.20, 0.46, 0.78)
+	if randf() > break_chance:
+		return false
+
+	SoundManager.play_sfx_3d(&"aggro_shove", global_position + Vector3(0.0, 1.58, 0.0), 1.5, 0.86, 200)
+	combat_component.drain_stamina(8.0)
+	combat_component.cancel_attack_by_counter(0.16)
+	# Tras zafarse de la llave, castiga con patada rápida o gancho
+	if defender != null and is_instance_valid(defender):
+		_schedule_npc_riposte(defender, 0.22, true)
+	return true
+
+
+func _on_npc_parry_executed(attacker: Node3D, _attack_data: AttackData) -> void:
+	if not is_boss or attacker == null or not is_instance_valid(attacker):
+		return
+	_guard_hold_timer = 0.0
+	_defense_cooldown = randf_range(0.55, 0.95)
+	_schedule_npc_riposte(attacker, 0.18, true)
+
+
+func _on_observed_player_attack(attack_data: AttackData, _target: Node3D) -> void:
+	if not is_boss or attack_data == null or combat_component == null or not combat_component.is_alive():
+		return
+	var player: FighterBase = CombatDirector.player_target
+	if player == null or not is_instance_valid(player):
+		return
+	if global_position.distance_to(player.global_position) > 18.0:
+		return
+	# El Jefe memoriza patrones repetitivos del jugador tanto mientras observa como durante el duelo
+	var weight: float = 0.72 if is_boss_waiting else 1.0
+	if attack_data.attack_type == CombatEnums.AttackType.LIGHT:
+		_adapt_light = minf(4.5, _adapt_light + 0.85 * weight)
+	elif attack_data.attack_type == CombatEnums.AttackType.HEAVY:
+		_adapt_heavy = minf(4.5, _adapt_heavy + 1.05 * weight)
+	if attack_data.attack_height == CombatEnums.AttackHeight.HIGH:
+		_adapt_high = minf(4.5, _adapt_high + 0.85 * weight)
+	elif attack_data.attack_height == CombatEnums.AttackHeight.MID:
+		_adapt_mid = minf(4.5, _adapt_mid + 0.85 * weight)
+
+
+func _decay_boss_adaptation(delta: float) -> void:
+	# Decaimiento progresivo: si el jugador cambia su estrategia y mezcla golpes, supera la lectura del Jefe
+	_adapt_light = maxf(0.0, _adapt_light - 0.14 * delta)
+	_adapt_heavy = maxf(0.0, _adapt_heavy - 0.13 * delta)
+	_adapt_high = maxf(0.0, _adapt_high - 0.14 * delta)
+	_adapt_mid = maxf(0.0, _adapt_mid - 0.14 * delta)
+	_adapt_guard_pressure = maxf(0.0, _adapt_guard_pressure - 0.25 * delta)
+	_adapt_counter_spam = maxf(0.0, _adapt_counter_spam - 0.11 * delta)
+	if _boss_kick_cooldown > 0.0:
+		_boss_kick_cooldown = maxf(0.0, _boss_kick_cooldown - delta)
+
+
+func _count_alive_other_enemies_nearby() -> int:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return 0
+	var count: int = 0
+	for node: Node in tree.get_nodes_in_group(&"enemies"):
+		if node == self or not (node is EnemyAIController):
+			continue
+		var other: EnemyAIController = node as EnemyAIController
+		if other.combat_component != null and other.combat_component.is_alive():
+			if absf(other.global_position.y - global_position.y) <= 2.4 or other.global_position.distance_to(global_position) <= 18.0:
+				count += 1
+	return count
+
+
+func _process_boss_waiting(delta: float) -> void:
+	_hook_player_observation_for_boss()
+	_decay_boss_adaptation(delta * 0.5)
+	var player: FighterBase = CombatDirector.player_target
+	if player == null or not is_instance_valid(player):
+		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		return
+
+	var to_player: Vector3 = player.global_position - global_position
+	var vert_diff: float = absf(to_player.y)
+	to_player.y = 0.0
+	var dist: float = to_player.length()
+	var dir_to_player: Vector3 = to_player / maxf(0.01, dist)
+	rotate_visual_toward(dir_to_player, delta * 0.85)
+	set_combat_readiness(0.42, 0.32)
+
+	# Caminar lento e intimidante de lado a lado mientras analiza cómo peleas con sus secuaces
+	_feint_phase += delta * 1.15
+	var right_dir: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x)
+	var pace_target: Vector3 = _boss_anchor_pos + right_dir * (sin(_feint_phase) * 1.55)
+	var to_pace: Vector3 = pace_target - global_position
+	to_pace.y = 0.0
+	if to_pace.length() > 0.22:
+		var pace_vel: Vector3 = to_pace.normalized() * 0.95
+		velocity.x = move_toward(velocity.x, pace_vel.x, 8.0 * delta)
+		velocity.z = move_toward(velocity.z, pace_vel.z, 8.0 * delta)
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, 10.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 10.0 * delta)
+
+	# Regla de Duelo de Honor: espera hasta que acabes con todos sus secuaces en el piso,
+	# momento en que da un paso adelante y comienza el 1v1 intenso.
+	_boss_poll_timer -= delta
+	if _boss_poll_timer <= 0.0:
+		_boss_poll_timer = 0.28
+		if vert_diff < 2.2 and dist <= 15.5 and _count_alive_other_enemies_nearby() == 0:
+			begin_boss_duel(false)
+
+
+func activate_combat(propagate_to_allies: bool = false) -> void:
+	if is_combat_active:
+		return
+	is_combat_active = true
+	awareness = 1.0
+	_set_alert_state(CombatEnums.NPCAlertState.COMBAT_ALERT)
+	if stickman_animator != null:
+		stickman_animator.set_conversation_mode(false, false, _talk_offset)
+		stickman_animator.set_confrontation_mode(0)
+	CombatDirector.register_enemy(self)
+	if propagate_to_allies:
+		SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.58, 0.0), 0.5, _voice_pitch_mult, 260)
+		_alert_nearby_allies()
+	_refresh_debug_label()
+
+
+func perform_opening_shove(target: Node3D) -> void:
+	if target == null or combat_component == null:
+		return
+	var dir: Vector3 = (target.global_position - global_position)
+	dir.y = 0.0
+	dir = dir.normalized() if dir.length_squared() > 0.01 else Vector3.FORWARD
+	rotate_visual_toward(dir, 1.0)
+	var shove: AttackData = AttackData.new()
+	shove.attack_id = &"npc_chest_shove"
+	shove.display_name = "Empujón al Pecho"
+	shove.animation_state = &"npc_chest_shove"
+	shove.attack_type = CombatEnums.AttackType.LIGHT
+	shove.attack_height = CombatEnums.AttackHeight.MID
+	shove.attack_direction = CombatEnums.AttackDirection.CENTER
+	shove.hp_damage = 2.0
+	shove.structure_damage = 24.0
+	shove.knockback_force = 5.4
+	shove.startup_time = 0.44
+	shove.active_time = 0.14
+	shove.recovery_time = 0.34
+	shove.impact_window = 0.42
+	shove.magnet_range = 2.2
+	shove.range_distance = 1.8
+	SoundManager.play_sfx_3d(&"aggro_shove", global_position + Vector3(0.0, 1.58, 0.0), 0.5, _voice_pitch_mult, 220)
+	combat_component.request_custom_attack(shove, dir, target)
+
+
+func _physics_process(delta: float) -> void:
+	apply_gravity(delta)
+
+	if combat_component == null or not combat_component.is_alive():
+		is_unaware_for_stealth = false
+		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		move_and_slide()
+		return
+
+	# MODO JEFE OBSERVANDO EN DUELO DE HONOR: estudia al jugador y espera hasta que acabe con todos (salvo que lo ataques)
+	if is_boss and is_boss_waiting:
+		_process_boss_waiting(delta)
+		move_and_slide()
+		update_locomotion_animation(velocity)
+		return
+
+	# MODO PRE-COMBATE: Hablando -> Sospecha -> Confrontación (se acerca, amenaza y empuja antes de pelear)
+	if not is_combat_active:
+		_process_pre_combat_perception(delta)
+		move_and_slide()
+		update_locomotion_animation(velocity)
+		return
+
+	if CombatDirector.player_target == null:
+		return
+
+	if is_boss:
+		_hook_player_observation_for_boss()
+		_decay_boss_adaptation(delta)
+		if CombatDirector.player_target.combat_component != null and CombatDirector.player_target.combat_component.is_guarding():
+			_adapt_guard_pressure = minf(3.0, _adapt_guard_pressure + delta * 1.35)
+
+	if _attack_cadence_timer > 0.0:
+		_attack_cadence_timer -= delta
+	if _defense_cooldown > 0.0:
+		_defense_cooldown = maxf(0.0, _defense_cooldown - delta)
+	if _riposte_cooldown > 0.0:
+		_riposte_cooldown = maxf(0.0, _riposte_cooldown - delta)
+	if _feint_cooldown > 0.0:
+		_feint_cooldown = maxf(0.0, _feint_cooldown - delta)
+	if _study_pause_timer > 0.0:
+		_study_pause_timer = maxf(0.0, _study_pause_timer - delta)
+	if _wall_slide_lock_timer > 0.0:
+		_wall_slide_lock_timer = maxf(0.0, _wall_slide_lock_timer - delta)
+	if _door_nav_refresh_timer > 0.0:
+		_door_nav_refresh_timer = maxf(0.0, _door_nav_refresh_timer - delta)
+	_stuck_check_timer += delta
+	if _stuck_check_timer >= 0.48:
+		_stuck_check_timer = 0.0
+		var moved_sq: float = Vector2(global_position.x - _stuck_last_pos.x, global_position.z - _stuck_last_pos.z).length_squared()
+		if moved_sq < 0.035 and Vector2(velocity.x, velocity.z).length_squared() > 0.25:
+			_wall_slide_sign = -_wall_slide_sign
+			_wall_slide_lock_timer = 0.95
+			_door_nav_refresh_timer = 0.0
+		_stuck_last_pos = global_position
+	_personality_timer -= delta
+	if _personality_timer <= 0.0:
+		_personality_timer = randf_range(2.2, 4.4)
+		if randf() < 0.62:
+			_orbit_dir = -_orbit_dir
+		if personality == NPCPersonality.CAUTIOUS_ANALYST and randf() < 0.42:
+			_study_pause_timer = randf_range(0.55, 1.15)
+	if _hit_chain_reset_timer > 0.0:
+		_hit_chain_reset_timer -= delta
+		if _hit_chain_reset_timer <= 0.0:
+			_consecutive_hits_taken = 0
+	if _guard_hold_timer > 0.0:
+		_guard_hold_timer -= delta
+		if _guard_hold_timer <= 0.0 and combat_component.is_guarding():
+			combat_component.set_guarding(false)
+
+	var player: FighterBase = CombatDirector.player_target
+	var to_player: Vector3 = player.global_position - global_position
+	to_player.y = 0.0
+	var dist_to_player: float = to_player.length()
+	var dir_to_player: Vector3 = to_player / dist_to_player if dist_to_player > 0.01 else Vector3.FORWARD
+
+	# Lenguaje corporal real: sube agresividad visible cuando tiene Token de ataque
+	var has_tok: bool = CombatDirector.has_attack_token(self)
+	var base_aggr: float = clampf(((stats.aggression_level if stats != null else 1.0) - 0.5) * 0.55, 0.2, 0.9)
+	set_combat_readiness(1.0, clampf(base_aggr + (0.45 if has_tok else 0.0), 0.25, 1.0))
+
+	if combat_component.is_guarding():
+		rotate_visual_toward(dir_to_player, delta)
+		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
+		move_and_slide()
+		update_locomotion_animation(velocity)
+	elif combat_component.can_move():
+		match current_role:
+			CombatEnums.EnemyTacticalRole.ATTACKER:
+				_process_attacker_role(delta, player, dir_to_player, dist_to_player)
+			CombatEnums.EnemyTacticalRole.SEEK_THROWABLE:
+				_process_seek_throwable_role(delta, player, dir_to_player)
+			CombatEnums.EnemyTacticalRole.TAUNT_INTIMIDATE:
+				_process_taunt_role(delta, dir_to_player)
+			_:
+				_process_circle_strafe_role(delta, dir_to_player)
+
+		update_door_push_interaction(velocity, delta)
+		move_and_slide()
+		update_locomotion_animation(velocity)
+	elif combat_component.current_state == CombatEnums.CombatState.DODGING:
+		# Conservar el desplazamiento ágil lateral/trasero durante esquives del Jefe/NPC
+		rotate_visual_toward(dir_to_player, delta)
+		velocity.x = move_toward(velocity.x, 0.0, 10.5 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 10.5 * delta)
+		move_and_slide()
+		update_locomotion_animation(velocity)
+	elif combat_component.can_stagger_move():
+		# Paso tambaleante realista hacia atrás tras recibir golpe fuerte
+		var retreat_dir: Vector3 = -dir_to_player
+		velocity.x = move_toward(velocity.x, retreat_dir.x * 1.15, 10.0 * delta)
+		velocity.z = move_toward(velocity.z, retreat_dir.z * 1.15, 10.0 * delta)
+		move_and_slide()
+		update_locomotion_animation(velocity)
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
+		update_locomotion_animation(velocity)
+
+
+func _process_pre_combat_perception(delta: float) -> void:
+	var player: FighterBase = CombatDirector.player_target
+	if player == null or not is_instance_valid(player) or threat_perception == null:
+		set_combat_readiness(0.0, 0.0)
+		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		return
+
+	# Si ya está en Confrontación o Advertencia de Empujón, gestionar escalada callejera inteligente
+	if alert_state in [CombatEnums.NPCAlertState.CONFRONTING, CombatEnums.NPCAlertState.SHOVE_WARNING]:
+		_process_street_confrontation(delta, player)
+		return
+
+	velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+	velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+
+	var detection: Dictionary = threat_perception.detect_target_presence(player)
+	var seen: bool = bool(detection.get("seen", false))
+	var heard: bool = bool(detection.get("heard", false))
+	var rate: float = float(detection.get("detection_rate", 0.0))
+
+	if seen or heard:
+		_last_suspicious_pos = player.global_position
+		awareness = clampf(awareness + rate * delta, 0.0, 1.0)
+	else:
+		awareness = maxf(0.0, awareness - 0.42 * delta)
+
+	if awareness >= 1.0:
+		# En vez de empezar a golpes al instante, se acerca, amenaza y empuja primero
+		_begin_confrontation(true)
+		_notify_partner_confrontation()
+		return
+
+	if awareness >= 0.14:
+		_set_alert_state(CombatEnums.NPCAlertState.SUSPICIOUS)
+		set_combat_readiness(awareness * 0.35, 0.0)
+		if stickman_animator != null:
+			stickman_animator.set_conversation_mode(false, true, _talk_offset)
+			stickman_animator.set_confrontation_mode(0)
+		var look_susp: Vector3 = _last_suspicious_pos - global_position
+		look_susp.y = 0.0
+		if look_susp.length_squared() > 0.01:
+			rotate_visual_toward(look_susp, delta * 0.45)
+	else:
+		_set_alert_state(CombatEnums.NPCAlertState.CONVERSING_IDLE)
+		set_combat_readiness(0.0, 0.0)
+		var has_alive_partner: bool = (
+			conversation_partner != null
+			and is_instance_valid(conversation_partner)
+			and conversation_partner.combat_component != null
+			and conversation_partner.combat_component.is_alive()
+		)
+		if stickman_animator != null:
+			stickman_animator.set_conversation_mode(has_alive_partner, false, _talk_offset)
+			stickman_animator.set_confrontation_mode(0)
+		if has_alive_partner:
+			var to_partner: Vector3 = conversation_partner.global_position - global_position
+			to_partner.y = 0.0
+			if to_partner.length_squared() > 0.01:
+				rotate_visual_toward(to_partner, delta * 0.35)
+
+	_refresh_debug_label()
+
+
+func _begin_confrontation(as_lead: bool) -> void:
+	if is_combat_active or alert_state in [CombatEnums.NPCAlertState.CONFRONTING, CombatEnums.NPCAlertState.SHOVE_WARNING]:
+		return
+	_is_confrontation_lead = as_lead
+	_confront_timer = 0.0
+	_shove_done = false
+	_warning_line = THREAT_LINES[randi() % THREAT_LINES.size()] if as_lead else "Oye, retrocede..."
+	_set_alert_state(CombatEnums.NPCAlertState.CONFRONTING)
+	if stickman_animator != null:
+		stickman_animator.set_conversation_mode(false, false, _talk_offset)
+		stickman_animator.set_confrontation_mode(1)
+	if as_lead:
+		SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), 0.5, _voice_pitch_mult, 320)
+		confrontation_started.emit(self, _warning_line)
+	_refresh_debug_label()
+
+
+func _notify_partner_confrontation() -> void:
+	if conversation_partner != null and is_instance_valid(conversation_partner):
+		if not conversation_partner.is_combat_active and conversation_partner.combat_component != null and conversation_partner.combat_component.is_alive():
+			conversation_partner._begin_confrontation(false)
+
+
+## Escalada callejera inteligente: se acerca, amenaza cara a cara, empuja si no retrocedes,
+## desescala si te alejas y solo inicia pelea a puños si insistes en desafiarlo o golpeas.
+func _process_street_confrontation(delta: float, player: FighterBase) -> void:
+	var to_player: Vector3 = player.global_position - global_position
+	to_player.y = 0.0
+	var dist: float = to_player.length()
+	var dir: Vector3 = to_player / maxf(0.01, dist)
+	rotate_visual_toward(dir, delta * 0.9)
+
+	# Si el jugador decide alejarse (> 4.8m), el NPC baja tensión y NO inicia pelea a golpes
+	if dist > 4.8:
+		_confront_timer = maxf(0.0, _confront_timer - delta * 1.4)
+		set_combat_readiness(0.25, 0.0)
+		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		if dist > 6.2 and _confront_timer <= 0.05:
+			awareness = 0.35
+			_shove_done = false
+			_set_alert_state(CombatEnums.NPCAlertState.SUSPICIOUS)
+			if stickman_animator != null:
+				stickman_animator.set_confrontation_mode(0)
+		_refresh_debug_label()
+		return
+
+	# El instigador se acerca a distancia cara a cara (1.42m); su compañero respalda a 2.55m
+	var desired_dist: float = 1.42 if _is_confrontation_lead else 2.55
+	var walk_speed: float = (stats.move_speed if stats != null else 4.2) * 0.54
+	var has_los_player: bool = _has_clear_line_to_point(player.global_position)
+	if combat_component.can_move() and (dist > desired_dist + 0.12 or not has_los_player):
+		var nav_dir: Vector3 = _compute_wall_aware_move_dir(player.global_position, delta)
+		var move_v: Vector3 = (nav_dir + _compute_separation_vector() * 0.35).normalized() * walk_speed
+		velocity.x = move_toward(velocity.x, move_v.x, 14.0 * delta)
+		velocity.z = move_toward(velocity.z, move_v.z, 14.0 * delta)
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, 16.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 16.0 * delta)
+
+	# Subir tensión solo cuando ya está cerca Y en línea de visión real (no a través de paredes)
+	if dist <= 3.1 and has_los_player:
+		var crowd_mult: float = 2.0 if dist < 1.15 else 1.0
+		_confront_timer += delta * crowd_mult
+
+	if not _is_confrontation_lead:
+		set_combat_readiness(0.35, 0.15)
+		if stickman_animator != null:
+			stickman_animator.set_confrontation_mode(1)
+		_refresh_debug_label()
+		return
+
+	if alert_state == CombatEnums.NPCAlertState.CONFRONTING:
+		set_combat_readiness(0.22, 0.15)
+		if stickman_animator != null:
+			stickman_animator.set_confrontation_mode(1)
+		# Tras amenazar unos segundos (o si te le pegas encima), te da un empujón de advertencia al pecho
+		if _confront_timer >= 2.25 and dist <= 1.95 and has_los_player and not _shove_done and combat_component.can_attack():
+			_shove_done = true
+			_confront_timer = 0.0
+			_warning_line = SHOVE_LINES[randi() % SHOVE_LINES.size()]
+			_set_alert_state(CombatEnums.NPCAlertState.SHOVE_WARNING)
+			if stickman_animator != null:
+				stickman_animator.set_confrontation_mode(2)
+			perform_opening_shove(player)
+	elif alert_state == CombatEnums.NPCAlertState.SHOVE_WARNING:
+		set_combat_readiness(0.65, 0.45)
+		if stickman_animator != null:
+			stickman_animator.set_confrontation_mode(2)
+		# Si después del empujón sigues desafiándolo frente a frente, recién ahí estalla la pelea a puños
+		if _confront_timer >= 2.15 and dist <= 3.35:
+			activate_combat(true)
+			player_detected_threat.emit(self, player)
+			return
+
+	_refresh_debug_label()
+
+
+func _set_alert_state(new_state: CombatEnums.NPCAlertState) -> void:
+	is_unaware_for_stealth = (new_state == CombatEnums.NPCAlertState.CONVERSING_IDLE or new_state == CombatEnums.NPCAlertState.SUSPICIOUS)
+	if alert_state == new_state:
+		return
+	alert_state = new_state
+	alert_state_changed.emit(self, new_state)
+
+
+func _alert_nearby_allies() -> void:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	for node: Node in tree.get_nodes_in_group(&"enemies"):
+		if node == self or not (node is EnemyAIController):
+			continue
+		var ally: EnemyAIController = node as EnemyAIController
+		if ally.is_boss_waiting or ally.is_combat_active or ally.combat_component == null or not ally.combat_component.is_alive():
+			continue
+		if absf(ally.global_position.y - global_position.y) > 2.0:
+			continue
+		if global_position.distance_to(ally.global_position) <= ally_alert_radius:
+			if _has_clear_line_to_point(ally.global_position) or global_position.distance_to(ally.global_position) <= 4.5:
+				ally.activate_combat(false)
+
+
+func _on_enemy_hit_received(attacker: Node3D, attack_data: AttackData, _hp_dmg: float, _st_dmg: float, was_blocked: bool) -> void:
+	# Un noqueo sigiloso silencioso neutraliza al NPC sin alertar automáticamente al resto
+	if attack_data != null and attack_data.attack_id == &"stealth_silent_ko":
+		_set_alert_state(CombatEnums.NPCAlertState.UNCONSCIOUS)
+		return
+	# Si el jugador ataca al Jefe mientras esperaba su turno de honor, el Jefe entra inmediatamente junto con todos
+	if is_boss and is_boss_waiting and attacker is FighterBase:
+		begin_boss_duel(true)
+		return
+	# Si el jugador decide atacar abiertamente a un NPC hablando, se inicia el combate
+	if not is_combat_active and attacker is FighterBase:
+		activate_combat(true)
+		player_detected_threat.emit(self, attacker as FighterBase)
+		return
+
+	if was_blocked:
+		_consecutive_hits_taken = 0
+		_guard_hold_timer = minf(_guard_hold_timer, 0.14 if is_boss else 0.16)
+		# Tras bloquear limpiamente un golpe ligero, el NPC/Jefe puede lanzar un contraataque legible
+		var can_riposte: bool = (
+			_riposte_cooldown <= 0.0
+			and combat_component != null
+			and combat_component.is_alive()
+			and combat_component.get_stamina_ratio() >= (0.20 if is_boss else 0.28)
+			and (is_boss or attack_data == null or attack_data.attack_type == CombatEnums.AttackType.LIGHT)
+		)
+		var riposte_prob: float = 0.56 if is_boss else 0.36
+		if can_riposte and randf() < riposte_prob:
+			_schedule_npc_riposte(attacker, 0.13 if is_boss else 0.16)
+	else:
+		_consecutive_hits_taken += 1
+		_hit_chain_reset_timer = 1.65
+		if _guard_hold_timer > 0.0:
+			_guard_hold_timer = 0.0
+			if combat_component != null:
+				combat_component.set_guarding(false)
+
+
+## Reacción defensiva realista cuando el jugador telegrafía un golpe frontal:
+## - NPCs comunes: bloqueo/esquive ocasional y lento (nunca parry perfecto).
+## - Jefe en buen estado: MAESTRO en PARRY perfecto sincronizado al impacto y ESQUIVES ágiles con contragolpe.
+## - Jefe con poco equilibrio: reflejos mermados, vulnerable a ofensiva y a bloqueos/contraataques sobre sus golpes suaves.
+func on_incoming_attack_telegraphed(attacker: Node3D, attack_data: AttackData) -> void:
+	if not is_combat_active or combat_component == null or not combat_component.is_alive():
+		return
+	if attacker == null or not is_instance_valid(attacker) or attack_data == null:
+		return
+	if attack_data.attack_type in [CombatEnums.AttackType.COUNTER, CombatEnums.AttackType.TAKEDOWN, CombatEnums.AttackType.THROW]:
+		return
+	if _defense_cooldown > 0.0 or not combat_component.can_move() or combat_component.is_guarding():
+		return
+	var boss_low_bal: bool = is_boss_low_balance()
+	var min_stam: float = 0.12 if (is_boss and not boss_low_bal) else 0.26
+	if combat_component.get_stamina_ratio() < min_stam:
+		return
+	var bal_ratio: float = combat_component.current_structure / maxf(1.0, combat_component.max_structure)
+	if not is_boss and bal_ratio < 0.36:
+		return
+
+	# Solo puede defenderse si está mirando hacia el atacante (flanquear o golpear tras esquivar siempre entra limpio)
+	var to_att: Vector3 = attacker.global_position - global_position
+	to_att.y = 0.0
+	if to_att.length_squared() < 0.01 or to_att.length() > (3.6 if is_boss else 3.1):
+		return
+	var fwd: Vector3 = -visual_root.global_transform.basis.z if visual_root != null else -global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.normalized().dot(to_att.normalized()) < (0.12 if (is_boss and not boss_low_bal) else 0.30):
+		return
+
+	var arch: CombatEnums.EnemyArchetype = stats.archetype if stats != null else CombatEnums.EnemyArchetype.BRAWLER
+	var spam_bonus: float = 0.14 if _consecutive_hits_taken >= 2 else 0.0
+
+	var parry_chance: float = 0.0
+	var dodge_chance: float = 0.12 + spam_bonus * 0.55
+	var block_chance: float = 0.20 + spam_bonus * 0.85
+	if is_boss:
+		if boss_low_bal:
+			# Con poco equilibrio el Jefe pierde reflejos de élite: apenas puede defenderse
+			parry_chance = 0.0
+			dodge_chance = 0.08
+			block_chance = 0.12
+		else:
+			# JEFE EN BUEN ESTADO: élite marcial — PARRY sincronizado + ESQUIVE ágil muy superior a los NPCs comunes
+			parry_chance = 0.36 + spam_bonus * 0.90
+			dodge_chance = 0.38 + spam_bonus * 0.75
+			block_chance = 0.08
+			if attack_data.attack_type == CombatEnums.AttackType.LIGHT:
+				if _adapt_light >= 1.3:
+					parry_chance += clampf((_adapt_light - 1.1) * 0.10, 0.0, 0.18)
+					dodge_chance += clampf((_adapt_light - 1.1) * 0.08, 0.0, 0.14)
+			elif attack_data.attack_type == CombatEnums.AttackType.HEAVY:
+				dodge_chance += 0.14 + (clampf((_adapt_heavy - 1.0) * 0.12, 0.0, 0.18) if _adapt_heavy >= 1.0 else 0.0)
+				parry_chance = maxf(0.22, parry_chance * 0.68)
+				block_chance = 0.02
+			if attack_data.attack_height == CombatEnums.AttackHeight.HIGH and _adapt_high >= 1.4:
+				dodge_chance += 0.08
+			elif attack_data.attack_height == CombatEnums.AttackHeight.MID and _adapt_mid >= 1.4:
+				parry_chance += 0.08
+			parry_chance = clampf(parry_chance, 0.24, 0.54)
+			dodge_chance = clampf(dodge_chance, 0.30, 0.54)
+			# Asegurar que parry + dodge no superen 0.84 (siempre deja una lectura real en flancos y recuperación)
+			var total_elite: float = parry_chance + dodge_chance
+			if total_elite > 0.84:
+				var scale_f: float = 0.84 / total_elite
+				parry_chance *= scale_f
+				dodge_chance *= scale_f
+	else:
+		match arch:
+			CombatEnums.EnemyArchetype.RUSHER:
+				dodge_chance = 0.20 + spam_bonus * 0.75
+				block_chance = 0.14 + spam_bonus * 0.45
+			CombatEnums.EnemyArchetype.HEAVY_LEADER:
+				dodge_chance = 0.06
+				block_chance = 0.28 + spam_bonus
+		if personality == NPCPersonality.CAUTIOUS_ANALYST:
+			block_chance += 0.06
+		elif personality == NPCPersonality.FLANKER:
+			dodge_chance += 0.05
+
+	# Los golpes pesados/guard-break son más difíciles de bloquear de frente
+	if attack_data.guard_break or attack_data.attack_type == CombatEnums.AttackType.HEAVY:
+		block_chance *= 0.45
+
+	var attacker_startup: float = clampf(attack_data.startup_time, 0.14, 0.65)
+	var roll: float = randf()
+	if is_boss and not boss_low_bal and roll < parry_chance:
+		# PARRY ÉLITE SINCRONIZADO AL IMPACTO: calcula el momento exacto del golpe del jugador para desviar con Parry Perfecto
+		_defense_cooldown = randf_range(0.55, 0.92)
+		_consecutive_hits_taken = 0
+		var parry_delay: float = maxf(0.0, attacker_startup - 0.13)
+		if parry_delay <= 0.03:
+			_execute_boss_timed_parry(attacker)
+		else:
+			var tree: SceneTree = get_tree()
+			if tree != null:
+				tree.create_timer(parry_delay).timeout.connect(func() -> void:
+					_execute_boss_timed_parry(attacker)
+				)
+	elif roll < parry_chance + dodge_chance and dodge_component != null:
+		_defense_cooldown = randf_range(0.62, 1.05) if (is_boss and not boss_low_bal) else randf_range(2.6, 4.1)
+		_consecutive_hits_taken = 0
+		var evade_delay: float = maxf(0.0, attacker_startup - 0.11) if is_boss else 0.0
+		if evade_delay <= 0.03:
+			_execute_ai_timed_evade(attacker, attack_data)
+		else:
+			var tree: SceneTree = get_tree()
+			if tree != null:
+				tree.create_timer(evade_delay).timeout.connect(func() -> void:
+					_execute_ai_timed_evade(attacker, attack_data)
+				)
+	elif roll < parry_chance + dodge_chance + block_chance:
+		_defense_cooldown = randf_range(1.15, 1.85) if is_boss else randf_range(2.2, 3.6)
+		_guard_hold_timer = randf_range(0.36, 0.58) if is_boss else randf_range(0.58, 0.92)
+		combat_component.set_guarding(true)
+
+
+func _execute_boss_timed_parry(attacker: Node3D) -> void:
+	if not is_instance_valid(self) or not is_instance_valid(attacker) or combat_component == null or not combat_component.is_alive():
+		return
+	if is_boss_low_balance():
+		return
+	var att_c: CombatComponent = attacker.get_node_or_null("Components/CombatComponent") as CombatComponent
+	if att_c == null or att_c.current_state not in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE]:
+		return
+	if not combat_component.can_move() and not combat_component.is_guarding():
+		return
+	var to_att: Vector3 = attacker.global_position - global_position
+	to_att.y = 0.0
+	if to_att.length_squared() > 0.01:
+		rotate_visual_toward(to_att.normalized(), 1.0)
+	_guard_hold_timer = 0.30
+	combat_component.arm_ai_parry()
+
+
+func _execute_ai_timed_evade(attacker: Node3D, attack_data: AttackData) -> void:
+	if not is_instance_valid(self) or not is_instance_valid(attacker) or combat_component == null or not combat_component.is_alive() or dodge_component == null:
+		return
+	if not combat_component.can_move():
+		return
+	var att_c: CombatComponent = attacker.get_node_or_null("Components/CombatComponent") as CombatComponent
+	if att_c != null and att_c.current_state not in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE]:
+		return
+	var clearance: Dictionary = dodge_component.sample_spatial_sensors()
+	var maneuver: CombatEnums.DodgeManeuver = CombatEnums.DodgeManeuver.DUCK
+	var duck_pref: float = 0.72 if (is_boss and _adapt_high >= 1.6) else 0.48
+	if attack_data.attack_height == CombatEnums.AttackHeight.HIGH and randf() < duck_pref:
+		maneuver = CombatEnums.DodgeManeuver.DUCK
+	elif bool(clearance.get("right_clear", true)) and (attack_data.attack_direction == CombatEnums.AttackDirection.LEFT or randf() < 0.5):
+		maneuver = CombatEnums.DodgeManeuver.SLIP_RIGHT
+	elif bool(clearance.get("left_clear", true)):
+		maneuver = CombatEnums.DodgeManeuver.SLIP_LEFT
+	elif bool(clearance.get("back_clear", true)):
+		maneuver = CombatEnums.DodgeManeuver.STEP_BACK
+
+	combat_component.drain_stamina(4.0 if is_boss else 8.0)
+	var evade_dur: float = 0.28 if is_boss else 0.34
+	combat_component.enter_evade_state(evade_dur)
+	dodge_component.trigger_ai_evade(maneuver, evade_dur, attacker)
+
+	# Impulso atlético real en el Jefe al hacer Slip lateral o Step-Back para salir físicamente del golpe
+	if is_boss and maneuver != CombatEnums.DodgeManeuver.DUCK:
+		var to_att: Vector3 = attacker.global_position - global_position
+		to_att.y = 0.0
+		var fwd_dir: Vector3 = to_att.normalized() if to_att.length_squared() > 0.01 else Vector3.FORWARD
+		var right_dir: Vector3 = Vector3(-fwd_dir.z, 0.0, fwd_dir.x)
+		var step_dir: Vector3 = -fwd_dir
+		if maneuver == CombatEnums.DodgeManeuver.SLIP_RIGHT:
+			step_dir = right_dir
+		elif maneuver == CombatEnums.DodgeManeuver.SLIP_LEFT:
+			step_dir = -right_dir
+		var step_v: Vector3 = _steer_around_walls(step_dir, 0.016) * 3.4
+		velocity.x = step_v.x
+		velocity.z = step_v.z
+
+	# Tras un esquive limpio, el Jefe castiga rápido con golpe o patada
+	var riposte_after_dodge: float = 0.88 if (is_boss and not is_boss_low_balance()) else 0.48
+	if _riposte_cooldown <= 0.0 and randf() < riposte_after_dodge:
+		_schedule_npc_riposte(attacker, 0.16 if is_boss else 0.24, is_boss and not is_boss_low_balance())
+
+
+func _schedule_npc_riposte(target: Node3D, delay_sec: float, allow_boss_kick: bool = false) -> void:
+	_riposte_cooldown = randf_range(0.85, 1.45) if is_boss else randf_range(3.6, 5.4)
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	tree.create_timer(delay_sec).timeout.connect(func() -> void:
+		if not is_instance_valid(self) or not is_instance_valid(target) or combat_component == null or not combat_component.is_alive():
+			return
+		if combat_component.is_guarding():
+			combat_component.set_guarding(false)
+		if not combat_component.can_attack():
+			return
+		var to_t: Vector3 = target.global_position - global_position
+		to_t.y = 0.0
+		if to_t.length() > 2.45:
+			return
+		var dir: Vector3 = to_t.normalized() if to_t.length_squared() > 0.01 else Vector3.FORWARD
+		rotate_visual_toward(dir, 1.0)
+		if is_boss and not is_boss_low_balance() and allow_boss_kick and _boss_kick_cooldown <= 0.0 and randf() < 0.44:
+			_execute_boss_kick(dir, target)
+		elif randf() < 0.42:
+			combat_component.request_heavy_attack(dir)
+		else:
+			combat_component.request_light_attack(dir)
+	)
+
+
+func _process_attacker_role(delta: float, player: FighterBase, dir_to_player: Vector3, dist_to_player: float) -> void:
+	var speed_mult: float = (0.72 if is_boss_low_balance() else 1.04) if is_boss else 0.78
+	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+	var speed: float = (stats.move_speed if stats != null else 4.4) * speed_mult * leg_mult
+	var same_floor: bool = absf(player.global_position.y - global_position.y) <= 1.45
+	var has_clear_los: bool = same_floor and _has_clear_line_to_point(player.global_position)
+
+	# Si hay una pared o cuarto de por medio, JAMÁS atacar a través del muro: rodear / salir por la puerta primero
+	if not has_clear_los or dist_to_player > engagement_distance:
+		var nav_dir: Vector3 = _compute_wall_aware_move_dir(player.global_position, delta)
+		if has_clear_los and personality == NPCPersonality.FLANKER and dist_to_player > 2.4:
+			var tangent: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * _orbit_dir
+			nav_dir = _steer_around_walls((nav_dir + tangent * 0.30).normalized(), delta)
+		var look_dir: Vector3 = dir_to_player if has_clear_los else nav_dir
+		rotate_visual_toward(look_dir, delta)
+		var move_vec: Vector3 = (nav_dir + _compute_separation_vector() * 0.45).normalized()
+		velocity.x = move_toward(velocity.x, move_vec.x * speed, 18.0 * delta)
+		velocity.z = move_toward(velocity.z, move_vec.z * speed, 18.0 * delta)
+	else:
+		rotate_visual_toward(dir_to_player, delta)
+		var micro_lat: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * (_orbit_dir * (0.45 if is_boss else 0.22))
+		velocity.x = move_toward(velocity.x, micro_lat.x, 22.0 * delta)
+		velocity.z = move_toward(velocity.z, micro_lat.z, 22.0 * delta)
+		if _attack_cadence_timer <= 0.0 and combat_component.can_attack():
+			_execute_archetype_strike(dir_to_player, player)
+
+
+func _process_circle_strafe_role(delta: float, dir_to_player: Vector3) -> void:
+	var player: FighterBase = CombatDirector.player_target
+	if player == null or not is_instance_valid(player):
+		return
+
+	var has_los_player: bool = absf(player.global_position.y - global_position.y) <= 1.6 and _has_clear_line_to_point(player.global_position)
+	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+	var base_speed: float = (stats.move_speed if stats != null else 4.2) * (0.76 if is_boss else 0.56) * leg_mult
+
+	# Si el NPC está dentro de un cuarto o detrás de una pared sin ver al jugador, primero sale por la puerta / rodea el muro
+	if not has_los_player:
+		var nav_dir: Vector3 = _compute_wall_aware_move_dir(player.global_position, delta)
+		rotate_visual_toward(nav_dir, delta)
+		var move_v: Vector3 = (nav_dir + _compute_separation_vector() * 0.35).normalized() * (base_speed * 1.15)
+		velocity.x = move_toward(velocity.x, move_v.x, 14.0 * delta)
+		velocity.z = move_toward(velocity.z, move_v.z, 14.0 * delta)
+		return
+
+	rotate_visual_toward(dir_to_player, delta)
+	var to_player: Vector3 = player.global_position - global_position
+	to_player.y = 0.0
+	var dist_player: float = to_player.length()
+	var tangent: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * _orbit_dir
+
+	# Si un aliado ya está atacando, los demás analizan la pelea y rodean con personalidad real
+	var allies_attacking: int = CombatDirector.get_active_token_count()
+	var target_point: Vector3 = assigned_ring_pos
+	var desired_radius: float = 3.65
+
+	match personality:
+		NPCPersonality.CAUTIOUS_ANALYST:
+			desired_radius = 4.35 if allies_attacking >= 1 else 3.75
+			base_speed *= 0.84
+			if _study_pause_timer > 0.0 and dist_player > 2.5:
+				var sep_only: Vector3 = _compute_separation_vector()
+				velocity.x = move_toward(velocity.x, sep_only.x * 1.1, 12.0 * delta)
+				velocity.z = move_toward(velocity.z, sep_only.z * 1.1, 12.0 * delta)
+				return
+		NPCPersonality.FLANKER:
+			desired_radius = 3.45
+			base_speed *= 1.12
+			var p_fwd: Vector3 = -player.visual_root.global_transform.basis.z if player.visual_root != null else -player.global_transform.basis.z
+			p_fwd.y = 0.0
+			p_fwd = p_fwd.normalized() if p_fwd.length_squared() > 0.01 else Vector3.FORWARD
+			var flank_angle: float = deg_to_rad(118.0) * _orbit_dir
+			var flank_dir: Vector3 = p_fwd.rotated(Vector3.UP, flank_angle)
+			target_point = player.global_position + flank_dir * desired_radius
+		NPCPersonality.BRUISER_INTIMIDATOR:
+			desired_radius = 2.95 if not is_boss else 2.55
+			base_speed *= 0.96
+			if _feint_cooldown <= 0.0 and dist_player < 4.6 and dist_player > 2.1:
+				_feint_cooldown = randf_range(3.4, 5.8)
+				if randf() < 0.45:
+					SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), -2.5, _voice_pitch_mult, 1400)
+
+	# Si el jugador se le acerca demasiado mientras analiza sin token, cede un paso atrás evitando paredes
+	if dist_player < 2.05 and not is_boss:
+		var raw_evade: Vector3 = (-dir_to_player * 0.85 + tangent * 0.65).normalized()
+		var evade_step: Vector3 = _steer_around_walls(raw_evade, delta)
+		velocity.x = move_toward(velocity.x, evade_step.x * base_speed * 1.15, 16.0 * delta)
+		velocity.z = move_toward(velocity.z, evade_step.z * base_speed * 1.15, 16.0 * delta)
+		return
+
+	var to_slot: Vector3 = target_point - global_position
+	to_slot.y = 0.0
+	var dist_slot: float = to_slot.length()
+	_feint_phase += delta * (2.4 if personality == NPCPersonality.FLANKER else 1.55)
+	var pulse_radial: float = sin(_feint_phase) * 0.28
+
+	var raw_dir: Vector3 = (
+		(to_slot.normalized() + tangent * 0.30 + dir_to_player * pulse_radial).normalized()
+		if dist_slot > 0.65 else
+		(tangent * 0.68 + dir_to_player * pulse_radial).normalized()
+	)
+	var steered_dir: Vector3 = _steer_around_walls(raw_dir, delta)
+	var final_v: Vector3 = (steered_dir + _compute_separation_vector() * 0.40).normalized()
+	var speed_scale: float = 1.0 if dist_slot > 0.65 else 0.72
+	velocity.x = move_toward(velocity.x, final_v.x * (base_speed * speed_scale), 13.0 * delta)
+	velocity.z = move_toward(velocity.z, final_v.z * (base_speed * speed_scale), 13.0 * delta)
+
+
+func _process_taunt_role(delta: float, dir_to_player: Vector3) -> void:
+	rotate_visual_toward(dir_to_player, delta)
+	velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+	velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+	_taunt_timer += delta
+	if _taunt_timer >= 2.8:
+		_taunt_timer = 0.0
+		SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), -1.0, _voice_pitch_mult, 1200)
+
+
+func _process_seek_throwable_role(delta: float, player: FighterBase, dir_to_player: Vector3) -> void:
+	if target_throwable == null or not is_instance_valid(target_throwable) or not target_throwable.can_be_thrown():
+		current_role = CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE
+		target_throwable = null
+		return
+
+	var to_prop: Vector3 = target_throwable.global_position - global_position
+	to_prop.y = 0.0
+	var dist_prop: float = to_prop.length()
+	var speed: float = (stats.move_speed if stats != null else 4.5) * 0.85
+
+	if dist_prop > 1.45:
+		var dir_prop: Vector3 = _compute_wall_aware_move_dir(target_throwable.global_position, delta)
+		rotate_visual_toward(dir_prop, delta)
+		velocity.x = move_toward(velocity.x, dir_prop.x * speed, 16.0 * delta)
+		velocity.z = move_toward(velocity.z, dir_prop.z * speed, 16.0 * delta)
+	else:
+		# No lanzar objetos a través de una pared
+		if not _has_clear_line_to_point(player.global_position):
+			target_throwable = null
+			current_role = CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE
+			return
+		rotate_visual_toward(dir_to_player, delta)
+		velocity.x = 0.0
+		velocity.z = 0.0
+		SoundManager.play_sfx_3d(&"whoosh_heavy", global_position + Vector3(0.0, 1.35, 0.0), 0.0, 1.05, 100)
+		SoundManager.play_sfx_3d(&"aggro_shove", global_position + Vector3(0.0, 1.58, 0.0), -0.5, _voice_pitch_mult, 260)
+		target_throwable.launch_toward(player.global_position, self, 0.88)
+		target_throwable = null
+		current_role = CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE
+
+
+func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = null) -> void:
+	var use_heavy: bool = false
+	var arch: CombatEnums.EnemyArchetype = stats.archetype if stats != null else CombatEnums.EnemyArchetype.BRAWLER
+
+	if is_boss:
+		var boss_low_bal: bool = is_boss_low_balance()
+		# Cuando el Jefe tiene POCO EQUILIBRIO, lanza golpes suaves (sin patadas incontraatacables)
+		# que el jugador puede bloquear [Q] para contraatacar o atrapar [E].
+		if not boss_low_bal:
+			var player_turtling: bool = (
+				_adapt_guard_pressure >= 0.95
+				or (player != null and player.combat_component != null and player.combat_component.is_guarding())
+			)
+			var kick_prob: float = 0.34
+			if player_turtling:
+				kick_prob = 0.56
+			elif _adapt_counter_spam >= 1.2:
+				kick_prob = 0.50
+			if _boss_kick_cooldown <= 0.0 and randf() < kick_prob:
+				if _execute_boss_kick(dir_to_player, player):
+					_attacks_performed_with_token += 1
+					_attack_cadence_timer = randf_range(0.18, 0.32)
+					if _attacks_performed_with_token >= _max_combo_per_token:
+						var tree_k: SceneTree = get_tree()
+						if tree_k != null:
+							tree_k.create_timer(0.36).timeout.connect(func() -> void:
+								if is_instance_valid(self) and CombatDirector.has_attack_token(self):
+									CombatDirector.release_attack_token(self, 0.52)
+							)
+					return
+
+			if player_turtling:
+				use_heavy = randf() < 0.75
+			elif _attacks_performed_with_token >= 2:
+				use_heavy = randf() < 0.58
+			else:
+				use_heavy = randf() < 0.32
+		else:
+			# Jefe con poco equilibrio: ataque más suave/predecible de puño ligero para que se note la debilidad
+			use_heavy = false
+	else:
+		match arch:
+			CombatEnums.EnemyArchetype.HEAVY_LEADER:
+				use_heavy = (_attacks_performed_with_token == 0) or randf() < 0.65
+			CombatEnums.EnemyArchetype.RUSHER:
+				use_heavy = randf() < 0.22
+			_:
+				use_heavy = randf() < 0.35
+
+	var started: bool = combat_component.request_heavy_attack(dir_to_player) if use_heavy else combat_component.request_light_attack(dir_to_player)
+	if started:
+		if use_heavy and randf() < 0.72:
+			SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.58, 0.0), -0.5, _voice_pitch_mult, 450)
+		_attacks_performed_with_token += 1
+		var aggr: float = stats.aggression_level if stats != null else 1.0
+		if is_boss:
+			_attack_cadence_timer = randf_range(0.56, 0.78) if is_boss_low_balance() else randf_range(0.18, 0.32)
+		else:
+			var base_cadence: float = 0.45 if arch == CombatEnums.EnemyArchetype.RUSHER else 0.72
+			_attack_cadence_timer = clampf(base_cadence / maxf(0.6, aggr), 0.28, 0.95)
+		if _attacks_performed_with_token >= _max_combo_per_token:
+			var release_delay: float = 0.36 if is_boss else 0.65
+			var tree_r: SceneTree = get_tree()
+			if tree_r != null:
+				tree_r.create_timer(release_delay).timeout.connect(func() -> void:
+					if is_instance_valid(self) and CombatDirector.has_attack_token(self):
+						CombatDirector.release_attack_token(self, 0.55 if is_boss else -1.0)
+				)
+
+
+func _execute_boss_kick(dir_to_player: Vector3, player: Node3D = null) -> bool:
+	if combat_component == null or not combat_component.can_attack():
+		return false
+	_boss_kick_cooldown = randf_range(1.05, 1.90) if _adapt_counter_spam >= 1.6 else randf_range(2.2, 3.6)
+	var is_low_sweep: bool = randf() < 0.48
+	var kick: AttackData = AttackData.new()
+	if is_low_sweep:
+		kick.attack_id = &"boss_low_kick_l"
+		kick.display_name = "Patada Baja"
+		kick.animation_state = &"boss_low_kick_l"
+		kick.hitbox_socket = &"foot_l"
+		kick.attack_type = CombatEnums.AttackType.LIGHT
+		kick.attack_height = CombatEnums.AttackHeight.LOW
+		kick.attack_direction = CombatEnums.AttackDirection.LEFT
+		kick.hp_damage = 13.0
+		kick.structure_damage = 28.0
+		kick.guard_break = false
+		kick.uncounterable = true
+		kick.knockback_force = 3.8
+		kick.startup_time = 0.30
+		kick.active_time = 0.16
+		kick.recovery_time = 0.24
+	else:
+		kick.attack_id = &"boss_front_kick_r"
+		kick.display_name = "Patada Frontal"
+		kick.animation_state = &"boss_front_kick_r"
+		kick.hitbox_socket = &"foot_r"
+		kick.attack_type = CombatEnums.AttackType.HEAVY
+		kick.attack_height = CombatEnums.AttackHeight.MID
+		kick.attack_direction = CombatEnums.AttackDirection.CENTER
+		kick.hp_damage = 16.0
+		kick.structure_damage = 34.0
+		kick.guard_break = true
+		kick.uncounterable = true
+		kick.knockback_force = 6.2
+		kick.startup_time = 0.34
+		kick.active_time = 0.16
+		kick.recovery_time = 0.28
+	kick.impact_window = 0.36
+	kick.range_distance = 1.65
+	kick.magnet_range = 2.6
+	SoundManager.play_sfx_3d(&"exert_heavy", global_position + Vector3(0.0, 1.56, 0.0), 1.0, 0.85, 220)
+	return combat_component.request_custom_attack(kick, dir_to_player, player)
+
+
+func _compute_separation_vector() -> Vector3:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return Vector3.ZERO
+	var push: Vector3 = Vector3.ZERO
+	var sep_sq: float = separation_radius * separation_radius
+	for node: Node in tree.get_nodes_in_group(&"enemies"):
+		if node == self or not (node is Node3D):
+			continue
+		var other: Node3D = node as Node3D
+		if absf(other.global_position.y - global_position.y) > 1.8:
+			continue
+		var diff: Vector3 = global_position - other.global_position
+		diff.y = 0.0
+		var d_sq: float = diff.length_squared()
+		if d_sq > 0.0001 and d_sq < sep_sq:
+			push += diff.normalized() * (1.0 - sqrt(d_sq) / separation_radius)
+	return push * separation_weight
+
+
+## Verifica con RayCast en Capa 1 (paredes/puertas cerradas) si existe línea directa libre hasta un punto.
+func _has_clear_line_to_point(world_pos: Vector3, extra_exclude: Array[RID] = []) -> bool:
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var from_p: Vector3 = global_position + Vector3(0.0, 1.15, 0.0)
+	var to_p: Vector3 = world_pos + Vector3(0.0, 1.15, 0.0)
+	if from_p.distance_squared_to(to_p) < 0.04:
+		return true
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from_p, to_p, 1)
+	var excl: Array[RID] = [get_rid()]
+	for r: RID in extra_exclude:
+		excl.append(r)
+	q.exclude = excl
+	return space.intersect_ray(q).is_empty()
+
+
+func _has_clear_segment(from_world: Vector3, to_world: Vector3, extra_exclude: Array[RID] = []) -> bool:
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var from_p: Vector3 = from_world + Vector3(0.0, 1.15, 0.0)
+	var to_p: Vector3 = to_world + Vector3(0.0, 1.15, 0.0)
+	if from_p.distance_squared_to(to_p) < 0.04:
+		return true
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from_p, to_p, 1)
+	var excl: Array[RID] = [get_rid()]
+	for r: RID in extra_exclude:
+		excl.append(r)
+	q.exclude = excl
+	return space.intersect_ray(q).is_empty()
+
+
+## Navegación inteligente universal (funciona en cualquier Stage):
+## 1) Si el camino directo al objetivo está libre -> avanza con esquive fino de columnas/muros.
+## 2) Si una pared bloquea el paso -> busca la puerta (`InteractiveDoor`) que conecta ambos lados, la abre al llegar y sale/entra por ella.
+## 3) Si es una esquina, columna o pasillo -> usa abanico de 12 rayos con memoria de deslizamiento para rodear sin atorarse.
+func _compute_wall_aware_move_dir(goal_pos: Vector3, delta: float) -> Vector3:
+	_auto_open_blocking_doors_nearby()
+
+	var direct_clear: bool = absf(goal_pos.y - global_position.y) <= 1.65 and _has_clear_line_to_point(goal_pos)
+	if direct_clear:
+		_has_door_waypoint = false
+		var to_goal: Vector3 = goal_pos - global_position
+		to_goal.y = 0.0
+		var raw: Vector3 = to_goal.normalized() if to_goal.length_squared() > 0.001 else Vector3.FORWARD
+		return _steer_around_walls(raw, delta)
+
+	# Buscar o refrescar ruta por puerta física (`env_door`) para salir/entrar de cuartos cerrados
+	if not _has_door_waypoint or _door_nav_refresh_timer <= 0.0:
+		_door_nav_refresh_timer = 0.35
+		_refresh_doorway_waypoint(goal_pos)
+
+	var target_p: Vector3 = goal_pos
+	if _has_door_waypoint:
+		var dist_wp: float = Vector2(_active_door_waypoint.x - global_position.x, _active_door_waypoint.z - global_position.z).length()
+		if dist_wp <= 0.55:
+			_has_door_waypoint = false
+			_door_nav_refresh_timer = 0.0
+		else:
+			target_p = _active_door_waypoint
+
+	var to_t: Vector3 = target_p - global_position
+	to_t.y = 0.0
+	var desired: Vector3 = to_t.normalized() if to_t.length_squared() > 0.001 else Vector3.FORWARD
+	return _steer_around_walls(desired, delta)
+
+
+func _refresh_doorway_waypoint(goal_pos: Vector3) -> void:
+	_has_door_waypoint = false
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	var best_score: float = -9999.0
+	var best_wp: Vector3 = Vector3.ZERO
+
+	for node: Node in tree.get_nodes_in_group(&"env_door"):
+		if not (node is InteractiveDoor):
+			continue
+		var door: InteractiveDoor = node as InteractiveDoor
+		if absf(door.global_position.y - global_position.y) > 1.85:
+			continue
+		var dist_self_door: float = global_position.distance_to(door.global_position)
+		if dist_self_door > 12.0:
+			continue
+
+		var door_excl: Array[RID] = []
+		if door.door_body != null:
+			door_excl.append(door.door_body.get_rid())
+
+		var door_normal: Vector3 = door.global_transform.basis.z
+		door_normal.y = 0.0
+		door_normal = door_normal.normalized() if door_normal.length_squared() > 0.001 else Vector3.FORWARD
+
+		var side_a: Vector3 = door.global_position + door_normal * 1.05
+		var side_b: Vector3 = door.global_position - door_normal * 1.05
+
+		# Determinar qué lado está más cerca del NPC (near) y cuál del objetivo (far)
+		var near_side: Vector3 = side_a if global_position.distance_squared_to(side_a) < global_position.distance_squared_to(side_b) else side_b
+		var far_side: Vector3 = side_b if near_side == side_a else side_a
+
+		var can_reach_door: bool = _has_clear_line_to_point(door.global_position, door_excl) or _has_clear_line_to_point(near_side, door_excl)
+		if not can_reach_door:
+			continue
+
+		var far_sees_goal: bool = _has_clear_segment(far_side, goal_pos, door_excl)
+		var total_path_len: float = dist_self_door + far_side.distance_to(goal_pos)
+		var score: float = (18.0 if far_sees_goal else 4.0) - total_path_len * 0.75
+		if score > best_score:
+			best_score = score
+			# Si todavía está lejos del umbral, caminar al umbral; una vez en el umbral, cruzar al lado opuesto
+			best_wp = far_side if dist_self_door < 0.85 else door.global_position
+
+	if best_score > -9000.0:
+		_active_door_waypoint = best_wp
+		_has_door_waypoint = true
+
+
+func _auto_open_blocking_doors_nearby() -> void:
+	# Las puertas ya no se abren mágicamente: se empujan físicamente al acercarse con brazo apoyado
+	var move_v: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
+	if move_v.length_squared() < 0.04 and visual_root != null:
+		move_v = -visual_root.global_transform.basis.z * 1.4
+	update_door_push_interaction(move_v, get_physics_process_delta_time())
+
+
+## Abanico de 12 rayos de contexto (360°) para rodear paredes, columnas, puertas y esquinas con fluidez natural.
+func _steer_around_walls(desired_dir: Vector3, _delta: float) -> Vector3:
+	var flat_des: Vector3 = Vector3(desired_dir.x, 0.0, desired_dir.z)
+	if flat_des.length_squared() < 0.001:
+		return Vector3.FORWARD
+	flat_des = flat_des.normalized()
+
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var origin: Vector3 = global_position + Vector3(0.0, 1.02, 0.0)
+	var probe_dist: float = 2.05
+
+	# Prueba rápida frontal: si está despejado al frente y a los lados cortos, mantener dirección limpia sin zigzagueo
+	var q_front: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + flat_des * 1.45, 1)
+	q_front.exclude = [get_rid()]
+	var hit_front: Dictionary = space.intersect_ray(q_front)
+	if hit_front.is_empty():
+		var left_v: Vector3 = flat_des.rotated(Vector3.UP, deg_to_rad(32.0))
+		var right_v: Vector3 = flat_des.rotated(Vector3.UP, deg_to_rad(-32.0))
+		var ql: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + left_v * 0.88, 1)
+		ql.exclude = [get_rid()]
+		var qr: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + right_v * 0.88, 1)
+		qr.exclude = [get_rid()]
+		var hl: Dictionary = space.intersect_ray(ql)
+		var hr: Dictionary = space.intersect_ray(qr)
+		if hl.is_empty() and hr.is_empty():
+			return flat_des
+		if not hl.is_empty() and hr.is_empty():
+			return (flat_des + right_v * 0.55).normalized()
+		if not hr.is_empty() and hl.is_empty():
+			return (flat_des + left_v * 0.55).normalized()
+
+	# Bloqueo frontal o esquina: evaluar 12 direcciones alrededor y rodear por el costado con mayor holgura
+	var slide_pref_dir: Vector3 = Vector3(-flat_des.z, 0.0, flat_des.x) * _wall_slide_sign
+	var best_dir: Vector3 = flat_des
+	var best_score: float = -9999.0
+
+	for k: int in range(12):
+		var ang: float = (TAU / 12.0) * float(k)
+		var cand: Vector3 = flat_des.rotated(Vector3.UP, ang)
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + cand * probe_dist, 1)
+		q.exclude = [get_rid()]
+		var hit: Dictionary = space.intersect_ray(q)
+		var clear_ratio: float = 1.0
+		if not hit.is_empty():
+			var hit_p: Vector3 = hit["position"] as Vector3
+			var d: float = origin.distance_to(hit_p)
+			clear_ratio = clampf((d - 0.45) / maxf(0.1, probe_dist - 0.45), 0.0, 1.0)
+
+		var align_goal: float = cand.dot(flat_des)
+		var align_slide: float = cand.dot(slide_pref_dir)
+		var score: float = align_goal * 1.45 + clear_ratio * 2.40 + align_slide * (0.65 if _wall_slide_lock_timer > 0.0 else 0.25)
+		if clear_ratio < 0.22:
+			score -= 3.5
+
+		if score > best_score:
+			best_score = score
+			best_dir = cand
+
+	# Si tuvimos que girar fuerte por un muro, comprometer el lado de rodeo para no oscilar en esquinas
+	if best_dir.dot(flat_des) < 0.65 and _wall_slide_lock_timer <= 0.0:
+		var cross_y: float = flat_des.x * best_dir.z - flat_des.z * best_dir.x
+		if absf(cross_y) > 0.15:
+			_wall_slide_sign = 1.0 if cross_y > 0.0 else -1.0
+			_wall_slide_lock_timer = 0.80
+
+	return best_dir.normalized()
+
+
+func _configure_archetype_behavior() -> void:
+	if stats == null:
+		return
+	if is_boss:
+		_max_combo_per_token = 4
+		engagement_distance = 1.18
+		return
+	match stats.archetype:
+		CombatEnums.EnemyArchetype.RUSHER:
+			_max_combo_per_token = 3
+			engagement_distance = 1.06
+		CombatEnums.EnemyArchetype.HEAVY_LEADER:
+			_max_combo_per_token = 1
+			engagement_distance = 1.24
+		_:
+			_max_combo_per_token = 2
+			engagement_distance = 1.14
+
+
+func _assign_living_personality() -> void:
+	if is_boss:
+		personality = NPCPersonality.BRUISER_INTIMIDATOR
+		return
+	var arch: CombatEnums.EnemyArchetype = stats.archetype if stats != null else CombatEnums.EnemyArchetype.BRAWLER
+	var roll: float = randf()
+	match arch:
+		CombatEnums.EnemyArchetype.RUSHER:
+			personality = NPCPersonality.FLANKER if roll < 0.65 else NPCPersonality.CAUTIOUS_ANALYST
+		CombatEnums.EnemyArchetype.HEAVY_LEADER:
+			personality = NPCPersonality.BRUISER_INTIMIDATOR if roll < 0.72 else NPCPersonality.CAUTIOUS_ANALYST
+		_:
+			if roll < 0.38:
+				personality = NPCPersonality.CAUTIOUS_ANALYST
+			elif roll < 0.74:
+				personality = NPCPersonality.FLANKER
+			else:
+				personality = NPCPersonality.BRUISER_INTIMIDATOR
+
+
+func _on_tactical_assignment_updated(enemy: FighterBase, role: CombatEnums.EnemyTacticalRole, target_pos: Vector3, prop: ThrowableProp) -> void:
+	if enemy != self:
+		return
+	current_role = role
+	assigned_ring_pos = target_pos
+	target_throwable = prop
+	_refresh_debug_label()
+
+
+func _on_token_granted(enemy: FighterBase) -> void:
+	if enemy != self:
+		return
+	_attacks_performed_with_token = 0
+	_attack_cadence_timer = 0.15
+	_refresh_debug_label()
+
+
+func _on_token_revoked(enemy: FighterBase) -> void:
+	if enemy != self:
+		return
+	_attacks_performed_with_token = 0
+	_refresh_debug_label()
+
+
+func _on_enemy_state_changed(_old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState) -> void:
+	if new_state in [
+		CombatEnums.CombatState.KNOCKED_DOWN,
+		CombatEnums.CombatState.GRAPPLED_VICTIM,
+		CombatEnums.CombatState.STRUCTURE_BROKEN,
+		CombatEnums.CombatState.WALL_SLAMMED,
+		CombatEnums.CombatState.DEAD,
+	]:
+		if CombatDirector.has_attack_token(self):
+			CombatDirector.release_attack_token(self, 2.2)
+	_refresh_debug_label()
+
+
+func _refresh_debug_label() -> void:
+	if combat_component == null or status_label == null:
+		return
+
+	if not combat_component.is_alive():
+		status_label.visible = false
+		return
+
+	# Pantalla ultra-limpia: solo mostrar la tecla mínima [F] cuando un NPC común queda abierto a Remate KO.
+	# Los Jefes NUNCA tienen ejecución [F].
+	if not is_boss and combat_component.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+		status_label.visible = true
+		status_label.modulate = Color(1.0, 0.84, 0.22, 0.96)
+		status_label.text = "[ F ]"
+		return
+
+	status_label.visible = false

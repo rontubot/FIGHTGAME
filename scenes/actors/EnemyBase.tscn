@@ -1,0 +1,94 @@
+[gd_scene load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://scripts/actors/EnemyAIController.gd" id="1_enemy_script"]
+[ext_resource type="Resource" path="res://resources/stats_enemy_brawler.tres" id="2_brawler_stats"]
+[ext_resource type="Script" path="res://scripts/combat/CombatComponent.gd" id="3_combat_comp"]
+[ext_resource type="Script" path="res://scripts/combat/AdaptiveDodgeComponent.gd" id="4_dodge_comp"]
+[ext_resource type="Script" path="res://scripts/combat/EnvironmentInteractionComponent.gd" id="5_env_comp"]
+[ext_resource type="Script" path="res://scripts/combat/ProceduralStickmanAnimator.gd" id="6_stickman"]
+[ext_resource type="Script" path="res://scripts/combat/ThreatPerceptionComponent.gd" id="7_threat_comp"]
+[ext_resource type="Script" path="res://scripts/ui/FloatingFighterStatusCard3D.gd" id="8_status_card"]
+[ext_resource type="Script" path="res://scripts/combat/HumanoidSkeletonDriver.gd" id="9_humanoid_driver"]
+[ext_resource type="PackedScene" path="res://models/ninja.glb" id="10_ninja_model"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_enemy"]
+radius = 0.38
+height = 1.8
+
+[node name="EnemyBase" type="CharacterBody3D" groups=["enemies"]]
+collision_layer = 4
+collision_mask = 15
+script = ExtResource("1_enemy_script")
+stats = ExtResource("2_brawler_stats")
+actor_group = &"enemies"
+opponent_group = &"player"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_enemy")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="StickmanAnimator" type="Node3D" parent="VisualRoot"]
+script = ExtResource("6_stickman")
+body_color = Color(0.84, 0.22, 0.22, 1)
+glove_color = Color(1, 0.4, 0.35, 1)
+
+[node name="HumanoidModel" type="Node3D" parent="VisualRoot"]
+script = ExtResource("9_humanoid_driver")
+model_scene = ExtResource("10_ninja_model")
+model_yaw_offset_deg = 180.0
+apply_wet_rain_sheen = true
+
+[node name="DodgeSensors" type="Node3D" parent="."]
+
+[node name="RayLeft" type="RayCast3D" parent="DodgeSensors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+target_position = Vector3(-1.35, 0, 0)
+collision_mask = 1
+
+[node name="RayRight" type="RayCast3D" parent="DodgeSensors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+target_position = Vector3(1.35, 0, 0)
+collision_mask = 1
+
+[node name="RayBack" type="RayCast3D" parent="DodgeSensors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+target_position = Vector3(0, 0, 1.5)
+collision_mask = 1
+
+[node name="RayDown" type="RayCast3D" parent="DodgeSensors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, 0)
+target_position = Vector3(0, -1.6, 0)
+collision_mask = 1
+
+[node name="Components" type="Node" parent="."]
+
+[node name="CombatComponent" type="Node" parent="Components"]
+script = ExtResource("3_combat_comp")
+
+[node name="AdaptiveDodgeComponent" type="Node" parent="Components"]
+script = ExtResource("4_dodge_comp")
+ray_left_path = NodePath("../../DodgeSensors/RayLeft")
+ray_right_path = NodePath("../../DodgeSensors/RayRight")
+ray_back_path = NodePath("../../DodgeSensors/RayBack")
+ray_down_path = NodePath("../../DodgeSensors/RayDown")
+
+[node name="EnvironmentInteractionComponent" type="Node" parent="Components"]
+script = ExtResource("5_env_comp")
+
+[node name="ThreatPerceptionComponent" type="Node" parent="Components"]
+script = ExtResource("7_threat_comp")
+focused_fov_half_angle_deg = 58.0
+peripheral_fov_half_angle_deg = 88.0
+perception_range = 12.0
+
+[node name="FloatingFighterStatusCard3D" type="Node3D" parent="."]
+script = ExtResource("8_status_card")
+
+[node name="StatusLabel3D" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.25, 0)
+billboard = 1
+text = "Brawler"
+font_size = 36
+outline_size = 8
