@@ -233,6 +233,12 @@ func _update_impact_blur_overlay(delta: float) -> void:
 	var eff_chrom: float = clampf(maxf(_blur_chromatic, _low_hp_pulse_weight * 0.004 + beat_drive * 0.011), 0.0, 0.032)
 	var eff_vig: float = clampf(maxf(_blur_vignette, _low_hp_pulse_weight * 0.48 + beat_drive * 0.42), 0.0, 0.96)
 
+	var has_active_fx: bool = eff_blur > 0.003 or eff_vig > 0.003 or _low_hp_pulse_weight > 0.003
+	if _impact_blur_rect != null:
+		_impact_blur_rect.visible = has_active_fx
+	if not has_active_fx:
+		return
+
 	_impact_blur_mat.set_shader_parameter(&"blur_intensity", eff_blur)
 	_impact_blur_mat.set_shader_parameter(&"chromatic_offset", eff_chrom)
 	_impact_blur_mat.set_shader_parameter(&"vignette_strength", eff_vig)

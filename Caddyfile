@@ -1,4 +1,9 @@
-:{$PORT:8080} {
+{
+	admin off
+	auto_https off
+}
+
+http://:{$PORT:8080} {
 	root * /srv
 	encode zstd gzip
 
