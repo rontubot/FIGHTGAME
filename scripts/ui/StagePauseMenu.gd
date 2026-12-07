@@ -16,6 +16,7 @@ var _subtitle_label: Label = null
 var _stats_label: Label = null
 var _resume_btn: Button = null
 var _next_stage_btn: Button = null
+var _settings_btn: Button = null
 var _retry_btn: Button = null
 var _menu_btn: Button = null
 
@@ -42,6 +43,10 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(&"ui_cancel"):
+		if SettingsManager != null and SettingsManager.is_open():
+			get_viewport().set_input_as_handled()
+			SettingsManager.close_settings()
+			return
 		if _is_end_screen:
 			return
 		get_viewport().set_input_as_handled()
@@ -280,6 +285,13 @@ func _build_overlay() -> void:
 	_retry_btn = _make_menu_button("REINICIAR STAGE", Color(0.10, 0.18, 0.28, 0.90), Color(0.40, 0.70, 0.94, 0.65))
 	_retry_btn.pressed.connect(_on_retry_pressed)
 	vbox.add_child(_retry_btn)
+
+	_settings_btn = _make_menu_button("CONFIGURACIÓN", Color(0.11, 0.16, 0.24, 0.90), Color(0.42, 0.80, 0.92, 0.65))
+	_settings_btn.pressed.connect(func() -> void:
+		if SettingsManager != null:
+			SettingsManager.open_settings()
+	)
+	vbox.add_child(_settings_btn)
 
 	_menu_btn = _make_menu_button("VOLVER AL MENÚ PRINCIPAL", Color(0.14, 0.11, 0.14, 0.88), Color(0.68, 0.38, 0.40, 0.52))
 	_menu_btn.pressed.connect(_on_main_menu_pressed)

@@ -316,11 +316,22 @@ func _build_ui() -> void:
 
 	_play_button = Button.new()
 	_play_button.text = "INICIAR STAGE"
-	_play_button.custom_minimum_size = Vector2(260, 52)
+	_play_button.custom_minimum_size = Vector2(220, 52)
 	_play_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_play_button.add_theme_font_size_override("font_size", 17)
 	_play_button.pressed.connect(_on_play_pressed)
 	actions_row.add_child(_play_button)
+
+	var settings_btn: Button = Button.new()
+	settings_btn.text = "CONFIGURACIÓN"
+	settings_btn.custom_minimum_size = Vector2(168, 52)
+	settings_btn.add_theme_font_size_override("font_size", 14)
+	_style_sleek_button(settings_btn, Color(0.10, 0.16, 0.24, 0.92), Color(0.38, 0.72, 0.92, 0.65))
+	settings_btn.pressed.connect(func() -> void:
+		if SettingsManager != null:
+			SettingsManager.open_settings()
+	)
+	actions_row.add_child(settings_btn)
 
 	var quit_btn: Button = Button.new()
 	quit_btn.text = "SALIR"
