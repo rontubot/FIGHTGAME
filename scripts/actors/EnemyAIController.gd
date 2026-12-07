@@ -77,6 +77,7 @@ var _adapt_mid: float = 0.0
 var _adapt_guard_pressure: float = 0.0
 var _adapt_counter_spam: float = 0.0
 var _boss_kick_cooldown: float = 0.0
+var _ko_strike_cooldown: float = 1.8
 
 const BOSS_LOW_BALANCE_THRESHOLD: float = 0.38
 const THREAT_LINES: Array[String] = [
@@ -431,6 +432,8 @@ func _physics_process(delta: float) -> void:
 		_feint_cooldown = maxf(0.0, _feint_cooldown - delta)
 	if _study_pause_timer > 0.0:
 		_study_pause_timer = maxf(0.0, _study_pause_timer - delta)
+	if _ko_strike_cooldown > 0.0:
+		_ko_strike_cooldown = maxf(0.0, _ko_strike_cooldown - delta)
 	if _wall_slide_lock_timer > 0.0:
 		_wall_slide_lock_timer = maxf(0.0, _wall_slide_lock_timer - delta)
 	if _door_nav_refresh_timer > 0.0:
@@ -1138,23 +1141,48 @@ func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = nul
 	var arch: CombatEnums.EnemyArchetype = stats.archetype if stats != null else CombatEnums.EnemyArchetype.BRAWLER
 
 	var player_wound: float = 0.0
+	var player_guarding: bool = false
+	var player_ducking: bool = false
+	var player_vulnerable: bool = false
+	var player_near_env_hazard: bool = false
 	if player != null and player.combat_component != null:
 		player_wound = player.combat_component.get_wound_difficulty_factor()
+		player_guarding = player.combat_component.is_guarding()
+		player_vulnerable = player.combat_component.current_state in [
+			CombatEnums.CombatState.STUNNED,
+			CombatEnums.CombatState.STRUCTURE_BROKEN,
+			CombatEnums.CombatState.WALL_SLAMMED,
+			CombatEnums.CombatState.COUNTER_WHIFF,
+		]
+	if player != null and player.dodge_component != null:
+		player_ducking = player.dodge_component.current_stance == CombatEnums.Stance.CROUCHED
+	if situational_detector != null and player != null:
+		var ai_sit: Dictionary = situational_detector.sample_situation(player, velocity, CombatEnums.Stance.STANDING)
+		player_near_env_hazard = bool(ai_sit.get("rival_back_against_wall", false)) or bool(ai_sit.get("rival_near_ledge", false))
+
+	# Lectura situacional de altura (adaptativa pero menos frecuente que el jugador para mantener el combate justo)
+	var aimed_h: int = -1
+	if player_guarding and randf() < (0.58 if is_boss else 0.36):
+		aimed_h = int(CombatEnums.AttackHeight.MID)
+	elif player_ducking and randf() < (0.50 if is_boss else 0.28):
+		aimed_h = int(CombatEnums.AttackHeight.MID)
+	elif player_near_env_hazard and randf() < 0.42:
+		aimed_h = int(CombatEnums.AttackHeight.HIGH)
+
+	var can_try_ko: bool = (_ko_strike_cooldown <= 0.0)
+	var has_combo_setup: bool = (_attacks_performed_with_token >= 1)
 
 	if is_boss:
 		var boss_low_bal: bool = is_boss_low_balance()
 		# Cuando el Jefe tiene POCO EQUILIBRIO, lanza golpes suaves (sin patadas incontraatacables)
 		# que el jugador puede bloquear [Q] para contraatacar o atrapar [E].
 		if not boss_low_bal:
-			var player_turtling: bool = (
-				_adapt_guard_pressure >= 0.95
-				or (player != null and player.combat_component != null and player.combat_component.is_guarding())
-			)
-			var kick_prob: float = 0.34 + player_wound * 0.14
+			var player_turtling: bool = (_adapt_guard_pressure >= 0.95 or player_guarding)
+			var kick_prob: float = 0.32 + player_wound * 0.12
 			if player_turtling:
-				kick_prob = 0.56 + player_wound * 0.12
+				kick_prob = 0.52 + player_wound * 0.10
 			elif _adapt_counter_spam >= 1.2:
-				kick_prob = 0.50 + player_wound * 0.12
+				kick_prob = 0.46 + player_wound * 0.10
 			if _boss_kick_cooldown <= 0.0 and randf() < kick_prob:
 				if _execute_boss_kick(dir_to_player, player):
 					_attacks_performed_with_token += 1
@@ -1168,28 +1196,47 @@ func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = nul
 							)
 					return
 
-			if player_turtling:
-				use_heavy = randf() < clampf(0.75 + player_wound * 0.12, 0.0, 0.90)
-			elif _attacks_performed_with_token >= 2:
-				use_heavy = randf() < clampf(0.58 + player_wound * 0.16, 0.0, 0.84)
-			else:
-				use_heavy = randf() < clampf(0.32 + player_wound * 0.16, 0.0, 0.62)
+			# Jefe lee aperturas para lanzar Golpes de Nocaut (combinación al cierre del combo o contra pared/guardia)
+			if can_try_ko:
+				if player_vulnerable or player_near_env_hazard or player_turtling:
+					use_heavy = randf() < clampf(0.56 + player_wound * 0.10, 0.0, 0.74)
+				elif has_combo_setup:
+					use_heavy = randf() < clampf(0.44 + player_wound * 0.12, 0.0, 0.64)
+				else:
+					use_heavy = randf() < clampf(0.18 + player_wound * 0.08, 0.0, 0.34)
 		else:
 			# Jefe con poco equilibrio: ataque más suave/predecible de puño ligero para que se note la debilidad
 			use_heavy = false
 	else:
-		match arch:
-			CombatEnums.EnemyArchetype.HEAVY_LEADER:
-				use_heavy = (_attacks_performed_with_token == 0) or randf() < (0.65 + player_wound * 0.16)
-			CombatEnums.EnemyArchetype.RUSHER:
-				use_heavy = randf() < (0.22 + player_wound * 0.14)
-			_:
-				use_heavy = randf() < (0.35 + player_wound * 0.18)
+		# NPCs normales también leen el entorno y las combinaciones de nocaut, pero con menor frecuencia que el jugador
+		if can_try_ko:
+			var situation_bonus: float = 0.0
+			if player_near_env_hazard:
+				situation_bonus += 0.12
+			if player_vulnerable or player_guarding:
+				situation_bonus += 0.10
+			match arch:
+				CombatEnums.EnemyArchetype.HEAVY_LEADER:
+					var base_p: float = 0.42 if has_combo_setup else 0.24
+					use_heavy = randf() < clampf(base_p + situation_bonus + player_wound * 0.10, 0.0, 0.62)
+				CombatEnums.EnemyArchetype.RUSHER:
+					var base_p: float = 0.24 if has_combo_setup else 0.10
+					use_heavy = randf() < clampf(base_p + situation_bonus * 0.8 + player_wound * 0.08, 0.0, 0.42)
+				_:
+					var base_p: float = 0.28 if has_combo_setup else 0.14
+					use_heavy = randf() < clampf(base_p + situation_bonus + player_wound * 0.10, 0.0, 0.48)
 
-	var started: bool = combat_component.request_heavy_attack(dir_to_player) if use_heavy else combat_component.request_light_attack(dir_to_player)
+	var started: bool = combat_component.request_heavy_attack(dir_to_player, aimed_h, player) if use_heavy else combat_component.request_light_attack(dir_to_player, aimed_h, player)
 	if started:
-		if use_heavy and randf() < 0.72:
-			SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.58, 0.0), -0.5, _voice_pitch_mult, 450)
+		if use_heavy:
+			if is_boss:
+				_ko_strike_cooldown = randf_range(2.2, 3.2)
+			elif arch == CombatEnums.EnemyArchetype.HEAVY_LEADER:
+				_ko_strike_cooldown = randf_range(2.6, 3.8)
+			else:
+				_ko_strike_cooldown = randf_range(3.8, 5.4)
+			if randf() < 0.72:
+				SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.58, 0.0), -0.5, _voice_pitch_mult, 450)
 		_attacks_performed_with_token += 1
 		var aggr: float = stats.aggression_level if stats != null else 1.0
 		var blood_pressure_mult: float = lerpf(1.0, 0.76, player_wound)

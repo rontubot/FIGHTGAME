@@ -87,6 +87,10 @@ var _state_timer: float = 0.0
 var _stun_total_duration: float = 0.3
 var _combo_step_light: int = 0
 var _combo_step_heavy: int = 0
+var _combo_hits_landed: int = 0
+var _heavy_ko_chain_step: int = 0
+var _last_attack_was_heavy: bool = false
+var _recent_evade_timer: float = 0.0
 var _combo_reset_timer: float = 0.0
 var _last_attack_id: StringName = &""
 var _last_anim_state: StringName = &""
@@ -251,12 +255,18 @@ func _physics_process(delta: float) -> void:
 			stam_rate *= 0.65
 		_set_stamina(current_stamina + stam_rate * delta)
 
+	if _recent_evade_timer > 0.0:
+		_recent_evade_timer = maxf(0.0, _recent_evade_timer - delta)
+
 	# Reinicio del índice de combo si pasa demasiado tiempo entre golpes
 	if _combo_reset_timer > 0.0:
 		_combo_reset_timer -= delta
 		if _combo_reset_timer <= 0.0:
 			_combo_step_light = 0
 			_combo_step_heavy = 0
+			_combo_hits_landed = 0
+			_heavy_ko_chain_step = 0
+			_last_attack_was_heavy = false
 			_last_attack_id = &""
 			_last_anim_state = &""
 			_last_strike_hand = 0
@@ -702,6 +712,8 @@ func request_light_attack(input_dir_world: Vector3, aimed_height: int = -1, pref
 	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 4.4)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
 	var final_atk: AttackData = _resolve_situational_attack(false, target_preview, base_atk, aimed_height)
 	_combo_step_light += 1
+	_heavy_ko_chain_step = 0
+	_last_attack_was_heavy = false
 	_combo_reset_timer = current_moveset.combo_reset_time
 	return _begin_attack(final_atk, input_dir_world, target_preview)
 
@@ -721,13 +733,23 @@ func request_heavy_attack(input_dir_world: Vector3, aimed_height: int = -1, pref
 	var heavy_cost: float = heavy_attack_stamina_cost * lerpf(1.0, 1.28, get_wound_difficulty_factor())
 	if not consume_stamina(heavy_cost):
 		if dodge_component != null and target_group == &"enemies":
-			dodge_component.show_counter_feedback_failure("¡SIN ESTAMINA PARA PESADO!")
+			dodge_component.show_counter_feedback_failure("¡SIN ESTAMINA PARA NOCAUT!")
 		return false
 
 	var base_atk: AttackData = current_moveset.get_heavy_attack(_combo_step_heavy)
 	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 4.4)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
-	var final_atk: AttackData = _resolve_situational_attack(true, target_preview, base_atk, aimed_height)
+	var final_atk: AttackData = _build_situational_knockout_attack(base_atk, target_preview, aimed_height)
+	var was_combo_ko: bool = bool(final_atk.get_meta(&"is_combo_ko", false))
 	_combo_step_heavy += 1
+	_last_attack_was_heavy = true
+	if was_combo_ko:
+		_heavy_ko_chain_step += 1
+		_combo_step_light = 0
+		_recent_evade_timer = 0.0
+	else:
+		_heavy_ko_chain_step = 0
+		_combo_step_light = 0
+		_combo_hits_landed = 0
 	_combo_reset_timer = current_moveset.combo_reset_time
 	return _begin_attack(final_atk, input_dir_world, target_preview)
 
@@ -1438,6 +1460,115 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 		dodge_component.set_stance(CombatEnums.Stance.STANDING)
 
 	return best_atk
+
+
+## Motor de Golpes de Nocaut (Clic Derecho) y Combinaciones Situacionales Adaptativas:
+## - Lee el combate en tiempo real (ritmo de combo ligero, esquive/parkour previo, postura del rival,
+##   paredes/puertas/cajas/bordes cercanos, distancia y altura apuntada).
+## - Si la combinación está bien encadenada o aprovecha una apertura real -> Combinación de Nocaut fluida con
+##   paso dinámico, redirección al entorno y poder real de derribo/KO.
+## - Si se lanza en frío / mal sincronizado / spameado sin preparación -> Golpe de Nocaut Quieto (pies plantados,
+##   sin lunge magnético y mayor telegrafiado, pero igualmente contundente si conecta).
+func _build_situational_knockout_attack(base_attack: AttackData, target: Node3D, aimed_height: int = -1) -> AttackData:
+	var stance: CombatEnums.Stance = dodge_component.current_stance if dodge_component != null else CombatEnums.Stance.STANDING
+	var vel: Vector3 = owner_body.velocity if owner_body != null else Vector3.ZERO
+	var sit: Dictionary = {}
+	if situational_detector != null:
+		sit = situational_detector.sample_situation(target, vel, stance)
+
+	var is_player_attacker: bool = (target_group == &"enemies")
+	var has_target: bool = target != null and is_instance_valid(target)
+	var target_open_for_ko: bool = false
+	var target_guarding: bool = bool(sit.get("rival_guarding", false))
+	var env_redirect_dir: Vector3 = Vector3.ZERO
+	var env_has_hazard: bool = false
+
+	if has_target:
+		var t_combat: CombatComponent = _get_combat_component(target)
+		if t_combat != null:
+			var t_hp_r: float = t_combat.current_hp / maxf(1.0, t_combat.max_hp)
+			var t_st_r: float = t_combat.current_structure / maxf(1.0, t_combat.max_structure)
+			target_open_for_ko = (
+				t_combat.current_state in [
+					CombatEnums.CombatState.STUNNED,
+					CombatEnums.CombatState.STRUCTURE_BROKEN,
+					CombatEnums.CombatState.WALL_SLAMMED,
+					CombatEnums.CombatState.KNOCKED_DOWN,
+					CombatEnums.CombatState.COUNTER_WHIFF,
+				]
+				or t_st_r <= 0.36
+				or t_hp_r <= 0.40
+			)
+		# Lectura real del entorno alrededor del rival: puerta, pared, caja destructible o borde
+		if situational_detector != null:
+			var wall_info: Dictionary = situational_detector._find_nearest_wall_or_door_for_target(target)
+			if bool(wall_info.get("found", false)):
+				env_redirect_dir = wall_info.get("dir", Vector3.ZERO) as Vector3
+				env_has_hazard = env_redirect_dir.length_squared() > 0.01
+		if not env_has_hazard and bool(sit.get("rival_near_ledge", false)) and env_component != null:
+			var ledge_n: Node3D = env_component.find_nearest_node_in_group(EnvironmentInteractionComponent.GROUP_LEDGE, target.global_position, 2.8)
+			if ledge_n != null:
+				var ld: Vector3 = ledge_n.global_position - target.global_position
+				ld.y = 0.0
+				if ld.length_squared() > 0.01:
+					env_redirect_dir = ld.normalized()
+					env_has_hazard = true
+
+	# Evaluar calidad de ejecución: ¿viene encadenado en combinación real o lanzado quieto en frío?
+	var from_light_combo: bool = (_combo_step_light >= 1 and _combo_reset_timer > 0.0 and not _last_attack_was_heavy)
+	var from_connected_chain: bool = (_combo_hits_landed >= 1 and _combo_reset_timer > 0.0 and _heavy_ko_chain_step < 2)
+	var from_evade_or_parkour: bool = (_recent_evade_timer > 0.0 or stance == CombatEnums.Stance.CROUCHED or (dodge_component != null and dodge_component.counter_ready))
+	var from_opening_punish: bool = (has_target and target_open_for_ko and not _last_attack_was_heavy)
+	var from_env_trap: bool = (has_target and env_has_hazard and (bool(sit.get("is_advancing", false)) or _combo_step_light >= 1) and not _last_attack_was_heavy)
+
+	var is_combo_ko: bool = from_light_combo or from_connected_chain or from_evade_or_parkour or from_opening_punish or from_env_trap
+	# Anti-spam: si encadena pesados en frío sin haber conectado ningún golpe, cae a golpe quieto telegrafiado
+	if _last_attack_was_heavy and _combo_hits_landed <= 0:
+		is_combo_ko = false
+
+	# Si el rival está cubierto en guardia alta y no forzamos altura baja, leer y castigar al cuerpo/quiebre
+	var eff_height: int = aimed_height
+	if eff_height < 0 and target_guarding and is_combo_ko:
+		eff_height = int(CombatEnums.AttackHeight.MID)
+
+	var chosen: AttackData = _resolve_situational_attack(true, target, base_attack, eff_height)
+	if chosen == null:
+		chosen = base_attack
+	var ko_atk: AttackData = chosen.duplicate() as AttackData
+	ko_atk.attack_type = CombatEnums.AttackType.HEAVY
+	ko_atk.guard_break = true
+	ko_atk.cancellable_to_defense = false
+	ko_atk.set_meta(&"is_ko_strike", true)
+	ko_atk.set_meta(&"is_combo_ko", is_combo_ko)
+
+	var npc_balance_scale: float = 1.0 if is_player_attacker else 0.78
+
+	if is_combo_ko:
+		# COMBINACIÓN DE NOCAUT FLUIDA: paso dinámico, transición ágil desde combo/esquive y máximo poder de impacto
+		var chain_depth: float = minf(float(_combo_step_light + _combo_hits_landed), 4.0)
+		var combo_boost: float = 1.0 + chain_depth * 0.075
+		ko_atk.set_meta(&"stationary_ko_strike", false)
+		ko_atk.hp_damage = ko_atk.hp_damage * (1.22 * combo_boost) * npc_balance_scale
+		ko_atk.structure_damage = ko_atk.structure_damage * 1.38 * lerpf(1.0, 0.85, 0.0 if is_player_attacker else 1.0)
+		ko_atk.knockback_force = maxf(ko_atk.knockback_force * 1.18, 9.4)
+		ko_atk.startup_time = maxf(0.15, ko_atk.startup_time * 0.86)
+		ko_atk.recovery_time = maxf(0.22, ko_atk.recovery_time * 0.90)
+		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.085)
+		if env_has_hazard:
+			ko_atk.set_meta(&"ko_redirect_dir", env_redirect_dir)
+			ko_atk.knockback_force = maxf(ko_atk.knockback_force, 12.6)
+	else:
+		# GOLPE DE NOCAUT QUIETO (en frío / mal sincronizado): pies plantados sin lunge magnético y mayor telegrafiado
+		ko_atk.set_meta(&"stationary_ko_strike", true)
+		ko_atk.hp_damage = ko_atk.hp_damage * 1.10 * npc_balance_scale
+		ko_atk.structure_damage = ko_atk.structure_damage * 1.20 * lerpf(1.0, 0.85, 0.0 if is_player_attacker else 1.0)
+		ko_atk.knockback_force = maxf(ko_atk.knockback_force * 1.05, 8.0)
+		ko_atk.startup_time = ko_atk.startup_time * 1.22
+		ko_atk.recovery_time = ko_atk.recovery_time * 1.18
+		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.075)
+		ko_atk.magnet_range = minf(ko_atk.magnet_range, 2.2)
+
+	return ko_atk
 
 
 ## Resolución situacional completa para ARMAS (tubo, palo, bate, etc.):
@@ -2292,14 +2423,64 @@ func receive_hit(
 			world_stumble_dir = world_stumble_dir.normalized() if world_stumble_dir.length_squared() > 0.001 else kb_dir
 
 	var kb_force: float = clampf(attack_data.knockback_force * mass_ratio * kb_mult * clampf(connection_magnitude, 0.45, 1.45), 0.45, 5.2 if is_shove_or_push else 3.4)
+	# Redirección ambiental en Golpes de Nocaut: proyecta al rival hacia la pared/puerta/caja/borde leído en el entorno
+	if not was_blocked and attack_data.has_meta(&"ko_redirect_dir"):
+		var redir_v: Variant = attack_data.get_meta(&"ko_redirect_dir")
+		if redir_v is Vector3 and (redir_v as Vector3).length_squared() > 0.01:
+			var env_d: Vector3 = (redir_v as Vector3).normalized()
+			world_stumble_dir = world_stumble_dir.lerp(env_d, 0.72).normalized()
+
 	_knockback_velocity = world_stumble_dir * kb_force
 	_wall_slam_checked = false
 
+	var is_ko_strike: bool = bool(attack_data.get_meta(&"is_ko_strike", false))
+	var is_combo_ko: bool = bool(attack_data.get_meta(&"is_combo_ko", false))
+	var is_self_boss: bool = _is_node_boss(owner_body)
+	var is_victim_enemy: bool = (target_group == &"player")
+
+	# Evaluación de Nocaut / Derribo real al conectar un Golpe de Nocaut limpio sin bloqueo
+	var triggered_ko_knockdown: bool = false
+	if is_ko_strike and not was_blocked and current_hp > 0.0:
+		var hp_after_r: float = current_hp / maxf(1.0, max_hp)
+		var st_after_r: float = current_structure / maxf(1.0, max_structure)
+		var was_vulnerable_state: bool = current_state in [
+			CombatEnums.CombatState.STRUCTURE_BROKEN,
+			CombatEnums.CombatState.WALL_SLAMMED,
+		]
+		if is_victim_enemy and not is_self_boss:
+			if (is_combo_ko and (hp_after_r <= 0.28 or st_after_r <= 0.20 or was_vulnerable_state)) or (not is_combo_ko and (hp_after_r <= 0.18 or was_vulnerable_state)):
+				# NOCAUT LIMPIO INSTANTÁNEO
+				current_hp = 0.0
+				hp_changed.emit(current_hp, max_hp)
+				attack_data.is_ko_finisher = true
+				triggered_ko_knockdown = true
+			elif (is_combo_ko and (hp_after_r <= 0.62 or st_after_r <= 0.48 or attack_data.attack_height == CombatEnums.AttackHeight.LOW)) or (not is_combo_ko and st_after_r <= 0.30):
+				triggered_ko_knockdown = true
+		elif is_victim_enemy and is_self_boss:
+			# Jefes: jamás KO barato frescos; solo caen con KO dramático cuando ya están al límite (<= 14% HP)
+			if is_combo_ko and hp_after_r <= 0.14:
+				current_hp = 0.0
+				hp_changed.emit(current_hp, max_hp)
+				attack_data.is_ko_finisher = true
+				triggered_ko_knockdown = true
+		else:
+			# NPC golpeando al jugador con Golpe de Nocaut: jamás 1-shot injusto; derriba solo si estás roto o en estado crítico
+			if current_structure <= 0.0 or hp_after_r <= 0.28:
+				triggered_ko_knockdown = true
+
 	hit_received.emit(attacker, attack_data, final_hp_damage, final_structure_damage, was_blocked)
-	camera_impact_impulse.emit(clampf(connection_magnitude * (0.20 if was_blocked else 0.48), 0.1, 1.0))
+	camera_impact_impulse.emit(clampf(connection_magnitude * (0.20 if was_blocked else (0.68 if triggered_ko_knockdown else 0.48)), 0.1, 1.0))
 
 	if current_hp <= 0.0:
 		_handle_death()
+		return true
+
+	if triggered_ko_knockdown and not is_self_boss and current_state != CombatEnums.CombatState.TAKEDOWN_VICTIM:
+		_cancel_active_attack()
+		_combo_hits_landed = 0
+		_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
+		_state_timer = knockdown_duration
+		balance_lost.emit(loss_dir, true)
 		return true
 
 	if current_state == CombatEnums.CombatState.KNOCKED_DOWN and not was_blocked:
@@ -2312,10 +2493,10 @@ func receive_hit(
 	# Sistema de Equilibrio estilo Sekiro: al agotarse la barra entra en Situación Crítica (`STRUCTURE_BROKEN`).
 	# En Jefes: no tienen ejecución [F]; tambalean brevemente (2.0s) y al reponerse siguen con equilibrio bajo (ataques suaves).
 	if current_structure <= 0.0:
-		var is_self_boss: bool = _is_node_boss(owner_body)
 		var already_broken: bool = (current_state == CombatEnums.CombatState.STRUCTURE_BROKEN)
 		var enemy_heavy_fall: bool = (not is_self_boss and target_group == &"player" and (connection_magnitude >= 1.15 or attack_data.attack_type == CombatEnums.AttackType.HEAVY))
 		_cancel_active_attack()
+		_combo_hits_landed = 0
 		if (already_broken or enemy_heavy_fall) and not is_self_boss and current_state != CombatEnums.CombatState.TAKEDOWN_VICTIM:
 			_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
 			_state_timer = knockdown_duration
@@ -2328,6 +2509,7 @@ func receive_hit(
 			balance_lost.emit(loss_dir, false)
 	elif not was_blocked and current_state not in [CombatEnums.CombatState.TAKEDOWN_VICTIM, CombatEnums.CombatState.KNOCKED_DOWN]:
 		_cancel_active_attack()
+		_combo_hits_landed = 0
 		_set_state(CombatEnums.CombatState.STUNNED)
 		# Stun proporcional al daño, desgaste de equilibrio Y sensibilidad acumulada en cabeza/cuerpo
 		var unbalance_bonus: float = (1.0 - balance_ratio) * 0.24
@@ -2441,14 +2623,17 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 
 	soft_lock_target = forced_target if (forced_target != null and is_instance_valid(forced_target)) else find_soft_lock_target(input_dir_world, prepared_attack.magnet_range)
 
+	var is_stationary_ko: bool = bool(prepared_attack.get_meta(&"stationary_ko_strike", false))
 	if soft_lock_target != null:
 		_face_target_instantly(soft_lock_target)
-		# Acercamiento real a distancia física realista sin solaparse ni atravesar el cuerpo del rival
-		var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
-		var desired_dist: float = 1.18 if is_wep else 0.96
-		if prepared_attack.has_meta(&"ground_strike_lunge_dist"):
-			desired_dist = float(prepared_attack.get_meta(&"ground_strike_lunge_dist", desired_dist))
-		_perform_magnetic_lunge(soft_lock_target, desired_dist, minf(0.18, prepared_attack.startup_time))
+		# Golpe de Nocaut Quieto (mal encadenado / en frío): pies plantados en su sitio sin acercamiento magnético
+		if not is_stationary_ko:
+			# Acercamiento real a distancia física realista sin solaparse ni atravesar el cuerpo del rival
+			var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
+			var desired_dist: float = 1.18 if is_wep else 0.96
+			if prepared_attack.has_meta(&"ground_strike_lunge_dist"):
+				desired_dist = float(prepared_attack.get_meta(&"ground_strike_lunge_dist", desired_dist))
+			_perform_magnetic_lunge(soft_lock_target, desired_dist, minf(0.18, prepared_attack.startup_time))
 	elif input_dir_world.length_squared() > 0.01 and visual_root != null:
 		var flat_dir: Vector3 = Vector3(input_dir_world.x, 0.0, input_dir_world.z).normalized()
 		_face_direction_smoothly(flat_dir, 0.075)
@@ -2694,13 +2879,23 @@ func _poll_physical_strike_contact() -> void:
 			var was_blocked: bool = v_combat != null and v_combat.is_guarding()
 			_spawn_contact_impact_fx(contact_pos, struck_part, was_blocked)
 			if not was_blocked:
+				_combo_hits_landed += 1
 				var refund: float = 5.5 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 3.5
 				restore_stamina(refund)
 			attack_landed.emit(victim, strike_atk, was_blocked)
-			var kick: float = 0.45 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 0.18
+			var is_ko_hit: bool = bool(strike_atk.get_meta(&"is_ko_strike", false))
+			var caused_ko_or_fall: bool = (
+				is_ko_hit
+				and not was_blocked
+				and v_combat != null
+				and (not v_combat.is_alive() or v_combat.current_state == CombatEnums.CombatState.KNOCKED_DOWN or strike_atk.is_ko_finisher)
+			)
+			var kick: float = 0.78 if caused_ko_or_fall else (0.52 if is_ko_hit else (0.45 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 0.18))
 			camera_impact_impulse.emit(kick * (0.45 if was_blocked else 1.0))
-			if active_attack.attack_type in [CombatEnums.AttackType.HEAVY, CombatEnums.AttackType.COUNTER] and active_attack.hitstop_duration > 0.0:
-				_trigger_hitstop(active_attack.hitstop_duration * 0.65)
+			if caused_ko_or_fall and target_group == &"enemies":
+				_trigger_counter_slowmo(0.42, 0.30)
+			elif active_attack.attack_type in [CombatEnums.AttackType.HEAVY, CombatEnums.AttackType.COUNTER] and active_attack.hitstop_duration > 0.0:
+				_trigger_hitstop(active_attack.hitstop_duration * (0.85 if is_ko_hit else 0.65))
 			if active_attack.attack_type == CombatEnums.AttackType.LIGHT:
 				break
 
@@ -3105,11 +3300,13 @@ func _on_dodge_started(_maneuver: CombatEnums.DodgeManeuver, _is_perfect: bool, 
 
 func _on_dodge_finished(_maneuver: CombatEnums.DodgeManeuver) -> void:
 	_is_critical_recovery_dodge = false
+	_recent_evade_timer = 0.90
 	if current_state == CombatEnums.CombatState.DODGING:
 		_set_state(CombatEnums.CombatState.IDLE)
 
 
 func _on_planted_evade_reward(_maneuver: CombatEnums.DodgeManeuver, _attacker: Node3D) -> void:
+	_recent_evade_timer = 1.05
 	# Recompensa por esquive limpio: si venía de situación crítica sin equilibrio, devuelve un impulso fuerte de Equilibrio + foco
 	if _is_critical_recovery_dodge:
 		_is_critical_recovery_dodge = false
@@ -3144,5 +3341,6 @@ func _on_vault_started(_obstacle: Node) -> void:
 
 
 func _on_vault_finished(_obstacle: Node) -> void:
+	_recent_evade_timer = 0.95
 	if current_state == CombatEnums.CombatState.VAULTING:
 		_set_state(CombatEnums.CombatState.IDLE)
