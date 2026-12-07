@@ -26,6 +26,7 @@ CombatDirector="*res://scripts/autoload/CombatDirector.gd"
 SoundManager="*res://scripts/autoload/SoundManager.gd"
 SceneTransitionLoader="*res://scripts/autoload/SceneTransitionLoader.gd"
 SettingsManager="*res://scripts/autoload/SettingsManager.gd"
+DevDebugHUD="*res://scripts/autoload/DevDebugHUD.gd"
 
 [debug]
 

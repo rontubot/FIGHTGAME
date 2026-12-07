@@ -162,6 +162,12 @@ const GODOT_CONFIG = $GODOT_CONFIG;
 const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
 const engine = new Engine(GODOT_CONFIG);
 
+window.addEventListener('keydown', function (ev) {
+	if (ev.key === 'F3' || ev.code === 'F3') {
+		ev.preventDefault();
+	}
+}, { passive: false });
+
 (function () {
 	const statusOverlay = document.getElementById('status');
 	const progressFill = document.getElementById('progress-fill');
