@@ -858,6 +858,16 @@ func on_incoming_attack_telegraphed(attacker: Node3D, attack_data: AttackData) -
 		elif personality == NPCPersonality.FLANKER:
 			dodge_chance += 0.05
 
+	# Degradación realista de reflejos/defensa por DOLOR acumulado (cabeza, piernas y brazos)
+	var pain_mods: Dictionary = combat_component.get_pain_stat_modifiers()
+	var react_m: float = float(pain_mods.get("reaction_mult", 1.0))
+	var leg_p: float = float(pain_mods.get("leg_pain", 0.0))
+	var arms_p: float = 0.5 * (float(pain_mods.get("arm_l_pain", 0.0)) + float(pain_mods.get("arm_r_pain", 0.0)))
+	var boss_pain_resist: float = 0.45 if (is_boss and not boss_low_bal) else 1.0
+	parry_chance *= lerpf(1.0, react_m, boss_pain_resist)
+	dodge_chance *= lerpf(1.0, react_m * lerpf(1.0, 0.48, clampf((leg_p - 0.35) / 0.65, 0.0, 1.0)), boss_pain_resist)
+	block_chance *= lerpf(1.0, lerpf(1.0, 0.56, clampf((arms_p - 0.35) / 0.65, 0.0, 1.0)), boss_pain_resist)
+
 	# Los golpes pesados/guard-break son más difíciles de bloquear de frente
 	if attack_data.guard_break or attack_data.attack_type == CombatEnums.AttackType.HEAVY:
 		block_chance *= 0.45
@@ -1016,7 +1026,11 @@ func _process_attacker_role(delta: float, player: FighterBase, dir_to_player: Ve
 		velocity.z = move_toward(velocity.z, move_vec.z * speed, 18.0 * delta)
 	else:
 		rotate_visual_toward(dir_to_player, delta)
+		var chest_p: float = maxf(combat_component.get_body_part_pain_ratio(CombatEnums.BodyPart.TORSO), combat_component.get_body_part_pain_ratio(CombatEnums.BodyPart.BACK))
 		var micro_lat: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * (_orbit_dir * (0.45 if is_boss else 0.22))
+		# Si le duele mucho el pecho/torso, se echa un poco hacia atrás protegiendo las costillas mientras recupera aire
+		if chest_p >= 0.40 and _attack_cadence_timer > 0.05 and dist_to_player < 2.05:
+			micro_lat -= dir_to_player * lerpf(0.45, 1.25, clampf((chest_p - 0.40) / 0.60, 0.0, 1.0))
 		velocity.x = move_toward(velocity.x, micro_lat.x, 22.0 * delta)
 		velocity.z = move_toward(velocity.z, micro_lat.z, 22.0 * delta)
 		if _attack_cadence_timer <= 0.0 and combat_component.can_attack():
@@ -1193,6 +1207,9 @@ func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = nul
 				kick_prob = 0.52 + player_wound * 0.10
 			elif _adapt_counter_spam >= 1.2:
 				kick_prob = 0.46 + player_wound * 0.10
+			var self_leg_p: float = combat_component.get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
+			if self_leg_p >= 0.38:
+				kick_prob *= lerpf(1.0, 0.32, clampf((self_leg_p - 0.38) / 0.62, 0.0, 1.0))
 			if _boss_kick_cooldown <= 0.0 and randf() < kick_prob:
 				if _execute_boss_kick(dir_to_player, player):
 					_attacks_performed_with_token += 1
@@ -1250,11 +1267,12 @@ func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = nul
 		_attacks_performed_with_token += 1
 		var aggr: float = stats.aggression_level if stats != null else 1.0
 		var blood_pressure_mult: float = lerpf(1.0, 0.76, player_wound)
+		var self_pain_slow: float = lerpf(1.0, 1.42, combat_component.get_overall_pain_ratio())
 		if is_boss:
-			_attack_cadence_timer = (randf_range(0.56, 0.78) if is_boss_low_balance() else randf_range(0.18, 0.32)) * blood_pressure_mult
+			_attack_cadence_timer = (randf_range(0.56, 0.78) if is_boss_low_balance() else randf_range(0.18, 0.32)) * blood_pressure_mult * lerpf(1.0, self_pain_slow, 0.55)
 		else:
 			var base_cadence: float = 0.45 if arch == CombatEnums.EnemyArchetype.RUSHER else 0.72
-			_attack_cadence_timer = clampf((base_cadence / maxf(0.6, aggr)) * blood_pressure_mult, 0.22, 0.95)
+			_attack_cadence_timer = clampf((base_cadence / maxf(0.6, aggr)) * blood_pressure_mult * self_pain_slow, 0.24, 1.35)
 		if _attacks_performed_with_token >= _max_combo_per_token:
 			var release_delay: float = (0.36 if is_boss else 0.65) * lerpf(1.0, 0.74, player_wound)
 			var tree_r: SceneTree = get_tree()

@@ -118,6 +118,14 @@ enum DamageStatus {
 	INCAPACITATED,
 }
 
+enum PainCategory {
+	NONE,
+	MILD,
+	MODERATE,
+	SEVERE,
+	CRITICAL,
+}
+
 enum GuardFormation {
 	RELAXED,
 	FRONT_DUEL,
@@ -308,3 +316,29 @@ static func body_part_to_label(part: BodyPart) -> String:
 			return "PIERNAS"
 		_:
 			return "CUERPO"
+
+
+static func pain_value_to_category(pain_val: float) -> PainCategory:
+	if pain_val >= 85.0:
+		return PainCategory.CRITICAL
+	if pain_val >= 62.0:
+		return PainCategory.SEVERE
+	if pain_val >= 38.0:
+		return PainCategory.MODERATE
+	if pain_val >= 16.0:
+		return PainCategory.MILD
+	return PainCategory.NONE
+
+
+static func pain_category_to_label(cat: PainCategory) -> String:
+	match cat:
+		PainCategory.MILD:
+			return "DOLOR LEVE"
+		PainCategory.MODERATE:
+			return "DOLOR MODERADO"
+		PainCategory.SEVERE:
+			return "DOLOR INTENSO"
+		PainCategory.CRITICAL:
+			return "DOLOR CRÍTICO"
+		_:
+			return "SIN DOLOR"

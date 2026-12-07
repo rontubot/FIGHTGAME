@@ -16,6 +16,8 @@ signal hit_received(attacker: Node3D, attack_data: AttackData, hp_damage: float,
 signal physical_impact_applied(hit_zone: CombatEnums.HitZone, local_hit_dir: Vector3, connection_magnitude: float, was_blocked: bool, balance_ratio: float, loss_dir: CombatEnums.BalanceLossDirection)
 signal balance_lost(direction: CombatEnums.BalanceLossDirection, caused_fall: bool)
 signal body_part_damaged(part: CombatEnums.BodyPart, integrity: float, max_integrity: float, impact_pos: Vector3)
+signal pain_state_changed(part: CombatEnums.BodyPart, pain_value: float, category: CombatEnums.PainCategory, overall_pain: float)
+signal leg_stumble_triggered(stumble_dir: Vector3, severe_buckle: bool)
 signal parry_executed(attacker: Node3D, attack_data: AttackData)
 signal critical_recovery_evade(maneuver: CombatEnums.DodgeManeuver, attacker: Node3D)
 signal blind_spot_hit_received(attacker: Node3D, attack_data: AttackData)
@@ -119,6 +121,19 @@ var body_integrity: Dictionary = {
 	CombatEnums.BodyPart.RIGHT_ARM: 100.0,
 	CombatEnums.BodyPart.LEGS: 100.0,
 }
+## Dolor localizado activo y categorizado por zona (0 = sin dolor .. 100 = dolor crítico / choque agudo)
+var body_pain: Dictionary = {
+	CombatEnums.BodyPart.HEAD: 0.0,
+	CombatEnums.BodyPart.TORSO: 0.0,
+	CombatEnums.BodyPart.BACK: 0.0,
+	CombatEnums.BodyPart.LEFT_ARM: 0.0,
+	CombatEnums.BodyPart.RIGHT_ARM: 0.0,
+	CombatEnums.BodyPart.LEGS: 0.0,
+}
+var _pain_flank_bias: float = 0.0 # -1 = costado izq adolorido, +1 = costado der adolorido
+var _leg_stumble_cooldown: float = 0.0
+var _leg_instability_accum: float = 0.0
+var _prev_planar_move_dir: Vector3 = Vector3.ZERO
 var _wall_slam_checked: bool = false
 var _magnet_tween: Tween = null
 var _face_tween: Tween = null
@@ -257,6 +272,7 @@ func _physics_process(delta: float) -> void:
 
 	if _recent_evade_timer > 0.0:
 		_recent_evade_timer = maxf(0.0, _recent_evade_timer - delta)
+	_tick_body_pain_and_stumble(delta)
 
 	# Reinicio del índice de combo si pasa demasiado tiempo entre golpes
 	if _combo_reset_timer > 0.0:
@@ -366,8 +382,8 @@ func get_wound_difficulty_factor() -> float:
 	return clampf((0.58 - hp_r) / 0.58, 0.0, 1.0)
 
 
-## Potencia de golpe dinámica según Estamina y resistencia real del brazo/pierna con el que golpeas.
-## Un brazo golpeado pega notablemente más suave (hasta 0.46x de potencia).
+## Potencia de golpe dinámica según Estamina, integridad y DOLOR localizado del brazo/pierna y torso.
+## Un brazo o costado adolorido pega notablemente más suave (hasta 0.38x) tanto en jugador como en NPCs.
 func get_strike_power_multiplier(hand_socket: StringName = &"hand_r") -> float:
 	var sr: float = get_stamina_ratio()
 	var base_mult: float = 1.0
@@ -378,45 +394,133 @@ func get_strike_power_multiplier(hand_socket: StringName = &"hand_r") -> float:
 	else:
 		base_mult = lerpf(0.52, 0.80, sr / 0.25)
 
+	# Dolor de pecho/espalda resta torque corporal a TODOS los golpes
+	var core_pain: float = maxf(get_body_part_pain_ratio(CombatEnums.BodyPart.TORSO), get_body_part_pain_ratio(CombatEnums.BodyPart.BACK))
+	if core_pain > 0.16:
+		base_mult *= lerpf(1.0, 0.76, clampf((core_pain - 0.16) / 0.84, 0.0, 1.0))
+
 	if hand_socket == &"foot_l" or hand_socket == &"foot_r":
 		var leg_r: float = get_body_part_ratio(CombatEnums.BodyPart.LEGS)
-		if leg_r < 0.75:
-			base_mult *= lerpf(0.54, 1.0, leg_r / 0.75)
+		var leg_p: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
+		var leg_impair: float = maxf(clampf((0.78 - leg_r) / 0.78, 0.0, 1.0), leg_p)
+		if leg_impair > 0.08:
+			base_mult *= lerpf(1.0, 0.44, leg_impair)
 		return base_mult
 
 	var arm_part: CombatEnums.BodyPart = CombatEnums.BodyPart.LEFT_ARM if hand_socket == &"hand_l" else CombatEnums.BodyPart.RIGHT_ARM
 	var arm_ratio: float = get_body_part_ratio(arm_part)
-	if arm_ratio < 0.75:
-		base_mult *= lerpf(0.46, 1.0, arm_ratio / 0.75)
+	var arm_pain: float = get_body_part_pain_ratio(arm_part)
+	var arm_impair: float = maxf(clampf((0.78 - arm_ratio) / 0.78, 0.0, 1.0), arm_pain)
+	if arm_impair > 0.08:
+		base_mult *= lerpf(1.0, 0.38, arm_impair)
+
+	# Dolor en piernas reduce ligeramente la base/empuje de puñetazos
+	var leg_base_pain: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
+	if leg_base_pain > 0.30:
+		base_mult *= lerpf(1.0, 0.86, clampf((leg_base_pain - 0.30) / 0.70, 0.0, 1.0))
+
 	var wound_diff: float = get_wound_difficulty_factor()
 	if wound_diff > 0.01:
-		base_mult *= lerpf(1.0, 0.78, wound_diff)
-	return base_mult
+		base_mult *= lerpf(1.0, 0.80, wound_diff)
+	return clampf(base_mult, 0.34, 1.20)
 
 
-## Factor de lentitud al atacar con un brazo (o pierna) muy golpeado o estando severamente herido.
+## Factor de lentitud al atacar con un brazo/pierna adolorido o con dolor general elevado.
 func get_limb_startup_multiplier(hand_socket: StringName = &"hand_r") -> float:
-	var wound_slow: float = lerpf(1.0, 1.18, get_wound_difficulty_factor())
+	var overall_p: float = get_overall_pain_ratio()
+	var global_slow: float = lerpf(1.0, 1.18, maxf(get_wound_difficulty_factor(), overall_p * 0.85))
 	if hand_socket == &"foot_l" or hand_socket == &"foot_r":
 		var leg_r: float = get_body_part_ratio(CombatEnums.BodyPart.LEGS)
-		return lerpf(1.26, 1.0, clampf(leg_r / 0.75, 0.0, 1.0)) * wound_slow
+		var leg_p: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
+		var leg_imp: float = maxf(clampf((0.78 - leg_r) / 0.78, 0.0, 1.0), leg_p)
+		return lerpf(1.0, 1.38, leg_imp) * global_slow
 	var arm_part: CombatEnums.BodyPart = CombatEnums.BodyPart.LEFT_ARM if hand_socket == &"hand_l" else CombatEnums.BodyPart.RIGHT_ARM
 	var arm_r: float = get_body_part_ratio(arm_part)
-	return lerpf(1.24, 1.0, clampf(arm_r / 0.75, 0.0, 1.0)) * wound_slow
+	var arm_p: float = get_body_part_pain_ratio(arm_part)
+	var arm_imp: float = maxf(clampf((0.78 - arm_r) / 0.78, 0.0, 1.0), arm_p)
+	return lerpf(1.0, 1.36, arm_imp) * global_slow
 
 
 func get_body_part_ratio(part: CombatEnums.BodyPart) -> float:
 	return clampf(float(body_integrity.get(part, 100.0)) / 100.0, 0.0, 1.0)
 
 
+func get_body_part_pain(part: CombatEnums.BodyPart) -> float:
+	return clampf(float(body_pain.get(part, 0.0)), 0.0, 100.0)
+
+
+func get_body_part_pain_ratio(part: CombatEnums.BodyPart) -> float:
+	return get_body_part_pain(part) / 100.0
+
+
+func get_body_part_pain_category(part: CombatEnums.BodyPart) -> CombatEnums.PainCategory:
+	return CombatEnums.pain_value_to_category(get_body_part_pain(part))
+
+
+func get_limb_pain_ratio(socket_name: StringName) -> float:
+	if socket_name == &"foot_l" or socket_name == &"foot_r":
+		return get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
+	if socket_name == &"hand_l":
+		return get_body_part_pain_ratio(CombatEnums.BodyPart.LEFT_ARM)
+	return get_body_part_pain_ratio(CombatEnums.BodyPart.RIGHT_ARM)
+
+
+func get_overall_pain_ratio() -> float:
+	var h: float = get_body_part_pain_ratio(CombatEnums.BodyPart.HEAD)
+	var t: float = get_body_part_pain_ratio(CombatEnums.BodyPart.TORSO)
+	var b: float = get_body_part_pain_ratio(CombatEnums.BodyPart.BACK)
+	var al: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEFT_ARM)
+	var ar: float = get_body_part_pain_ratio(CombatEnums.BodyPart.RIGHT_ARM)
+	var lg: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
+	var weighted: float = h * 0.22 + t * 0.22 + b * 0.14 + al * 0.12 + ar * 0.12 + lg * 0.18
+	var peak: float = maxf(maxf(h, maxf(t, b)), maxf(maxf(al, ar), lg))
+	return clampf(weighted * 0.65 + peak * 0.35, 0.0, 1.0)
+
+
+func get_pain_flank_bias() -> float:
+	return _pain_flank_bias
+
+
+## Snapshot estructurado de degradación de stats por dolor (compartido por jugador, NPCs y Jefes).
+func get_pain_stat_modifiers() -> Dictionary:
+	var overall: float = get_overall_pain_ratio()
+	var head_p: float = get_body_part_pain_ratio(CombatEnums.BodyPart.HEAD)
+	var chest_p: float = maxf(get_body_part_pain_ratio(CombatEnums.BodyPart.TORSO), get_body_part_pain_ratio(CombatEnums.BodyPart.BACK))
+	var arm_l_p: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEFT_ARM)
+	var arm_r_p: float = get_body_part_pain_ratio(CombatEnums.BodyPart.RIGHT_ARM)
+	var leg_p: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
+	return {
+		"overall_pain": overall,
+		"pain_category": CombatEnums.pain_value_to_category(overall * 100.0),
+		"head_pain": head_p,
+		"chest_pain": chest_p,
+		"arm_l_pain": arm_l_p,
+		"arm_r_pain": arm_r_p,
+		"leg_pain": leg_p,
+		"power_l": get_strike_power_multiplier(&"hand_l"),
+		"power_r": get_strike_power_multiplier(&"hand_r"),
+		"power_legs": get_strike_power_multiplier(&"foot_r"),
+		"speed_mult": get_leg_speed_multiplier(),
+		"reaction_mult": lerpf(1.0, 0.45, clampf(head_p * 0.72 + overall * 0.35, 0.0, 1.0)),
+		"stumble_risk": clampf((leg_p - 0.36) / 0.64, 0.0, 1.0),
+	}
+
+
 func get_leg_speed_multiplier() -> float:
 	var leg_r: float = get_body_part_ratio(CombatEnums.BodyPart.LEGS)
-	if leg_r >= 0.75:
-		return 1.0
-	return lerpf(0.56, 1.0, leg_r / 0.75)
+	var leg_p: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
+	var chest_p: float = maxf(get_body_part_pain_ratio(CombatEnums.BodyPart.TORSO), get_body_part_pain_ratio(CombatEnums.BodyPart.BACK))
+	var leg_impair: float = maxf(clampf((0.78 - leg_r) / 0.78, 0.0, 1.0), leg_p)
+	var mult: float = lerpf(1.0, 0.48, leg_impair)
+	if chest_p > 0.32:
+		mult *= lerpf(1.0, 0.84, clampf((chest_p - 0.32) / 0.68, 0.0, 1.0))
+	return clampf(mult, 0.44, 1.0)
 
 
 func _reset_body_integrity() -> void:
+	_pain_flank_bias = 0.0
+	_leg_stumble_cooldown = 0.0
+	_leg_instability_accum = 0.0
 	for p: CombatEnums.BodyPart in [
 		CombatEnums.BodyPart.HEAD,
 		CombatEnums.BodyPart.TORSO,
@@ -426,16 +530,151 @@ func _reset_body_integrity() -> void:
 		CombatEnums.BodyPart.LEGS,
 	]:
 		body_integrity[p] = 100.0
+		body_pain[p] = 0.0
 		body_part_damaged.emit(p, 100.0, 100.0, Vector3.ZERO)
+		pain_state_changed.emit(p, 0.0, CombatEnums.PainCategory.NONE, 0.0)
 
 
-func _damage_body_part(part: CombatEnums.BodyPart, amount: float, impact_pos: Vector3) -> void:
+func _damage_body_part(part: CombatEnums.BodyPart, amount: float, impact_pos: Vector3, side_bias: float = 0.0) -> void:
 	if amount <= 0.0:
 		return
 	var cur: float = float(body_integrity.get(part, 100.0))
 	var next_v: float = clampf(cur - amount, 0.0, 100.0)
 	body_integrity[part] = next_v
 	body_part_damaged.emit(part, next_v, 100.0, impact_pos)
+
+	# Pico de dolor agudo + base crónica proporcional al desgaste de esa zona roja
+	var already_red_mult: float = 1.0 + clampf((80.0 - cur) / 80.0, 0.0, 1.0) * 0.42
+	_add_part_pain(part, amount * 1.18 * already_red_mult)
+
+	# Si el golpe pega en un costado del torso/espalda, irradia dolor real al costado y al brazo de ese lado
+	if part in [CombatEnums.BodyPart.TORSO, CombatEnums.BodyPart.BACK] and absf(side_bias) >= 0.25:
+		var flank_arm: CombatEnums.BodyPart = CombatEnums.BodyPart.LEFT_ARM if side_bias < 0.0 else CombatEnums.BodyPart.RIGHT_ARM
+		_add_part_pain(flank_arm, amount * 0.52 * already_red_mult)
+		_pain_flank_bias = clampf(_pain_flank_bias + signf(side_bias) * 0.45, -1.0, 1.0)
+	elif part == CombatEnums.BodyPart.LEFT_ARM:
+		_pain_flank_bias = clampf(_pain_flank_bias - 0.35, -1.0, 1.0)
+	elif part == CombatEnums.BodyPart.RIGHT_ARM:
+		_pain_flank_bias = clampf(_pain_flank_bias + 0.35, -1.0, 1.0)
+
+
+func _add_part_pain(part: CombatEnums.BodyPart, amount: float) -> void:
+	if amount <= 0.0:
+		return
+	var cur_p: float = float(body_pain.get(part, 0.0))
+	var next_p: float = clampf(cur_p + amount, 0.0, 100.0)
+	body_pain[part] = next_p
+	var cat: CombatEnums.PainCategory = CombatEnums.pain_value_to_category(next_p)
+	pain_state_changed.emit(part, next_p, cat, get_overall_pain_ratio())
+
+
+func _tick_body_pain_and_stumble(delta: float) -> void:
+	if _leg_stumble_cooldown > 0.0:
+		_leg_stumble_cooldown = maxf(0.0, _leg_stumble_cooldown - delta)
+
+	# El dolor agudo baja gradualmente hacia el piso crónico de la zona lesionada (jamás desaparece si la zona está roja)
+	for p: CombatEnums.BodyPart in [
+		CombatEnums.BodyPart.HEAD,
+		CombatEnums.BodyPart.TORSO,
+		CombatEnums.BodyPart.BACK,
+		CombatEnums.BodyPart.LEFT_ARM,
+		CombatEnums.BodyPart.RIGHT_ARM,
+		CombatEnums.BodyPart.LEGS,
+	]:
+		var integ: float = float(body_integrity.get(p, 100.0))
+		var chronic_floor: float = clampf((100.0 - integ) * 0.80, 0.0, 92.0)
+		var cur_p: float = float(body_pain.get(p, 0.0))
+		if cur_p > chronic_floor + 0.05:
+			body_pain[p] = move_toward(cur_p, chronic_floor, 3.2 * delta)
+		elif cur_p < chronic_floor:
+			body_pain[p] = chronic_floor
+
+	var arm_diff: float = get_body_part_pain_ratio(CombatEnums.BodyPart.RIGHT_ARM) - get_body_part_pain_ratio(CombatEnums.BodyPart.LEFT_ARM)
+	_pain_flank_bias = move_toward(_pain_flank_bias, clampf(arm_diff * 1.4, -1.0, 1.0), 0.35 * delta)
+
+	# Factor real de tropiezo / fallo de rodilla si las piernas tienen dolor moderado-crítico al moverse rápido o girar brusco
+	if owner_body == null or not is_alive():
+		return
+	var leg_p: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
+	if leg_p < 0.42 or current_state in [
+		CombatEnums.CombatState.STUNNED,
+		CombatEnums.CombatState.KNOCKED_DOWN,
+		CombatEnums.CombatState.STRUCTURE_BROKEN,
+		CombatEnums.CombatState.TAKEDOWN_ATTACKER,
+		CombatEnums.CombatState.TAKEDOWN_VICTIM,
+		CombatEnums.CombatState.COUNTERING,
+		CombatEnums.CombatState.GRAPPLED_VICTIM,
+		CombatEnums.CombatState.VAULTING,
+		CombatEnums.CombatState.DEAD,
+	]:
+		_leg_instability_accum = maxf(0.0, _leg_instability_accum - delta * 1.6)
+		return
+
+	var vel_flat: Vector3 = Vector3(owner_body.velocity.x, 0.0, owner_body.velocity.z)
+	var spd: float = vel_flat.length()
+	if spd > 1.35:
+		var move_dir: Vector3 = vel_flat / spd
+		var sharp_pivot: float = 0.0
+		if _prev_planar_move_dir.length_squared() > 0.5:
+			sharp_pivot = clampf((0.65 - _prev_planar_move_dir.dot(move_dir)) * 2.2, 0.0, 1.5)
+		_prev_planar_move_dir = move_dir
+		var severity: float = clampf((leg_p - 0.38) / 0.62, 0.0, 1.0)
+		var speed_drive: float = clampf((spd - 1.25) / 2.2, 0.25, 1.8)
+		_leg_instability_accum += (0.36 * severity * speed_drive + sharp_pivot * severity * 0.95) * delta
+		if _leg_instability_accum >= 1.0 and _leg_stumble_cooldown <= 0.0:
+			_leg_instability_accum = 0.0
+			var stumble_chance: float = lerpf(0.32, 0.88, severity)
+			if randf() < stumble_chance:
+				trigger_leg_stumble(move_dir, leg_p >= 0.78)
+			else:
+				_leg_stumble_cooldown = 1.2
+	else:
+		_leg_instability_accum = maxf(0.0, _leg_instability_accum - delta * 0.85)
+
+
+## Dispara un tropiezo / fallo físico de pierna por dolor acumulado en las piernas (jugador o NPC).
+func trigger_leg_stumble(stumble_dir: Vector3, severe_buckle: bool = false) -> void:
+	if owner_body == null or not is_alive() or _leg_stumble_cooldown > 0.0:
+		return
+	var is_self_boss: bool = _is_node_boss(owner_body)
+	var is_npc: bool = (target_group == &"player")
+	_leg_stumble_cooldown = randf_range(3.2, 4.8) if not is_npc else randf_range(2.4, 3.8)
+	_leg_instability_accum = 0.0
+
+	var dir: Vector3 = Vector3(stumble_dir.x, 0.0, stumble_dir.z)
+	if dir.length_squared() < 0.01:
+		dir = _get_forward_dir()
+	else:
+		dir = dir.normalized()
+
+	_cancel_active_attack()
+	_combo_hits_landed = 0
+	var bal_loss: float = 20.0 if severe_buckle else 13.0
+	_set_structure(current_structure - bal_loss)
+	_knockback_velocity = dir * (3.2 if severe_buckle else 2.2)
+
+	if visual_root != null:
+		var anim: ProceduralStickmanAnimator = visual_root.get_node_or_null("StickmanAnimator") as ProceduralStickmanAnimator
+		if anim != null:
+			anim.play_env_interaction(&"pain_leg_stumble", 0.44 if severe_buckle else 0.36)
+
+	SoundManager.play_sfx_3d(&"footstep_wet", owner_body.global_position + Vector3(0.0, 0.15, 0.0), 1.5, 0.76, 80)
+	SoundManager.play_sfx_3d(&"pain_light", owner_body.global_position + Vector3(0.0, 1.50, 0.0), -0.5, 1.0, 220)
+
+	# Si un NPC normal tiene dolor crítico de piernas y poco equilibrio, se tropieza y cae a la lona
+	if is_npc and not is_self_boss and severe_buckle and current_structure <= max_structure * 0.36:
+		_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
+		_state_timer = knockdown_duration * 0.85
+		balance_lost.emit(CombatEnums.BalanceLossDirection.FORWARD, true)
+	else:
+		_set_state(CombatEnums.CombatState.STUNNED)
+		_stun_total_duration = (0.34 if not is_npc else 0.50) if not severe_buckle else (0.42 if not is_npc else 0.64)
+		if is_self_boss:
+			_stun_total_duration *= 0.65
+		_state_timer = _stun_total_duration
+
+	camera_impact_impulse.emit(0.32 if severe_buckle else 0.20)
+	leg_stumble_triggered.emit(dir, severe_buckle)
 
 
 ## Factor de potencia para contraataques `[ E ]`:
@@ -1402,6 +1641,19 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 				elif anim_s.contains("uppercut"):
 					score -= 0.75
 
+		# 2b. EVITACIÓN AUTOMÁTICA POR DOLOR DE BRAZO/COSTADO:
+		# Si le duele un brazo o costado (dolor moderado-crítico), la automatización de golpes ataca menos por ese lado
+		# y prioriza el brazo sano para proteger la zona herida.
+		var cand_limb_pain: float = get_limb_pain_ratio(cand.hitbox_socket)
+		var other_sock: StringName = &"hand_r" if cand_hand < 0 else &"hand_l"
+		var other_limb_pain: float = get_limb_pain_ratio(other_sock)
+		if cand_limb_pain >= 0.24:
+			score -= cand_limb_pain * 4.4
+			if other_limb_pain + 0.14 < cand_limb_pain:
+				score -= (cand_limb_pain - other_limb_pain) * 2.6
+		elif other_limb_pain >= 0.32 and cand_limb_pain + 0.14 < other_limb_pain:
+			score += (other_limb_pain - cand_limb_pain) * 2.4
+
 		# 3. ADECUACIÓN SITUACIONAL REAL (distancia, agachado, guardia rival, paredes y flancos)
 		if is_crouched:
 			if anim_s.contains("uppercut") or anim_s.contains("body_hook"):
@@ -2304,22 +2556,28 @@ func receive_hit(
 	if not was_blocked and final_hp_damage >= 6.0:
 		_recent_damage_timer = 1.85
 
-	# Daño localizado por zona anatómica del modelo 3D (desgasta resistencia de Cara, Torso, Espalda, Brazos o Piernas)
+	# Daño y DOLOR localizado por zona anatómica del modelo 3D (desgasta y adolora Cara, Torso/Costillas, Espalda, Brazos o Piernas)
 	var part_ratio_before: float = get_body_part_ratio(struck_part)
+	var hit_side_bias: float = 0.0
+	if visual_root != null and impact_world_pos != Vector3.ZERO:
+		var local_imp: Vector3 = visual_root.global_transform.basis.inverse() * (impact_world_pos - owner_body.global_position)
+		hit_side_bias = clampf(local_imp.x * 3.0, -1.0, 1.0)
+	elif attack_data.attack_direction == CombatEnums.AttackDirection.LEFT:
+		hit_side_bias = 0.75 # Un golpe desde la izq del atacante pega en el costado derecho del defensor
+	elif attack_data.attack_direction == CombatEnums.AttackDirection.RIGHT:
+		hit_side_bias = -0.75
+
 	if was_blocked:
-		# Bloquear absorbe el impacto en los antebrazos y los desgasta progresivamente
+		# Bloquear absorbe el impacto en los antebrazos y los desgasta/adolora progresivamente
 		var arm_block_wear: float = clampf(final_structure_damage * 0.34 + final_hp_damage * 0.85, 5.0, 13.0)
-		_damage_body_part(CombatEnums.BodyPart.LEFT_ARM, arm_block_wear, impact_world_pos)
-		_damage_body_part(CombatEnums.BodyPart.RIGHT_ARM, arm_block_wear, impact_world_pos)
+		_damage_body_part(CombatEnums.BodyPart.LEFT_ARM, arm_block_wear, impact_world_pos, -0.5)
+		_damage_body_part(CombatEnums.BodyPart.RIGHT_ARM, arm_block_wear, impact_world_pos, 0.5)
 	else:
 		var part_wear: float = clampf(final_hp_damage * 1.65 + final_structure_damage * 0.42, 8.0, 42.0)
-		_damage_body_part(struck_part, part_wear, impact_world_pos)
-		# Efectos reales acumulados al debilitar una zona específica del cuerpo:
-		# - CABEZA: cada golpe adicional en una cabeza ya lastimada hace mucho más daño, equilibrio y aturdimiento
-		# - TORSO / ESPALDA: zona abdominal/costillas muy sensible -> más daño HP y te saca el aire (drena estamina)
-		# - PIERNAS: desestabiliza fuerte el equilibrio y te hace cojear/caminar más lento
-		# - BRAZOS: desgasta tu capacidad de golpeo (pegas más suave) y cuesta más bloquear
-		var weakness: float = clampf((0.75 - part_ratio_before) / 0.75, 0.0, 1.0)
+		_damage_body_part(struck_part, part_wear, impact_world_pos, hit_side_bias)
+		# Efectos reales acumulados al debilitar/adolorar una zona específica del cuerpo:
+		var part_pain_now: float = get_body_part_pain_ratio(struck_part)
+		var weakness: float = maxf(clampf((0.75 - part_ratio_before) / 0.75, 0.0, 1.0), part_pain_now * 0.85)
 		match struck_part:
 			CombatEnums.BodyPart.HEAD:
 				final_hp_damage *= (1.0 + weakness * 0.65)
@@ -2327,17 +2585,20 @@ func receive_hit(
 			CombatEnums.BodyPart.TORSO:
 				drain_stamina(8.0 + weakness * 16.0)
 				final_hp_damage *= (1.0 + weakness * 0.55)
-				final_structure_damage *= (1.0 + weakness * 0.35)
+				final_structure_damage *= (1.0 + weakness * 0.38)
 			CombatEnums.BodyPart.BACK:
 				drain_stamina(6.0 + weakness * 12.0)
 				final_hp_damage *= (1.15 + weakness * 0.60)
 				final_structure_damage *= (1.30 + weakness * 0.65)
 			CombatEnums.BodyPart.LEFT_ARM, CombatEnums.BodyPart.RIGHT_ARM:
 				final_hp_damage *= (1.0 + weakness * 0.24)
-				final_structure_damage *= (1.0 + weakness * 0.20)
+				final_structure_damage *= (1.0 + weakness * 0.22)
 			CombatEnums.BodyPart.LEGS:
 				final_hp_damage *= (1.0 + weakness * 0.32)
 				final_structure_damage *= (1.15 + weakness * 0.55)
+				# Golpe directo a piernas ya adoloridas -> puede hacer tropezar / doblar la rodilla al instante
+				if part_pain_now >= 0.54 and _leg_stumble_cooldown <= 0.0 and randf() < lerpf(0.30, 0.72, (part_pain_now - 0.54) / 0.46):
+					_leg_instability_accum = 1.05
 
 	_set_hp(current_hp - final_hp_damage)
 	_set_structure(current_structure - final_structure_damage)
@@ -2429,6 +2690,11 @@ func receive_hit(
 		if redir_v is Vector3 and (redir_v as Vector3).length_squared() > 0.01:
 			var env_d: Vector3 = (redir_v as Vector3).normalized()
 			world_stumble_dir = world_stumble_dir.lerp(env_d, 0.72).normalized()
+
+	# Si duele el pecho/torso, cada golpe al pecho o cuerpo te echa notablemente más hacia atrás y encorvado
+	var chest_pain_kb: float = get_body_part_pain_ratio(CombatEnums.BodyPart.TORSO)
+	if not was_blocked and struck_part in [CombatEnums.BodyPart.TORSO, CombatEnums.BodyPart.BACK] and chest_pain_kb > 0.22:
+		kb_force *= (1.0 + chest_pain_kb * 0.32)
 
 	_knockback_velocity = world_stumble_dir * kb_force
 	_wall_slam_checked = false

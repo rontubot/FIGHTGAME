@@ -84,6 +84,7 @@ func _ready() -> void:
 	if combat_component != null:
 		combat_component.camera_impact_impulse.connect(_on_camera_impact_impulse)
 		combat_component.counter_slowmo_triggered.connect(_on_counter_slowmo_triggered)
+		combat_component.leg_stumble_triggered.connect(_on_player_leg_stumble)
 	if env_component != null:
 		env_component.obstacle_bumped.connect(_on_obstacle_bumped)
 
@@ -719,6 +720,15 @@ func _on_obstacle_bumped(_obstacle: Node3D, _bump_dir: Vector3, obstacle_shatter
 	_camera_shake = maxf(_camera_shake, 0.085 if obstacle_shattered else 0.048)
 
 
+func _on_player_leg_stumble(_stumble_dir: Vector3, severe_buckle: bool) -> void:
+	is_sprinting = false
+	_combat_dash_timer = 0.0
+	if stickman_animator != null:
+		stickman_animator.set_sprinting(false)
+		stickman_animator.set_combat_dash_pose(false, Vector2.ZERO, 0.0)
+	_camera_shake = maxf(_camera_shake, 0.095 if severe_buckle else 0.055)
+
+
 ## Gestiona colisiones físicas en vivo al correr o hacer dodge contra cajas, mesas y props sueltos:
 ## - Si haces dodge [Shift] hacia una caja alcanzándola en movimiento -> salta/rueda/da la vuelta automáticamente sobre ella;
 ##   si el otro lado está bloqueado -> choque físico real que sacude/desliza el objeto.
@@ -802,6 +812,7 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 	var hp_r: float = clampf(combat_component.current_hp / maxf(1.0, combat_component.max_hp), 0.0, 1.0)
 	var head_r: float = combat_component.get_body_part_ratio(CombatEnums.BodyPart.HEAD)
 	var torso_r: float = combat_component.get_body_part_ratio(CombatEnums.BodyPart.TORSO)
+	var overall_pain: float = combat_component.get_overall_pain_ratio()
 	var stam_r: float = combat_component.get_stamina_ratio()
 
 	var target_sev: float = 0.0
@@ -809,6 +820,8 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 		# Escala de forma marcada cuando baja de 60% HP y muy intensa por debajo de 38% HP
 		var lin: float = clampf((0.60 - hp_r) / 0.60, 0.0, 1.0)
 		target_sev = pow(lin, 0.82)
+	if overall_pain >= 0.32:
+		target_sev = maxf(target_sev, clampf((overall_pain - 0.32) / 0.68, 0.0, 1.0) * 0.78)
 	if head_r < 0.65:
 		target_sev = maxf(target_sev, clampf((0.65 - head_r) / 0.65, 0.0, 1.0) * 0.88)
 	if torso_r < 0.55:

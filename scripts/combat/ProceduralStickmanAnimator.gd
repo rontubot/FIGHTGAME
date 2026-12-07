@@ -167,6 +167,14 @@ var _part_integrity: Dictionary = {
 	CombatEnums.BodyPart.RIGHT_ARM: 1.0,
 	CombatEnums.BodyPart.LEGS: 1.0,
 }
+var _part_pain: Dictionary = {
+	CombatEnums.BodyPart.HEAD: 0.0,
+	CombatEnums.BodyPart.TORSO: 0.0,
+	CombatEnums.BodyPart.BACK: 0.0,
+	CombatEnums.BodyPart.LEFT_ARM: 0.0,
+	CombatEnums.BodyPart.RIGHT_ARM: 0.0,
+	CombatEnums.BodyPart.LEGS: 0.0,
+}
 
 ## Cross-fade continuo entre estados, curvas de esquive, retroceso de contacto, desvío de parry y mirada al rival
 var _state_blend_from: Dictionary = {}
@@ -640,11 +648,15 @@ func set_body_part_integrity(part: CombatEnums.BodyPart, ratio: float) -> void:
 	_part_integrity[part] = clampf(ratio, 0.0, 1.0)
 
 
+func set_body_part_pain(part: CombatEnums.BodyPart, pain_ratio: float) -> void:
+	_part_pain[part] = clampf(pain_ratio, 0.0, 1.0)
+
+
 func _get_part_hurt(part: CombatEnums.BodyPart, threshold: float = 0.72) -> float:
 	var r: float = float(_part_integrity.get(part, 1.0))
-	if r >= threshold:
-		return 0.0
-	return clampf((threshold - r) / maxf(0.05, threshold), 0.0, 1.0)
+	var integ_hurt: float = clampf((threshold - r) / maxf(0.05, threshold), 0.0, 1.0) if r < threshold else 0.0
+	var pain_r: float = clampf((float(_part_pain.get(part, 0.0)) - 0.16) / 0.84, 0.0, 1.0)
+	return maxf(integ_hurt, pain_r)
 
 
 func set_counter_choreography(style: CombatEnums.CounterStyle, phase: int) -> void:
@@ -971,6 +983,10 @@ func _compute_target_pose(move_ratio: float, delta: float) -> Dictionary:
 			return _pose_wall_slammed()
 
 		CombatEnums.CombatState.STUNNED:
+			if _env_action_type == &"pain_leg_stumble":
+				var st_pose: Dictionary = _pose_env_interaction(base_pose, _env_action_type, clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0))
+				_apply_vital_condition_overlay(st_pose)
+				return st_pose
 			return _pose_hit_stun_grounded(move_ratio)
 
 		CombatEnums.CombatState.COUNTERING:
@@ -1301,6 +1317,28 @@ func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: fl
 			p["knee_l"] = Vector3(-56.0 * hit_w - 22.0, 0.0, 0.0)
 			p["hip_r"] = Vector3(24.0 * hit_w - 8.0, -6.0, 8.0)
 			p["knee_r"] = Vector3(-48.0 * hit_w - 18.0, 0.0, 0.0)
+			return p
+
+		&"pain_leg_stumble":
+			# Tropiezo / fallo físico de rodilla por dolor severo en piernas: la rodilla cede, cae el peso al frente
+			# y ambos brazos se abren instintivamente para recuperar el equilibrio sin caerse.
+			var buck_w: float = sin(clampf(u, 0.0, 1.0) * PI)
+			var drop_w: float = smoothstep(0.0, 0.38, u) * (1.0 - smoothstep(0.42, 1.0, u))
+			p["pelvis_pos"] = Vector3(0.10 * buck_w, lerpf(0.86, 0.54, drop_w), -0.14 * buck_w)
+			p["pelvis"] = Vector3(-16.0 * drop_w, -18.0 * buck_w, -16.0 * buck_w)
+			p["waist"] = Vector3(-28.0 * drop_w, 12.0 * buck_w, -10.0 * buck_w)
+			p["chest"] = Vector3(-22.0 * drop_w, 14.0 * buck_w, -8.0 * buck_w)
+			p["head"] = Vector3(14.0 * drop_w, -12.0 * buck_w, 10.0 * buck_w)
+			p["shoulder_l"] = Vector3(42.0, 16.0, -48.0 * buck_w)
+			p["elbow_l"] = Vector3(lerpf(82.0, 34.0, buck_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(34.0, -14.0, 52.0 * buck_w)
+			p["elbow_r"] = Vector3(lerpf(82.0, 28.0, buck_w), 0.0, 0.0)
+			p["hip_l"] = Vector3(lerpf(22.0, 74.0, drop_w), 10.0, -14.0)
+			p["knee_l"] = Vector3(lerpf(-26.0, -108.0, drop_w), 0.0, 0.0)
+			p["ankle_l"] = Vector3(24.0 * drop_w, 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(-8.0, 42.0, drop_w), -12.0, 16.0)
+			p["knee_r"] = Vector3(lerpf(-20.0, -76.0, drop_w), 0.0, 0.0)
+			p["ankle_r"] = Vector3(18.0 * drop_w, 0.0, 0.0)
 			return p
 	return p
 
@@ -2469,31 +2507,51 @@ func _apply_vital_condition_overlay(p: Dictionary) -> void:
 		p["neck"] = (p["neck"] as Vector3) + Vector3(-5.0 * head_hurt, dizzy_yaw * 0.45, dizzy_roll * 0.45)
 		p["head"] = (p["head"] as Vector3) + Vector3(-8.0 * head_hurt, dizzy_yaw * 0.55, dizzy_roll * 0.55)
 
-	# 2. DAÑO EN TORSO / ESPALDA -> encorvamiento protector sobre costillas y respiración pesada
-	var body_hurt: float = maxf(_get_part_hurt(CombatEnums.BodyPart.TORSO, 0.72), _get_part_hurt(CombatEnums.BodyPart.BACK, 0.72))
+	# 2. DOLOR EN PECHO / TORSO / COSTILLAS -> se encorva hacia adelante protegiendo el pecho y retrocede la cadera
+	var torso_hurt: float = _get_part_hurt(CombatEnums.BodyPart.TORSO, 0.76)
+	var back_hurt: float = _get_part_hurt(CombatEnums.BodyPart.BACK, 0.76)
+	var body_hurt: float = maxf(torso_hurt, back_hurt)
 	if body_hurt > 0.02:
-		var gasp: float = sin(_time * (4.2 + body_hurt * 2.4)) * body_hurt
-		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.038 * body_hurt + gasp * 0.008, -0.022 * body_hurt)
-		p["waist"] = (p["waist"] as Vector3) + Vector3(-14.5 * body_hurt, 0.0, 3.5 * body_hurt)
-		p["chest"] = (p["chest"] as Vector3) + Vector3(-12.5 * body_hurt + gasp * 4.2, 0.0, 2.5 * body_hurt)
-		p["neck"] = (p["neck"] as Vector3) + Vector3(6.0 * body_hurt, 0.0, 0.0)
+		var gasp: float = sin(_time * (4.6 + body_hurt * 2.6)) * body_hurt
+		var wince_tremor: float = sin(_time * 16.5) * 1.4 * body_hurt * body_hurt
+		# Al dolerle el pecho, echa el peso/cadera atrás (+Z) mientras se encorva y cierra hombros sobre las costillas
+		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.055 * body_hurt + gasp * 0.010, 0.072 * torso_hurt - 0.020 * back_hurt)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(-23.0 * body_hurt + wince_tremor, 0.0, 4.5 * body_hurt)
+		p["chest"] = (p["chest"] as Vector3) + Vector3(-19.0 * body_hurt + gasp * 5.0, 0.0, 3.5 * body_hurt)
+		p["clavicle_l"] = (p["clavicle_l"] as Vector3) + Vector3(0.0, 10.0 * body_hurt, 4.0 * body_hurt)
+		p["clavicle_r"] = (p["clavicle_r"] as Vector3) + Vector3(0.0, -10.0 * body_hurt, -4.0 * body_hurt)
+		p["neck"] = (p["neck"] as Vector3) + Vector3(11.0 * body_hurt, 0.0, 0.0)
 
-	# 3. DAÑO EN BRAZO IZQUIERDO / DERECHO -> el brazo herido cae más bajo y pesado en guardia y al caminar
-	var arm_l_hurt: float = _get_part_hurt(CombatEnums.BodyPart.LEFT_ARM, 0.72)
+	# 3. DOLOR EN BRAZO / COSTADO IZQUIERDO O DERECHO -> protege el costado adolorido, hombro caído y guardia debilitada
+	var arm_l_hurt: float = _get_part_hurt(CombatEnums.BodyPart.LEFT_ARM, 0.76)
 	if arm_l_hurt > 0.02:
-		p["clavicle_l"] = (p["clavicle_l"] as Vector3) + Vector3(-3.0 * arm_l_hurt, 0.0, 7.5 * arm_l_hurt)
-		p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3(-19.0 * arm_l_hurt, -4.0 * arm_l_hurt, -7.0 * arm_l_hurt)
-		var el_l: Vector3 = (p["elbow_l"] as Vector3) + Vector3(-22.0 * arm_l_hurt, 0.0, 0.0)
+		var trem_l: float = sin(_time * 19.0) * 1.8 * arm_l_hurt * arm_l_hurt
+		p["waist"] = (p["waist"] as Vector3) + Vector3(0.0, 4.0 * arm_l_hurt, -7.5 * arm_l_hurt)
+		p["clavicle_l"] = (p["clavicle_l"] as Vector3) + Vector3(-4.0 * arm_l_hurt, 6.0 * arm_l_hurt, 10.5 * arm_l_hurt)
+		p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3(-24.0 * arm_l_hurt + trem_l, -8.0 * arm_l_hurt, -10.0 * arm_l_hurt)
+		var el_l: Vector3 = (p["elbow_l"] as Vector3) + Vector3(-24.0 * arm_l_hurt, 0.0, 0.0)
 		el_l.x = maxf(10.0, el_l.x)
 		p["elbow_l"] = el_l
 
-	var arm_r_hurt: float = _get_part_hurt(CombatEnums.BodyPart.RIGHT_ARM, 0.72)
+	var arm_r_hurt: float = _get_part_hurt(CombatEnums.BodyPart.RIGHT_ARM, 0.76)
 	if arm_r_hurt > 0.02:
-		p["clavicle_r"] = (p["clavicle_r"] as Vector3) + Vector3(-3.0 * arm_r_hurt, 0.0, -7.5 * arm_r_hurt)
-		p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(-19.0 * arm_r_hurt, 4.0 * arm_r_hurt, 7.0 * arm_r_hurt)
-		var el_r: Vector3 = (p["elbow_r"] as Vector3) + Vector3(-22.0 * arm_r_hurt, 0.0, 0.0)
+		var trem_r: float = cos(_time * 18.5) * 1.8 * arm_r_hurt * arm_r_hurt
+		p["waist"] = (p["waist"] as Vector3) + Vector3(0.0, -4.0 * arm_r_hurt, 7.5 * arm_r_hurt)
+		p["clavicle_r"] = (p["clavicle_r"] as Vector3) + Vector3(-4.0 * arm_r_hurt, -6.0 * arm_r_hurt, -10.5 * arm_r_hurt)
+		p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(-24.0 * arm_r_hurt + trem_r, 8.0 * arm_r_hurt, 10.0 * arm_r_hurt)
+		var el_r: Vector3 = (p["elbow_r"] as Vector3) + Vector3(-24.0 * arm_r_hurt, 0.0, 0.0)
 		el_r.x = maxf(10.0, el_r.x)
 		p["elbow_r"] = el_r
+
+	# 4. DOLOR EN PIERNAS -> cojera asimétrica visible al caminar/moverse y rodilla temblorosa/cargada
+	var leg_hurt: float = _get_part_hurt(CombatEnums.BodyPart.LEGS, 0.76)
+	if leg_hurt > 0.04:
+		var spd_limp: float = clampf(Vector2(_smoothed_local_vel.x, _smoothed_local_vel.z).length() / 2.2, 0.15, 1.0)
+		var limp_wave: float = maxf(0.0, sin(_step_phase)) * leg_hurt * spd_limp
+		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.045 * limp_wave, -0.042 * leg_hurt - 0.045 * limp_wave, 0.0)
+		p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(-4.0 * leg_hurt, 0.0, -8.5 * limp_wave - 3.0 * leg_hurt)
+		p["hip_r"] = (p["hip_r"] as Vector3) + Vector3(8.0 * leg_hurt + 10.0 * limp_wave, 0.0, 0.0)
+		p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-14.0 * leg_hurt - 16.0 * limp_wave, 0.0, 0.0)
 
 
 ## Coreografía fluida en 3 FASES de Llave de Brazo / Contraataque:

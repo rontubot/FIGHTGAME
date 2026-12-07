@@ -82,6 +82,7 @@ func _ready() -> void:
 			_player.combat_component.structure_changed.connect(_on_structure_changed)
 			_player.combat_component.balance_lost.connect(_on_player_balance_lost)
 			_player.combat_component.body_part_damaged.connect(_on_player_body_part_damaged)
+			_player.combat_component.pain_state_changed.connect(_on_player_pain_state_changed)
 			_player.combat_component.parry_executed.connect(_on_player_parry_executed)
 			_player.combat_component.critical_recovery_evade.connect(_on_player_critical_recovery_evade)
 			_player.combat_component.hit_received.connect(_on_player_hit_received_blur)
@@ -710,6 +711,15 @@ func _on_player_body_part_damaged(part: CombatEnums.BodyPart, integrity: float, 
 		trigger_impact_vision_blur(lerpf(0.42, 0.98, head_sev), lerpf(0.010, 0.022, head_sev), lerpf(0.55, 0.88, head_sev))
 	if is_hit:
 		_show_feedback("IMPACTO %s (%d%%)" % [CombatEnums.body_part_to_label(part), int(round(ratio * 100.0))], Color(1.0, 0.66, 0.34, 1.0), 0.95)
+
+
+func _on_player_pain_state_changed(part: CombatEnums.BodyPart, pain_value: float, _category: CombatEnums.PainCategory, _overall_pain: float) -> void:
+	if _diamond == null or _player == null or _player.combat_component == null:
+		return
+	var integ_r: float = _player.combat_component.get_body_part_ratio(part)
+	var pain_r: float = clampf(pain_value / 100.0, 0.0, 1.0)
+	var display_r: float = minf(integ_r, clampf(1.0 - pain_r * 0.88, 0.0, 1.0))
+	_diamond.set_body_part_integrity(part, display_r, pain_value >= 24.0)
 
 
 func _on_player_parry_executed(_attacker: Node3D, _attack_data: AttackData) -> void:

@@ -119,6 +119,7 @@ func _initialize_components() -> void:
 		combat_component.structure_changed.connect(_on_vitals_updated)
 		combat_component.damage_status_changed.connect(_on_damage_status_changed)
 		combat_component.body_part_damaged.connect(_on_body_part_damaged_visual)
+		combat_component.pain_state_changed.connect(_on_pain_state_changed_visual)
 		combat_component.attack_started.connect(_on_attack_started)
 		combat_component.attack_phase_changed.connect(_on_attack_phase_changed)
 		combat_component.attack_landed.connect(_on_attack_landed)
@@ -469,6 +470,11 @@ func _on_attack_phase_changed(attack_data: AttackData, phase: CombatEnums.Combat
 func _on_body_part_damaged_visual(part: CombatEnums.BodyPart, integrity: float, max_integrity: float, _impact_pos: Vector3) -> void:
 	if stickman_animator != null:
 		stickman_animator.set_body_part_integrity(part, integrity / maxf(1.0, max_integrity))
+
+
+func _on_pain_state_changed_visual(part: CombatEnums.BodyPart, pain_value: float, _category: CombatEnums.PainCategory, _overall_pain: float) -> void:
+	if stickman_animator != null:
+		stickman_animator.set_body_part_pain(part, pain_value / 100.0)
 
 
 func _on_attack_landed(_target: Node3D, attack_data: AttackData, was_blocked: bool) -> void:
