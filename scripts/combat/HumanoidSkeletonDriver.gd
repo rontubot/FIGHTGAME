@@ -214,6 +214,8 @@ func _process(delta: float) -> void:
 			if prev_q.dot(target_q) < 0.0:
 				target_q = -target_q
 			var slerp_rate: float = float(link.get("slerp_rate", 26.0))
+			if _stickman.is_parkour_airborne():
+				slerp_rate = maxf(slerp_rate, 46.0)
 			var alpha: float = 1.0 - exp(-slerp_rate * dt)
 			applied_q = prev_q.slerp(target_q, alpha).normalized()
 		_smoothed_bone_rot[bone_idx] = applied_q

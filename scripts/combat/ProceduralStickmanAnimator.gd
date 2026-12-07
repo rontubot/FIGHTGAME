@@ -930,8 +930,15 @@ func _process(delta: float) -> void:
 	if _env_action_type != &"":
 		_env_action_elapsed += dt
 		if _env_action_elapsed >= _env_action_duration:
+			var ended_env: StringName = _env_action_type
 			_env_action_type = &""
-			_begin_state_crossfade(0.11)
+			# Normalizar rotación de pelvis tras volteretas 360° para que el resorte no rebote hacia atrás al aterrizar
+			if ended_env in [&"parkour_combat_roll", &"parkour_back_vault"] and pelvis != null:
+				pelvis.rotation.x = wrapf(pelvis.rotation.x, -PI, PI)
+				if _springs.has(&"pelvis"):
+					var pe: Dictionary = _springs[&"pelvis"] as Dictionary
+					pe["vel"] = (pe["vel"] as Vector3) * 0.25
+			_begin_state_crossfade(0.10)
 	var target_pose: Dictionary = _compute_target_pose(move_ratio, dt)
 	if is_upright_grounded() and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING]:
 		_apply_expressive_kinetic_overlay(target_pose, move_ratio)
@@ -1165,6 +1172,13 @@ func _compute_target_pose(move_ratio: float, delta: float) -> Dictionary:
 
 		CombatEnums.CombatState.PLANTED_SLIP:
 			return _pose_planted_head_movement(_planted_lean)
+
+		CombatEnums.CombatState.VAULTING:
+			var vault_act: StringName = _env_action_type if is_parkour_airborne() else &"parkour_kong_vault"
+			var vault_u: float = clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0)
+			var vault_pose: Dictionary = _pose_env_interaction(base_pose, vault_act, vault_u)
+			_apply_vital_condition_overlay(vault_pose)
+			return vault_pose
 
 		CombatEnums.CombatState.DODGING:
 			if is_parkour_airborne() or _env_action_type == &"env_obstacle_bump":
@@ -4445,7 +4459,9 @@ func _integrate_spring_physics(target_pose: Dictionary, dt: float) -> void:
 	pelvis.position.y = maxf(0.11, pelvis.position.y)
 
 	var stiffness_scale: float = 1.0
-	if _combat_state == CombatEnums.CombatState.ACTIVE or _combat_state == CombatEnums.CombatState.COUNTERING:
+	if _combat_state == CombatEnums.CombatState.VAULTING or is_parkour_airborne():
+		stiffness_scale = 1.75
+	elif _combat_state == CombatEnums.CombatState.ACTIVE or _combat_state == CombatEnums.CombatState.COUNTERING:
 		stiffness_scale = 1.24
 	elif _combat_state == CombatEnums.CombatState.DODGING:
 		stiffness_scale = 1.15
@@ -4472,7 +4488,7 @@ func _integrate_spring_physics(target_pose: Dictionary, dt: float) -> void:
 
 		var accel: Vector3 = (target_rad - node.rotation) * k - vel * c
 		vel += accel * dt
-		var max_ang_vel: float = 30.0
+		var max_ang_vel: float = 48.0 if (_combat_state == CombatEnums.CombatState.VAULTING or is_parkour_airborne()) else 30.0
 		if vel.length_squared() > max_ang_vel * max_ang_vel:
 			vel = vel.normalized() * max_ang_vel
 		node.rotation += vel * dt

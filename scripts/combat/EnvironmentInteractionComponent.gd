@@ -108,8 +108,8 @@ func consume_weapon_durability(amount: int = 1) -> bool:
 
 ## Evalúa automáticamente la mejor interacción contextual al pulsar Interact (`E`):
 ## Prioridad: 1) Lanzar enemigo aturdido por `env_ledge`, 2) Recoger `env_weapon`,
-## 3) Patear/Arrojar `env_throwable`, 4) Hacer Vault sobre `env_low_obstacle`.
-func try_contextual_interact(preferred_target: Node3D, preferred_move_dir: Vector3 = Vector3.ZERO) -> StringName:
+## 3) Patear/Arrojar `env_throwable`. (El parkour sobre cajas/mesas se ejecuta SOLO con `[Shift]`).
+func try_contextual_interact(preferred_target: Node3D, _preferred_move_dir: Vector3 = Vector3.ZERO) -> StringName:
 	if owner_body == null or is_vaulting or is_interacting_env:
 		return &""
 
@@ -121,9 +121,6 @@ func try_contextual_interact(preferred_target: Node3D, preferred_move_dir: Vecto
 
 	if try_use_nearest_throwable(preferred_target):
 		return GROUP_THROWABLE
-
-	if try_vault_low_obstacle(preferred_move_dir, false, false):
-		return GROUP_LOW_OBSTACLE
 
 	return &""
 
@@ -546,11 +543,11 @@ func try_parkour_vault(preferred_world_dir: Vector3 = Vector3.ZERO, from_dodge: 
 	else:
 		search_dir = search_dir.normalized()
 
-	var probe_dist: float = 1.58 if from_dodge else vault_check_distance + 0.15
+	var probe_dist: float = 1.68 if from_dodge else vault_check_distance + 0.15
 	var hit_info: Dictionary = detect_obstacle_in_direction(search_dir, probe_dist)
-	# Si pulsó [E] quieto pero tiene una caja justo pegada detrás de la espalda, permitir montarse y dar la vuelta atrás!
-	if not bool(hit_info.get("found", false)) and not from_dodge and preferred_world_dir.length_squared() < 0.01:
-		var back_hit: Dictionary = detect_obstacle_in_direction(-fwd, 1.22)
+	# Si pulsó [Shift] sin moverse y tiene una caja pegada detrás de la espalda, permitir montarse y dar la vuelta atrás!
+	if not bool(hit_info.get("found", false)) and preferred_world_dir.length_squared() < 0.01:
+		var back_hit: Dictionary = detect_obstacle_in_direction(-fwd, 1.30)
 		if bool(back_hit.get("found", false)):
 			hit_info = back_hit
 			search_dir = -fwd
@@ -575,45 +572,52 @@ func try_parkour_vault(preferred_world_dir: Vector3 = Vector3.ZERO, from_dodge: 
 	if rel_top_h < 0.25 or rel_top_h > 1.38:
 		return {"vaulted": false, "blocked": true, "obstacle": obstacle, "dir": vault_dir}
 
-	# Calcular anchura real del obstáculo proyectada sobre `vault_dir` (respetando rotación del objeto)
+	# Elegir estilo de Parkour fluido ANTES de calcular la curva para ajustar el roce exacto con la caja (cero "volar" alto)
 	var local_vdir: Vector3 = obstacle.global_transform.basis.inverse() * vault_dir
 	var half_span: float = (
 		absf(local_vdir.x) * obs_size.x * 0.5
 		+ absf(local_vdir.z) * obs_size.z * 0.5
 	)
-	var to_center: Vector3 = obstacle.global_position - owner_body.global_position
-	to_center.y = 0.0
-	var dist_to_center: float = maxf(0.35, to_center.dot(vault_dir))
-	var far_travel: float = clampf(dist_to_center + half_span + 0.58, 1.55, 3.05)
-
-	var start_pos: Vector3 = owner_body.global_position
-	var apex_pos: Vector3 = start_pos + vault_dir * (dist_to_center * 0.92) + Vector3(0.0, maxf(0.65, rel_top_h + 0.14), 0.0)
-	var end_pos: Vector3 = start_pos + vault_dir * far_travel
-
-	# Verificar físicamente que el aterrizaje esté despejado y tenga suelo debajo
-	var landing_check: Dictionary = _validate_vault_landing(obstacle, apex_pos, end_pos, start_pos.y)
-	if not bool(landing_check.get("valid", false)):
-		return {"vaulted": false, "blocked": true, "obstacle": obstacle, "dir": vault_dir}
-	end_pos.y = float(landing_check.get("ground_y", start_pos.y))
-
-	# Elegir estilo de Parkour fluido según orientación, velocidad, dodge y variedad orgánica
 	var facing_dot: float = fwd.dot(vault_dir)
 	var side_dot: float = right_dir.dot(vault_dir)
 	var planar_speed: float = Vector2(owner_body.velocity.x, owner_body.velocity.z).length()
 	var style: StringName = _choose_parkour_style(facing_dot, side_dot, planar_speed, half_span * 2.0, from_dodge, is_sprinting_in)
 
-	var duration: float = 0.40
+	var to_center: Vector3 = obstacle.global_position - owner_body.global_position
+	to_center.y = 0.0
+	var dist_to_center: float = maxf(0.35, to_center.dot(vault_dir))
+	var far_travel: float = clampf(dist_to_center + half_span + 0.56, 1.55, 3.00)
+
+	# Altura pegada a la superficie de la caja (los pies/manos/cadera apoyan y rozan la tapa sin levitar arriba)
+	var apex_h: float = maxf(0.34, rel_top_h - 0.08)
+	var duration: float = 0.42
 	match style:
 		&"parkour_speed_vault_l", &"parkour_speed_vault_r":
-			duration = 0.36
+			apex_h = maxf(0.34, rel_top_h - 0.08)
+			duration = 0.38
 		&"parkour_kong_vault":
-			duration = 0.42
+			apex_h = maxf(0.38, rel_top_h - 0.04)
+			duration = 0.43
 		&"parkour_combat_roll":
-			duration = 0.48
+			apex_h = maxf(0.30, rel_top_h - 0.14)
+			duration = 0.50
 		&"parkour_side_slide_l", &"parkour_side_slide_r":
+			apex_h = maxf(0.26, rel_top_h - 0.18)
 			duration = 0.40
 		&"parkour_back_vault":
-			duration = 0.50
+			apex_h = maxf(0.32, rel_top_h - 0.12)
+			duration = 0.52
+
+	var start_pos: Vector3 = owner_body.global_position
+	# El vértice de Bézier cuadrática (2x altura efectiva al punto medio) se calibra para que el cuerpo roce la tapa real
+	var apex_pos: Vector3 = start_pos + vault_dir * (dist_to_center * 0.94) + Vector3(0.0, apex_h * 1.45, 0.0)
+	var end_pos: Vector3 = start_pos + vault_dir * far_travel
+
+	# Verificar físicamente que el aterrizaje esté despejado y tenga suelo debajo
+	var landing_check: Dictionary = _validate_vault_landing(obstacle, start_pos + vault_dir * dist_to_center + Vector3(0.0, rel_top_h + 0.25, 0.0), end_pos, start_pos.y)
+	if not bool(landing_check.get("valid", false)):
+		return {"vaulted": false, "blocked": true, "obstacle": obstacle, "dir": vault_dir}
+	end_pos.y = float(landing_check.get("ground_y", start_pos.y))
 
 	is_vaulting = true
 	active_vault_style = style
@@ -669,11 +673,16 @@ func _choose_parkour_style(
 	if absf(side_dot) > 0.52:
 		return &"parkour_side_slide_r" if side_dot > 0.0 else &"parkour_side_slide_l"
 
-	# 3. ESQUIVE FRONTAL / IMPULSO DE COMBATE -> Rueda táctica 360° o Kong Vault alternando
+	# 3. BARRIDO / SHIFT FRONTAL -> Alterna Voltereta 360° (Combat Roll), Kong Vault a 2 manos y Speed Vault a 1 mano
 	if from_dodge:
-		if (_vault_style_cycle % 2) == 0:
-			return &"parkour_combat_roll"
-		return &"parkour_kong_vault"
+		var pick_shift: int = _vault_style_cycle % 4
+		match pick_shift:
+			0, 2:
+				return &"parkour_combat_roll"
+			1:
+				return &"parkour_kong_vault"
+			_:
+				return &"parkour_speed_vault_r" if side_dot >= 0.0 else &"parkour_speed_vault_l"
 
 	# 4. CARRERA O CAJA ANCHA -> Kong Vault (2 manos), Combat Roll o Speed Vault dinámico
 	if is_sprinting_in or planar_speed > 2.25 or obstacle_depth > 1.35:

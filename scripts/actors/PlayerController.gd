@@ -142,33 +142,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				# Penaliza spamear [E] al vacío en combate: consume estamina y deja breve apertura
 				combat_component.trigger_counter_whiff()
 	elif event.is_action_pressed(&"dodge"):
-		# Toque rápido de [ESPACIO]:
-		# 1) Si te mueves/esquivas hacia una caja/mesa (de frente, costado o DE ESPALDAS) -> Parkour fluido (salto/rueda/vuelta atrás)!
-		# 2) Si no hay obstáculo -> esquive situacional inteligente / finta instantánea.
+		# Toque rápido de [ESPACIO]: esquive situacional de boxeo (Slip / Duck / Pull-Back).
 		# Mantener [ESPACIO] > 0.22s entra suavemente en Guardia Plantada.
 		if is_stealthing:
 			_exit_stealth()
 		_space_hold_time = 0.0
 		var raw_wasd: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_backward")
-		var did_parkour: bool = false
-		if env_component != null and not env_component.is_vaulting and combat_component.can_move() and combat_component.has_stamina(4.0):
-			var move_world: Vector3 = _get_camera_relative_input()
-			var probe_dir: Vector3 = move_world if move_world.length_squared() > 0.04 else (aim_dir if is_sprinting else Vector3.ZERO)
-			if probe_dir.length_squared() > 0.04:
-				var pk: Dictionary = env_component.try_parkour_vault(probe_dir, true, is_sprinting)
-				if bool(pk.get("vaulted", false)):
-					did_parkour = true
-					is_sprinting = false
-					combat_component.drain_stamina(4.5)
-					environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
-				elif bool(pk.get("blocked", false)) and (dodge_component == null or not dodge_component.has_active_incoming_threat()):
-					var blk_obs: Node3D = pk.get("obstacle", null) as Node3D
-					var blk_dir: Vector3 = pk.get("dir", probe_dir) as Vector3
-					if blk_obs != null and env_component.trigger_obstacle_bump(blk_obs, blk_dir, 1.0):
-						did_parkour = true
-						combat_component.drain_stamina(3.0)
-		if not did_parkour:
-			combat_component.request_smart_tap_dodge(raw_wasd)
+		combat_component.request_smart_tap_dodge(raw_wasd)
 	elif event.is_action_pressed(&"dodge_duck"):
 		# Si no hay combate activo detectado, C/Ctrl alterna Modo Sigilo real;
 		# en combate activo ejecuta Bob & Weave (Duck) de boxeo.
@@ -177,12 +157,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			combat_component.request_duck()
 	elif event.is_action_pressed(&"sprint") and not event.is_echo():
-		# En posición de combate, un toque de [Shift] ejecuta un paso explosivo / dodge-sprint 360°
-		# manteniendo la guardia alta y la vista clavada en el objetivo (mantenerlo >= 0.28s pasa a sprint libre).
+		# [Shift] = Barrido / Parkour sobre cajas y mesas (funciona tanto en exploración como en combate!):
+		# 1) Si hay una caja/mesa en tu dirección (frente, costado o de espaldas) -> Voltereta / Parkour Vault fluido!
+		# 2) Si no hay caja y estás en postura de combate -> paso explosivo / barrido 360° (que también hace parkour si alcanza una caja).
 		_shift_hold_time = 0.0
 		_shift_started_in_combat = is_in_combat_posture()
-		if _shift_started_in_combat:
-			_try_start_combat_dash()
+		if not _try_start_shift_parkour():
+			if _shift_started_in_combat:
+				_try_start_combat_dash()
 	elif event.is_action_pressed(&"takedown"):
 		# Prioridad: Noqueo Sigiloso si hay un NPC desprevenido cerca; si no, Remate KO de combate
 		if not combat_component.try_stealth_takedown():
@@ -430,6 +412,35 @@ func is_in_combat_posture() -> bool:
 		return true
 	if stickman_animator != null and stickman_animator.get_combat_readiness() >= 0.45:
 		return true
+	return false
+
+
+## Intenta ejecutar Parkour / Voltereta con `[Shift]` sobre una caja o mesa cercana (en combate o exploración).
+func _try_start_shift_parkour() -> bool:
+	if env_component == null or env_component.is_vaulting or combat_component == null or not combat_component.is_alive():
+		return false
+	if not combat_component.can_move() or not combat_component.has_stamina(4.5):
+		return false
+	var move_dir: Vector3 = _get_camera_relative_input()
+	var look_fwd: Vector3 = _get_mouse_look_forward()
+	var probe_dir: Vector3 = move_dir if move_dir.length_squared() > 0.02 else look_fwd
+	var pk: Dictionary = env_component.try_parkour_vault(probe_dir, true, is_sprinting)
+	if bool(pk.get("vaulted", false)):
+		_exit_stealth()
+		is_sprinting = false
+		combat_component.drain_stamina(5.5)
+		_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.35, _injury_intensity)
+		environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
+		return true
+	if bool(pk.get("blocked", false)) and (dodge_component == null or not dodge_component.has_active_incoming_threat()):
+		var blk_obs: Node3D = pk.get("obstacle", null) as Node3D
+		var blk_dir: Vector3 = pk.get("dir", probe_dir) as Vector3
+		if blk_obs != null and env_component.trigger_obstacle_bump(blk_obs, blk_dir, 1.15):
+			_exit_stealth()
+			is_sprinting = false
+			combat_component.drain_stamina(4.0)
+			_combat_dash_cooldown_timer = 0.34
+			return true
 	return false
 
 
