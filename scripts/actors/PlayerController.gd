@@ -46,6 +46,12 @@ var _situation_poll_timer: float = 0.0
 var _camera_shake: float = 0.0
 var _camera_base_offset: Vector3 = Vector3(0.32, 1.52, 0.0)
 var _breath_timer: float = 1.6
+var _injury_intensity: float = 0.0
+var _cardiac_phase: float = 0.0
+var _cardiac_lub_fired: bool = false
+var _cardiac_dub_fired: bool = false
+var _heartbeat_pulse: float = 0.0
+var _wounded_sway_time: float = 0.0
 var _space_hold_time: float = 0.0
 var _shift_hold_time: float = 0.0
 var _shift_started_in_combat: bool = false
@@ -155,6 +161,7 @@ func _physics_process(delta: float) -> void:
 	_mouse_idle_timer += delta
 	_situation_poll_timer -= delta
 	_combat_dash_cooldown_timer = maxf(0.0, _combat_dash_cooldown_timer - delta)
+	_update_wounded_cardiac_state(delta)
 	_update_camera_shake(delta)
 	_update_protagonist_breathing(delta)
 
@@ -253,8 +260,9 @@ func _physics_process(delta: float) -> void:
 			var speed_curve: float = lerpf(1.18, 0.28, pow(dash_u, 1.35))
 			var leg_mult: float = combat_component.get_leg_speed_multiplier()
 			var dash_leg_scale: float = lerpf(0.68, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0))
+			var wound_dash_scale: float = lerpf(1.0, 0.84, _injury_intensity)
 			var dir_scale: float = 0.94 if _combat_dash_local_dir.y < -0.5 else 1.0
-			var dash_vel: Vector3 = _combat_dash_world_dir * (combat_dash_speed * speed_curve * dash_leg_scale * dir_scale)
+			var dash_vel: Vector3 = _combat_dash_world_dir * (combat_dash_speed * speed_curve * dash_leg_scale * wound_dash_scale * dir_scale)
 			velocity.x = dash_vel.x
 			velocity.z = dash_vel.z
 			update_door_push_interaction(dash_vel, delta)
@@ -288,7 +296,7 @@ func _physics_process(delta: float) -> void:
 					if is_stealthing:
 						_exit_stealth()
 					is_sprinting = true
-					combat_component.drain_stamina(sprint_stamina_cost_per_sec * delta)
+					combat_component.drain_stamina(sprint_stamina_cost_per_sec * lerpf(1.0, 1.36, _injury_intensity) * delta)
 				else:
 					is_sprinting = false
 
@@ -415,7 +423,7 @@ func _try_start_combat_dash() -> bool:
 	_combat_dash_local_dir = local_2d
 	_combat_dash_duration_active = combat_dash_duration
 	_combat_dash_timer = combat_dash_duration
-	_combat_dash_cooldown_timer = combat_dash_cooldown
+	_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.42, _injury_intensity)
 	if stickman_animator != null:
 		stickman_animator.set_sprinting(false)
 		stickman_animator.set_combat_dash_pose(true, local_2d, 0.0)
@@ -537,6 +545,71 @@ func _on_counter_slowmo_triggered(duration_sec: float) -> void:
 	_fov_tween.tween_property(camera_3d, "fov", _base_camera_fov, maxf(0.18, duration_sec * 0.48)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
+func get_injury_intensity() -> float:
+	return _injury_intensity
+
+
+func get_heartbeat_pulse() -> float:
+	return _heartbeat_pulse
+
+
+func _update_wounded_cardiac_state(delta: float) -> void:
+	_wounded_sway_time += delta
+	if combat_component == null or not combat_component.is_alive():
+		_injury_intensity = move_toward(_injury_intensity, 0.0, 3.0 * delta)
+		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, 5.0 * delta)
+		SoundManager.set_wounded_audio_intensity(0.0)
+		return
+
+	var hp_r: float = clampf(combat_component.current_hp / maxf(1.0, combat_component.max_hp), 0.0, 1.0)
+	var head_r: float = combat_component.get_body_part_ratio(CombatEnums.BodyPart.HEAD)
+	var torso_r: float = combat_component.get_body_part_ratio(CombatEnums.BodyPart.TORSO)
+	var stam_r: float = combat_component.get_stamina_ratio()
+
+	var target_sev: float = 0.0
+	if hp_r < 0.60:
+		# Escala de forma marcada cuando baja de 60% HP y muy intensa por debajo de 38% HP
+		var lin: float = clampf((0.60 - hp_r) / 0.60, 0.0, 1.0)
+		target_sev = pow(lin, 0.82)
+	if head_r < 0.65:
+		target_sev = maxf(target_sev, clampf((0.65 - head_r) / 0.65, 0.0, 1.0) * 0.88)
+	if torso_r < 0.55:
+		target_sev = maxf(target_sev, clampf((0.55 - torso_r) / 0.55, 0.0, 1.0) * 0.64)
+	if target_sev > 0.10 and stam_r < 0.30:
+		target_sev = minf(1.0, target_sev + (0.30 - stam_r) * 0.45)
+
+	_injury_intensity = lerpf(_injury_intensity, target_sev, clampf(delta * 4.2, 0.0, 1.0))
+	SoundManager.set_wounded_audio_intensity(_injury_intensity)
+
+	if _injury_intensity > 0.08:
+		# Ritmo cardíaco acelerado realista (84 BPM herido -> 144 BPM crítico) sincronizado con audio + cámara + shader
+		var bpm: float = lerpf(84.0, 144.0, _injury_intensity)
+		var beat_period: float = 60.0 / bpm
+		_cardiac_phase += delta / beat_period
+		if _cardiac_phase >= 1.0:
+			_cardiac_phase -= 1.0
+			_cardiac_lub_fired = false
+			_cardiac_dub_fired = false
+
+		if not _cardiac_lub_fired and _cardiac_phase >= 0.0:
+			_cardiac_lub_fired = true
+			_heartbeat_pulse = 1.0
+			var lub_db: float = lerpf(-7.5, 4.2, _injury_intensity)
+			SoundManager.play_sfx(&"heartbeat_lub", lub_db, lerpf(0.95, 1.08, _injury_intensity), 180)
+		elif not _cardiac_dub_fired and _cardiac_phase >= 0.24:
+			_cardiac_dub_fired = true
+			_heartbeat_pulse = maxf(_heartbeat_pulse, 0.78)
+			var dub_db: float = lerpf(-9.0, 2.6, _injury_intensity)
+			SoundManager.play_sfx(&"heartbeat_dub", dub_db, lerpf(0.96, 1.10, _injury_intensity), 140)
+
+		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, lerpf(3.4, 5.2, _injury_intensity) * delta)
+	else:
+		_cardiac_phase = 0.0
+		_cardiac_lub_fired = false
+		_cardiac_dub_fired = false
+		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, 6.0 * delta)
+
+
 func _update_protagonist_breathing(delta: float) -> void:
 	if combat_component == null or not combat_component.is_alive():
 		return
@@ -546,12 +619,25 @@ func _update_protagonist_breathing(delta: float) -> void:
 
 	var st_ratio: float = combat_component.get_stamina_ratio()
 	var dmg_status: CombatEnums.DamageStatus = combat_component.get_damage_status()
+	var sev: float = _injury_intensity
+
+	if sev >= 0.22 or (sev >= 0.10 and st_ratio < 0.45):
+		# Jadeo exhausto, rasposo y agitado que refleja claramente el cansancio y el dolor físico
+		var exhaust_vol: float = lerpf(-0.5, 4.8, sev)
+		var tremor_pitch: float = _voice_pitch_mult * randf_range(0.92, 1.06)
+		if sev >= 0.38 or randf() < 0.65:
+			SoundManager.play_sfx(&"breath_exhausted", exhaust_vol, tremor_pitch, 580)
+		else:
+			SoundManager.play_sfx(&"breath_heavy", exhaust_vol - 0.5, tremor_pitch, 520)
+		_breath_timer = lerpf(1.30, 0.72, sev) * randf_range(0.90, 1.12)
+		return
+
 	var is_exerted: bool = st_ratio < 0.62 or is_sprinting or dmg_status >= CombatEnums.DamageStatus.BRUISED
 	if is_exerted:
 		var fatigue: float = clampf(1.0 - st_ratio, 0.0, 1.0)
-		var vol_boost: float = lerpf(-2.5, 3.5, fatigue)
+		var vol_boost: float = lerpf(-2.0, 3.8, maxf(fatigue, sev))
 		SoundManager.play_sfx(&"breath_heavy", vol_boost, _voice_pitch_mult, 550)
-		_breath_timer = lerpf(1.65, 0.92, fatigue)
+		_breath_timer = lerpf(1.60, 0.88, maxf(fatigue, sev))
 	else:
 		SoundManager.play_sfx(&"breath_calm", -1.0, _voice_pitch_mult, 1200)
 		_breath_timer = randf_range(3.2, 4.8)
@@ -560,15 +646,49 @@ func _update_protagonist_breathing(delta: float) -> void:
 func _update_camera_shake(delta: float) -> void:
 	if camera_pivot == null:
 		return
+
+	var sev: float = _injury_intensity
+	var hb: float = _heartbeat_pulse
+	var sway_offset: Vector3 = Vector3.ZERO
+	if sev > 0.05:
+		# Balanceo inestable de mareo + golpe sutil en cada latido del corazón
+		var sway_amp: float = sev * 0.055 + sev * hb * 0.028
+		sway_offset = Vector3(
+			(sin(_wounded_sway_time * 2.1) * 0.68 + sin(_wounded_sway_time * 4.7) * 0.32) * sway_amp,
+			(cos(_wounded_sway_time * 1.65) * 0.65 + sin(_wounded_sway_time * 3.8) * 0.35) * sway_amp * 0.82 - hb * sev * 0.022,
+			0.0
+		)
+		# Micro-deriva real de la mira cuando estás gravemente herido (dificulta mantener el enfoque con calma)
+		if sev > 0.30 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			var drift_w: float = (sev - 0.30) / 0.70
+			var yaw_drift: float = (cos(_wounded_sway_time * 1.85) * 0.22 + sin(_wounded_sway_time * 3.9) * 0.10) * drift_w * delta
+			var pitch_drift: float = (sin(_wounded_sway_time * 1.45) * 0.16) * drift_w * delta
+			camera_pivot.rotate_y(yaw_drift)
+			_camera_pitch = clampf(_camera_pitch + pitch_drift, deg_to_rad(min_pitch_deg), deg_to_rad(max_pitch_deg))
+			camera_pivot.rotation.x = _camera_pitch
+
+	var target_pos: Vector3 = _camera_base_offset + sway_offset
 	if _camera_shake > 0.001:
-		camera_pivot.position = _camera_base_offset + Vector3(
+		camera_pivot.position = target_pos + Vector3(
 			randf_range(-_camera_shake, _camera_shake),
 			randf_range(-_camera_shake * 0.7, _camera_shake * 0.7),
 			0.0
 		)
 		_camera_shake = move_toward(_camera_shake, 0.0, 0.75 * delta)
 	else:
-		camera_pivot.position = camera_pivot.position.lerp(_camera_base_offset, clampf(12.0 * delta, 0.0, 1.0))
+		camera_pivot.position = camera_pivot.position.lerp(target_pos, clampf(12.0 * delta, 0.0, 1.0))
+
+	if camera_3d != null:
+		# Inclinación lateral (Dutch roll) de vértigo + pulso de FOV sincronizado con cada latido cardíaco
+		var target_roll: float = 0.0
+		if sev > 0.08:
+			var roll_deg: float = (sin(_wounded_sway_time * 1.75) * 4.8 + cos(_wounded_sway_time * 3.3) * 1.9 + hb * 1.8 * signf(sin(_wounded_sway_time * 1.3))) * sev
+			target_roll = deg_to_rad(clampf(roll_deg, -7.8, 7.8))
+		camera_3d.rotation.z = lerp_angle(camera_3d.rotation.z, target_roll, clampf(8.5 * delta, 0.0, 1.0))
+
+		if _fov_tween == null or not _fov_tween.is_valid():
+			var target_fov: float = _base_camera_fov - sev * 2.2 - hb * sev * 3.4
+			camera_3d.fov = lerpf(camera_3d.fov, target_fov, clampf(11.0 * delta, 0.0, 1.0))
 
 
 func _align_body_to_mouse(delta: float) -> void:
@@ -609,12 +729,13 @@ func _apply_proximity_threat_focus_assist(delta: float) -> void:
 
 func _get_active_move_speed() -> float:
 	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+	var wound_mult: float = lerpf(1.0, 0.82, _injury_intensity)
 	if is_stealthing:
-		return stealth_move_speed * leg_mult
+		return stealth_move_speed * leg_mult * wound_mult
 	if stats == null:
-		return (3.0 if is_exploration_mode else 4.2) * leg_mult
+		return (3.0 if is_exploration_mode else 4.2) * leg_mult * wound_mult
 	var base_s: float = stats.exploration_walk_speed if is_exploration_mode else (stats.move_speed * combat_footwork_speed_scale)
-	return base_s * leg_mult
+	return base_s * leg_mult * wound_mult
 
 
 func _get_aim_target_world_position() -> Vector3:

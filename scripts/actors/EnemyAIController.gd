@@ -1137,6 +1137,10 @@ func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = nul
 	var use_heavy: bool = false
 	var arch: CombatEnums.EnemyArchetype = stats.archetype if stats != null else CombatEnums.EnemyArchetype.BRAWLER
 
+	var player_wound: float = 0.0
+	if player != null and player.combat_component != null:
+		player_wound = player.combat_component.get_wound_difficulty_factor()
+
 	if is_boss:
 		var boss_low_bal: bool = is_boss_low_balance()
 		# Cuando el Jefe tiene POCO EQUILIBRIO, lanza golpes suaves (sin patadas incontraatacables)
@@ -1146,41 +1150,41 @@ func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = nul
 				_adapt_guard_pressure >= 0.95
 				or (player != null and player.combat_component != null and player.combat_component.is_guarding())
 			)
-			var kick_prob: float = 0.34
+			var kick_prob: float = 0.34 + player_wound * 0.14
 			if player_turtling:
-				kick_prob = 0.56
+				kick_prob = 0.56 + player_wound * 0.12
 			elif _adapt_counter_spam >= 1.2:
-				kick_prob = 0.50
+				kick_prob = 0.50 + player_wound * 0.12
 			if _boss_kick_cooldown <= 0.0 and randf() < kick_prob:
 				if _execute_boss_kick(dir_to_player, player):
 					_attacks_performed_with_token += 1
-					_attack_cadence_timer = randf_range(0.18, 0.32)
+					_attack_cadence_timer = randf_range(0.18, 0.32) * lerpf(1.0, 0.80, player_wound)
 					if _attacks_performed_with_token >= _max_combo_per_token:
 						var tree_k: SceneTree = get_tree()
 						if tree_k != null:
-							tree_k.create_timer(0.36).timeout.connect(func() -> void:
+							tree_k.create_timer(0.36 * lerpf(1.0, 0.78, player_wound)).timeout.connect(func() -> void:
 								if is_instance_valid(self) and CombatDirector.has_attack_token(self):
-									CombatDirector.release_attack_token(self, 0.52)
+									CombatDirector.release_attack_token(self, 0.52 * lerpf(1.0, 0.78, player_wound))
 							)
 					return
 
 			if player_turtling:
-				use_heavy = randf() < 0.75
+				use_heavy = randf() < clampf(0.75 + player_wound * 0.12, 0.0, 0.90)
 			elif _attacks_performed_with_token >= 2:
-				use_heavy = randf() < 0.58
+				use_heavy = randf() < clampf(0.58 + player_wound * 0.16, 0.0, 0.84)
 			else:
-				use_heavy = randf() < 0.32
+				use_heavy = randf() < clampf(0.32 + player_wound * 0.16, 0.0, 0.62)
 		else:
 			# Jefe con poco equilibrio: ataque más suave/predecible de puño ligero para que se note la debilidad
 			use_heavy = false
 	else:
 		match arch:
 			CombatEnums.EnemyArchetype.HEAVY_LEADER:
-				use_heavy = (_attacks_performed_with_token == 0) or randf() < 0.65
+				use_heavy = (_attacks_performed_with_token == 0) or randf() < (0.65 + player_wound * 0.16)
 			CombatEnums.EnemyArchetype.RUSHER:
-				use_heavy = randf() < 0.22
+				use_heavy = randf() < (0.22 + player_wound * 0.14)
 			_:
-				use_heavy = randf() < 0.35
+				use_heavy = randf() < (0.35 + player_wound * 0.18)
 
 	var started: bool = combat_component.request_heavy_attack(dir_to_player) if use_heavy else combat_component.request_light_attack(dir_to_player)
 	if started:
@@ -1188,18 +1192,19 @@ func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = nul
 			SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.58, 0.0), -0.5, _voice_pitch_mult, 450)
 		_attacks_performed_with_token += 1
 		var aggr: float = stats.aggression_level if stats != null else 1.0
+		var blood_pressure_mult: float = lerpf(1.0, 0.76, player_wound)
 		if is_boss:
-			_attack_cadence_timer = randf_range(0.56, 0.78) if is_boss_low_balance() else randf_range(0.18, 0.32)
+			_attack_cadence_timer = (randf_range(0.56, 0.78) if is_boss_low_balance() else randf_range(0.18, 0.32)) * blood_pressure_mult
 		else:
 			var base_cadence: float = 0.45 if arch == CombatEnums.EnemyArchetype.RUSHER else 0.72
-			_attack_cadence_timer = clampf(base_cadence / maxf(0.6, aggr), 0.28, 0.95)
+			_attack_cadence_timer = clampf((base_cadence / maxf(0.6, aggr)) * blood_pressure_mult, 0.22, 0.95)
 		if _attacks_performed_with_token >= _max_combo_per_token:
-			var release_delay: float = 0.36 if is_boss else 0.65
+			var release_delay: float = (0.36 if is_boss else 0.65) * lerpf(1.0, 0.74, player_wound)
 			var tree_r: SceneTree = get_tree()
 			if tree_r != null:
 				tree_r.create_timer(release_delay).timeout.connect(func() -> void:
 					if is_instance_valid(self) and CombatDirector.has_attack_token(self):
-						CombatDirector.release_attack_token(self, 0.55 if is_boss else -1.0)
+						CombatDirector.release_attack_token(self, (0.55 if is_boss else -1.0))
 				)
 
 

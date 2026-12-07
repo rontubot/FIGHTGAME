@@ -48,6 +48,14 @@ static func synthesize(sound_id: StringName) -> AudioStreamWAV:
 			return _synth_breath(0.68, 820.0, 0.32, false)
 		&"breath_heavy":
 			return _synth_breath(0.54, 1080.0, 0.76, true)
+		&"breath_exhausted":
+			return _synth_breath_exhausted()
+		&"heartbeat_lub":
+			return _synth_heartbeat(0.20, 62.0, 32.0, 1.0)
+		&"heartbeat_dub":
+			return _synth_heartbeat(0.16, 78.0, 42.0, 0.82)
+		&"ear_ring":
+			return _synth_ear_ring()
 		&"exert_light":
 			return _synth_exert_snap()
 		&"exert_heavy":
@@ -613,3 +621,80 @@ static func _synth_hallway_hum() -> AudioStreamWAV:
 		out[i] = (brown * 0.62 + fluor * 0.45) * 0.72
 	_make_seamless_loop(out, int(SAMPLE_RATE * 0.16))
 	return _build_wav(out, true)
+
+
+## Latido cardíaco visceral profundo (sub-bajo físico "LUB" / "DUB" que retumba en el pecho).
+static func _synth_heartbeat(duration: float, freq_start: float, freq_end: float, gain: float) -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * duration)
+	var out: PackedFloat32Array = PackedFloat32Array()
+	out.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = int(freq_start * 1337.0)
+	var phase: float = 0.0
+	var phase_sub: float = 0.0
+	var lp: float = 0.0
+	for i: int in range(n):
+		var sec: float = float(i) / float(SAMPLE_RATE)
+		var u: float = float(i) / float(max(1, n - 1))
+		var atk: float = smoothstep(0.0, 0.09, u)
+		var dec: float = exp(-sec * 18.5)
+		var env: float = atk * dec
+		var f: float = lerpf(freq_start, freq_end, 1.0 - exp(-sec * 24.0))
+		phase += TAU * f / float(SAMPLE_RATE)
+		phase_sub += TAU * (f * 0.56) / float(SAMPLE_RATE)
+		var thump: float = (sin(phase) * 0.78 + sin(phase_sub) * 0.52) * env
+		# Resonancia sorda de válvula / cavidad torácica
+		var w: float = rng.randf_range(-1.0, 1.0)
+		lp += 0.045 * (w - lp)
+		var chest_air: float = lp * exp(-sec * 26.0) * 0.45
+		out[i] = (thump + chest_air) * gain * 1.18
+	return _build_wav(out, false)
+
+
+## Jadeo agotado y quebrado en 2 fases (inhalación desesperada + exhalación áspera temblorosa por cansancio/dolor).
+static func _synth_breath_exhausted() -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * 0.96)
+	var out: PackedFloat32Array = PackedFloat32Array()
+	out.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 44291
+	var lp1: float = 0.0
+	var hp1: float = 0.0
+	var glot_phase: float = 0.0
+	for i: int in range(n):
+		var u: float = float(i) / float(max(1, n - 1))
+		var w: float = rng.randf_range(-1.0, 1.0)
+		lp1 += 0.24 * (w - lp1)
+		hp1 += 0.07 * (lp1 - hp1)
+		var air_band: float = (lp1 - hp1) * 2.4
+
+		# Fase 1 (0.0 -> 0.40): inhalación corta y rasposa
+		var inhale_env: float = 0.0
+		if u < 0.42:
+			var iu: float = u / 0.42
+			inhale_env = sin(iu * PI) * (0.72 + 0.18 * sin(iu * TAU * 4.5))
+		# Fase 2 (0.44 -> 1.0): exhalación pesada y temblorosa con leve quejido de garganta
+		var exhale_env: float = 0.0
+		if u >= 0.44:
+			var eu: float = (u - 0.44) / 0.56
+			exhale_env = smoothstep(0.0, 0.16, eu) * pow(maxf(0.0, 1.0 - eu), 0.78) * (0.95 + 0.14 * sin(eu * TAU * 6.0))
+
+		var vocal_f: float = lerpf(132.0, 88.0, u)
+		glot_phase = fposmod(glot_phase + vocal_f / float(SAMPLE_RATE), 1.0)
+		var rasp: float = (sin(glot_phase * TAU) * 0.55 + sin(glot_phase * TAU * 2.0) * 0.28) * exhale_env * 0.24
+		out[i] = (air_band * (inhale_env * 0.62 + exhale_env * 0.88) + rasp) * 0.92
+	return _build_wav(out, false)
+
+
+## Pitido agudo cinematográfico breve de conmoción al recibir un impacto severo estando herido.
+static func _synth_ear_ring() -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * 1.45)
+	var out: PackedFloat32Array = PackedFloat32Array()
+	out.resize(n)
+	for i: int in range(n):
+		var sec: float = float(i) / float(SAMPLE_RATE)
+		var u: float = float(i) / float(max(1, n - 1))
+		var env: float = smoothstep(0.0, 0.03, u) * exp(-sec * 2.15)
+		var ring: float = sin(TAU * 3120.0 * sec) * 0.16 + sin(TAU * 4680.0 * sec) * 0.05
+		out[i] = ring * env
+	return _build_wav(out, false)

@@ -190,6 +190,8 @@ func _build_impact_blur_overlay() -> void:
 	_impact_blur_mat.set_shader_parameter(&"blur_intensity", 0.0)
 	_impact_blur_mat.set_shader_parameter(&"chromatic_offset", 0.0)
 	_impact_blur_mat.set_shader_parameter(&"vignette_strength", 0.0)
+	_impact_blur_mat.set_shader_parameter(&"injury_severity", 0.0)
+	_impact_blur_mat.set_shader_parameter(&"heartbeat_pulse", 0.0)
 
 	_impact_blur_rect = ColorRect.new()
 	_impact_blur_rect.name = "ImpactHitBlurOverlay"
@@ -211,44 +213,47 @@ func _update_impact_blur_overlay(delta: float) -> void:
 	if _impact_blur_mat == null:
 		return
 	_blur_time += delta
-	# Recuperación realista progresiva: golpes leves se aclaran rápido, impactos fuertes marean ~0.8-1.1s
-	var decay_rate: float = lerpf(1.35, 0.78, _blur_intensity)
-	_blur_intensity = move_toward(_blur_intensity, 0.0, decay_rate * delta)
-	_blur_chromatic = move_toward(_blur_chromatic, 0.0, 0.022 * delta)
-	_blur_vignette = move_toward(_blur_vignette, 0.0, 0.72 * delta)
-
-	# Cuando el protagonista está gravemente herido o con la CABEZA muy golpeada, la periferia late con mareo/borrosidad
-	var target_low: float = 0.0
+	# Recuperación realista progresiva: cuando estás herido la conmoción tarda más en disiparse
+	var injury_sev: float = 0.0
+	var hb_pulse: float = 0.0
 	if _player != null and _player.combat_component != null and _player.combat_component.is_alive():
-		var hp_r: float = _player.combat_component.current_hp / maxf(1.0, _player.combat_component.max_hp)
-		if hp_r < 0.35:
-			target_low = clampf((0.35 - hp_r) / 0.35, 0.0, 1.0)
-		var head_r: float = _player.combat_component.get_body_part_ratio(CombatEnums.BodyPart.HEAD)
-		if head_r < 0.55:
-			target_low = maxf(target_low, clampf((0.55 - head_r) / 0.55, 0.0, 1.0) * 0.92)
-	_low_hp_pulse_weight = lerpf(_low_hp_pulse_weight, target_low, clampf(delta * 3.5, 0.0, 1.0))
+		injury_sev = _player.get_injury_intensity()
+		hb_pulse = _player.get_heartbeat_pulse()
 
-	var pulse: float = (0.55 + 0.45 * sin(_blur_time * 4.6)) * _low_hp_pulse_weight
-	var eff_blur: float = clampf(maxf(_blur_intensity, pulse * 0.24), 0.0, 1.0)
-	var eff_chrom: float = clampf(maxf(_blur_chromatic, pulse * 0.004), 0.0, 0.024)
-	var eff_vig: float = clampf(maxf(_blur_vignette, pulse * 0.46), 0.0, 0.95)
+	var decay_rate: float = lerpf(1.30, 0.62, clampf(_blur_intensity + injury_sev * 0.45, 0.0, 1.0))
+	_blur_intensity = move_toward(_blur_intensity, 0.0, decay_rate * delta)
+	_blur_chromatic = move_toward(_blur_chromatic, 0.0, 0.020 * delta)
+	_blur_vignette = move_toward(_blur_vignette, 0.0, 0.62 * delta)
+
+	_low_hp_pulse_weight = lerpf(_low_hp_pulse_weight, injury_sev, clampf(delta * 4.5, 0.0, 1.0))
+
+	# Sincronización 1:1 con el latido cardíaco del protagonista (titileo fuerte, visión borrosa y túnel sanguíneo)
+	var beat_drive: float = clampf(hb_pulse * _low_hp_pulse_weight, 0.0, 1.0)
+	var eff_blur: float = clampf(maxf(_blur_intensity, _low_hp_pulse_weight * 0.24 + beat_drive * 0.34), 0.0, 1.0)
+	var eff_chrom: float = clampf(maxf(_blur_chromatic, _low_hp_pulse_weight * 0.004 + beat_drive * 0.011), 0.0, 0.032)
+	var eff_vig: float = clampf(maxf(_blur_vignette, _low_hp_pulse_weight * 0.48 + beat_drive * 0.42), 0.0, 0.96)
 
 	_impact_blur_mat.set_shader_parameter(&"blur_intensity", eff_blur)
 	_impact_blur_mat.set_shader_parameter(&"chromatic_offset", eff_chrom)
 	_impact_blur_mat.set_shader_parameter(&"vignette_strength", eff_vig)
+	_impact_blur_mat.set_shader_parameter(&"injury_severity", _low_hp_pulse_weight)
+	_impact_blur_mat.set_shader_parameter(&"heartbeat_pulse", hb_pulse)
 	_impact_blur_mat.set_shader_parameter(&"time_sec", _blur_time)
 
 
 func _on_player_hit_received_blur(_attacker: Node3D, attack_data: AttackData, hp_dmg: float, _st_dmg: float, was_blocked: bool) -> void:
+	var injury_sev: float = _player.get_injury_intensity() if _player != null else 0.0
 	if was_blocked:
-		# Un bloqueo absorbe casi todo, solo un micro-desenfoque táctil por vibración
-		trigger_impact_vision_blur(0.14, 0.002, 0.12)
+		# Un bloqueo absorbe casi todo, aunque estando herido se siente más la sacudida
+		trigger_impact_vision_blur(0.14 + injury_sev * 0.18, 0.002 + injury_sev * 0.004, 0.14 + injury_sev * 0.16)
 		return
-	var is_heavy: bool = (attack_data != null and attack_data.attack_type == CombatEnums.AttackType.HEAVY) or hp_dmg >= 18.0
-	var strength: float = clampf(0.32 + hp_dmg * 0.026 + (0.22 if is_heavy else 0.0), 0.30, 0.96)
-	var chrom: float = clampf(0.0045 + strength * 0.013, 0.004, 0.020)
-	var vig: float = clampf(0.26 + strength * 0.52, 0.25, 0.85)
+	var is_heavy: bool = (attack_data != null and attack_data.attack_type == CombatEnums.AttackType.HEAVY) or hp_dmg >= 16.0
+	var strength: float = clampf(0.36 + hp_dmg * 0.028 + (0.24 if is_heavy else 0.0) + injury_sev * 0.26, 0.34, 1.0)
+	var chrom: float = clampf(0.005 + strength * 0.016, 0.005, 0.028)
+	var vig: float = clampf(0.32 + strength * 0.56, 0.30, 0.94)
 	trigger_impact_vision_blur(strength, chrom, vig)
+	if is_heavy or injury_sev >= 0.45:
+		SoundManager.play_sfx(&"ear_ring", lerpf(-9.0, -2.5, injury_sev), randf_range(0.96, 1.05), 1400)
 
 
 func _on_player_wall_slam_blur(_victim: Node3D, _wall_node: Node, _hp_bonus: float, _st_bonus: float) -> void:

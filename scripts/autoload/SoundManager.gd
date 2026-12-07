@@ -35,6 +35,9 @@ var _car_duration: float = 4.2
 var _car_start_pos: Vector3 = Vector3.ZERO
 var _car_end_pos: Vector3 = Vector3.ZERO
 var _drip_timer: float = 2.8
+var _rain_base_db: float = -11.0
+var _amb_base_db: float = -15.5
+var _wounded_duck_weight: float = 0.0
 
 
 func _ready() -> void:
@@ -87,12 +90,14 @@ func start_alley_ambience(neon_pos: Vector3, street_pos: Vector3 = Vector3(0.0, 
 
 	if _rain_player != null:
 		_rain_player.stream = _pick_stream(&"rain_loop")
-		_rain_player.volume_db = _get_meta_float(&"rain_loop", "volume_db", -11.0)
+		_rain_base_db = _get_meta_float(&"rain_loop", "volume_db", -11.0)
+		_rain_player.volume_db = _rain_base_db
 		_rain_player.play()
 
 	if _alley_amb_player != null:
 		_alley_amb_player.stream = _pick_stream(&"alley_ambience")
-		_alley_amb_player.volume_db = _get_meta_float(&"alley_ambience", "volume_db", -15.5)
+		_amb_base_db = _get_meta_float(&"alley_ambience", "volume_db", -15.5)
+		_alley_amb_player.volume_db = _amb_base_db
 		_alley_amb_player.play()
 
 	if _neon_hum_player != null:
@@ -115,12 +120,14 @@ func start_hallway_ambience(lamp_pos: Vector3 = Vector3(0.0, 2.85, -4.0)) -> voi
 
 	if _alley_amb_player != null:
 		_alley_amb_player.stream = _pick_stream(&"hallway_hum")
-		_alley_amb_player.volume_db = _get_meta_float(&"hallway_hum", "volume_db", -14.0)
+		_amb_base_db = _get_meta_float(&"hallway_hum", "volume_db", -14.0)
+		_alley_amb_player.volume_db = _amb_base_db
 		_alley_amb_player.play()
 
 	if _rain_player != null:
 		_rain_player.stream = _pick_stream(&"rain_loop")
-		_rain_player.volume_db = _get_meta_float(&"rain_loop", "volume_db", -11.0) - 12.5
+		_rain_base_db = _get_meta_float(&"rain_loop", "volume_db", -11.0) - 12.5
+		_rain_player.volume_db = _rain_base_db
 		_rain_player.play()
 
 	if _neon_hum_player != null:
@@ -148,6 +155,19 @@ func trigger_neon_flicker_buzz(world_pos: Vector3) -> void:
 	if not _alley_active:
 		return
 	play_sfx_3d(&"neon_flicker", world_pos, 0.0, 1.0, 320)
+
+
+## Atenúa progresivamente el ambiente (lluvia/pasillo) cuando el protagonista está gravemente herido
+## para que los latidos del corazón y la respiración agitada tomen protagonismo total.
+func set_wounded_audio_intensity(severity: float) -> void:
+	_wounded_duck_weight = clampf(severity, 0.0, 1.0)
+	if not _alley_active:
+		return
+	var duck_db: float = -8.5 * _wounded_duck_weight
+	if _rain_player != null:
+		_rain_player.volume_db = _rain_base_db + duck_db
+	if _alley_amb_player != null:
+		_alley_amb_player.volume_db = _amb_base_db + duck_db
 
 
 ## Reproduce un efecto 2D (respiraciones íntimas del protagonista o impactos globales).
@@ -296,6 +316,8 @@ func _prewarm_core_streams() -> void:
 	for k_var: Variant in _sound_meta.keys():
 		var sid: StringName = StringName(str(k_var))
 		_ensure_variants_loaded(sid)
+	for extra_sid: StringName in [&"heartbeat_lub", &"heartbeat_dub", &"breath_exhausted", &"ear_ring"]:
+		_ensure_variants_loaded(extra_sid)
 
 
 func _pick_stream(sound_id: StringName) -> AudioStream:

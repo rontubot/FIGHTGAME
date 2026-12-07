@@ -235,9 +235,12 @@ func _physics_process(delta: float) -> void:
 		var torso_ratio: float = get_body_part_ratio(CombatEnums.BodyPart.TORSO)
 		if torso_ratio < 0.70:
 			stam_rate *= lerpf(0.58, 1.0, torso_ratio / 0.70)
-		# Si está muy dañado, recupera estamina un poco más lento
-		if get_damage_status() == CombatEnums.DamageStatus.CRITICAL:
-			stam_rate *= 0.75
+		# Si está herido, la fatiga y falta de aire ralentizan progresivamente la recuperación de estamina
+		var wound_diff: float = get_wound_difficulty_factor()
+		if wound_diff > 0.01:
+			stam_rate *= lerpf(1.0, 0.48, wound_diff)
+		elif get_damage_status() == CombatEnums.DamageStatus.CRITICAL:
+			stam_rate *= 0.65
 		_set_stamina(current_stamina + stam_rate * delta)
 
 	# Reinicio del índice de combo si pasa demasiado tiempo entre golpes
@@ -335,6 +338,16 @@ func get_stamina_ratio() -> float:
 	return clampf(current_stamina / maxf(1.0, max_stamina), 0.0, 1.0)
 
 
+## Factor de dificultad y fatiga cuando el protagonista está herido (0.0 sano -> 1.0 en estado crítico).
+func get_wound_difficulty_factor() -> float:
+	if target_group != &"enemies":
+		return 0.0
+	var hp_r: float = clampf(current_hp / maxf(1.0, max_hp), 0.0, 1.0)
+	if hp_r >= 0.58:
+		return 0.0
+	return clampf((0.58 - hp_r) / 0.58, 0.0, 1.0)
+
+
 ## Potencia de golpe dinámica según Estamina y resistencia real del brazo/pierna con el que golpeas.
 ## Un brazo golpeado pega notablemente más suave (hasta 0.46x de potencia).
 func get_strike_power_multiplier(hand_socket: StringName = &"hand_r") -> float:
@@ -357,17 +370,21 @@ func get_strike_power_multiplier(hand_socket: StringName = &"hand_r") -> float:
 	var arm_ratio: float = get_body_part_ratio(arm_part)
 	if arm_ratio < 0.75:
 		base_mult *= lerpf(0.46, 1.0, arm_ratio / 0.75)
+	var wound_diff: float = get_wound_difficulty_factor()
+	if wound_diff > 0.01:
+		base_mult *= lerpf(1.0, 0.78, wound_diff)
 	return base_mult
 
 
-## Factor de lentitud al atacar con un brazo (o pierna) muy golpeado: sale más pesado y menos explosivo.
+## Factor de lentitud al atacar con un brazo (o pierna) muy golpeado o estando severamente herido.
 func get_limb_startup_multiplier(hand_socket: StringName = &"hand_r") -> float:
+	var wound_slow: float = lerpf(1.0, 1.18, get_wound_difficulty_factor())
 	if hand_socket == &"foot_l" or hand_socket == &"foot_r":
 		var leg_r: float = get_body_part_ratio(CombatEnums.BodyPart.LEGS)
-		return lerpf(1.26, 1.0, clampf(leg_r / 0.75, 0.0, 1.0))
+		return lerpf(1.26, 1.0, clampf(leg_r / 0.75, 0.0, 1.0)) * wound_slow
 	var arm_part: CombatEnums.BodyPart = CombatEnums.BodyPart.LEFT_ARM if hand_socket == &"hand_l" else CombatEnums.BodyPart.RIGHT_ARM
 	var arm_r: float = get_body_part_ratio(arm_part)
-	return lerpf(1.24, 1.0, clampf(arm_r / 0.75, 0.0, 1.0))
+	return lerpf(1.24, 1.0, clampf(arm_r / 0.75, 0.0, 1.0)) * wound_slow
 
 
 func get_body_part_ratio(part: CombatEnums.BodyPart) -> float:
@@ -664,8 +681,10 @@ func request_light_attack(input_dir_world: Vector3) -> bool:
 		return false
 
 	# Los golpes ligeros SIEMPRE salen incluso con poca estamina (solo salen más cansados/débiles)
-	if current_stamina >= light_attack_stamina_cost:
-		consume_stamina(light_attack_stamina_cost)
+	var wound_cost_mult: float = lerpf(1.0, 1.28, get_wound_difficulty_factor())
+	var light_cost: float = light_attack_stamina_cost * wound_cost_mult
+	if current_stamina >= light_cost:
+		consume_stamina(light_cost)
 	else:
 		drain_stamina(current_stamina)
 
@@ -687,7 +706,8 @@ func request_heavy_attack(input_dir_world: Vector3) -> bool:
 			_buffered_attack_timer = 0.25
 		return false
 
-	if not consume_stamina(heavy_attack_stamina_cost):
+	var heavy_cost: float = heavy_attack_stamina_cost * lerpf(1.0, 1.28, get_wound_difficulty_factor())
+	if not consume_stamina(heavy_cost):
 		if dodge_component != null and target_group == &"enemies":
 			dodge_component.show_counter_feedback_failure("¡SIN ESTAMINA PARA PESADO!")
 		return false
@@ -866,7 +886,8 @@ func request_combat_dash(local_dir_2d: Vector2, dash_duration: float = 0.24) -> 
 	var dur: float = float(res.get("duration", dash_duration))
 	var had_threat: bool = bool(res.get("had_threat", false))
 
-	drain_stamina(7.5 if had_threat else 6.5)
+	var dash_drain: float = (7.5 if had_threat else 6.5) * lerpf(1.0, 1.28, get_wound_difficulty_factor())
+	drain_stamina(dash_drain)
 	_set_state(CombatEnums.CombatState.DODGING)
 	_state_timer = dur
 	return true
@@ -1948,9 +1969,11 @@ func receive_hit(
 		var is_healthy_boss_hit: bool = _is_healthy_boss_attack(attacker, attack_data)
 		var is_soft_boss_hit: bool = _is_soft_boss_attack(attacker, attack_data)
 		var since_guard_ms: int = Time.get_ticks_msec() - _guard_pressed_at_msec
+		var wound_diff_def: float = get_wound_difficulty_factor()
+		var eff_parry_ms: int = int(round(lerpf(float(_parry_window_msec), 195.0, wound_diff_def)))
 		var is_perfect_parry: bool = (
 			not is_healthy_boss_hit
-			and since_guard_ms <= _parry_window_msec
+			and since_guard_ms <= eff_parry_ms
 			and attack_data.attack_type not in [CombatEnums.AttackType.COUNTER, CombatEnums.AttackType.TAKEDOWN]
 		)
 		if is_perfect_parry:
@@ -1983,7 +2006,7 @@ func receive_hit(
 			parry_executed.emit(attacker, attack_data)
 			return false
 		var arms_avg: float = (get_body_part_ratio(CombatEnums.BodyPart.LEFT_ARM) + get_body_part_ratio(CombatEnums.BodyPart.RIGHT_ARM)) * 0.5
-		var arm_block_cost: float = guard_block_stamina_cost * lerpf(1.42, 1.0, clampf(arms_avg / 0.75, 0.0, 1.0))
+		var arm_block_cost: float = guard_block_stamina_cost * lerpf(1.42, 1.0, clampf(arms_avg / 0.75, 0.0, 1.0)) * lerpf(1.0, 1.32, wound_diff_def)
 		if is_healthy_boss_hit or attack_data.guard_break or not consume_stamina(arm_block_cost):
 			# Un Jefe en buen estado NO se puede bloquear: rompe tu guardia y te obliga a esquivarlo
 			final_hp_damage = attack_data.hp_damage * (0.78 if is_healthy_boss_hit else 0.75)
@@ -1993,12 +2016,12 @@ func receive_hit(
 			_state_timer = 0.44
 		else:
 			was_blocked = true
-			# Bloquear reduce el daño pero SIEMPRE traspasa un porcentaje real (24% -> hasta 38% si los brazos/equilibrio están gastados)
+			# Bloquear reduce el daño pero SIEMPRE traspasa un porcentaje real (24% -> hasta 44% si estás herido/fatigado)
 			var arm_fatigue_chip: float = clampf((0.75 - arms_avg) / 0.75, 0.0, 1.0)
 			var bal_fatigue_chip: float = clampf((0.60 - (current_structure / maxf(1.0, max_structure))) / 0.60, 0.0, 1.0)
-			var eff_chip_ratio: float = 0.14 if is_soft_boss_hit else clampf(guard_hp_chip_ratio + arm_fatigue_chip * 0.10 + bal_fatigue_chip * 0.06, 0.22, 0.40)
+			var eff_chip_ratio: float = 0.14 if is_soft_boss_hit else clampf(guard_hp_chip_ratio + arm_fatigue_chip * 0.10 + bal_fatigue_chip * 0.06 + wound_diff_def * 0.07, 0.22, 0.44)
 			final_hp_damage = maxf(1.5, attack_data.hp_damage * eff_chip_ratio)
-			final_structure_damage = attack_data.structure_damage * (0.35 if is_soft_boss_hit else guard_structure_ratio)
+			final_structure_damage = attack_data.structure_damage * (0.35 if is_soft_boss_hit else guard_structure_ratio * lerpf(1.0, 1.22, wound_diff_def))
 			# Bloquear un ataque suave de un Jefe con poco equilibrio lo desestabiliza y abre ventana de CONTRAATAQUE!
 			if is_soft_boss_hit and target_group == &"enemies" and attacker != null and is_instance_valid(attacker):
 				var boss_c: CombatComponent = _get_combat_component(attacker)
