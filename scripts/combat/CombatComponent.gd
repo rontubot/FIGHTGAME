@@ -96,6 +96,8 @@ var _stamina_regen_delay_timer: float = 0.0
 var _recent_damage_timer: float = 0.0
 var _buffered_attack_kind: int = 0 # 0=none, 1=light, 2=heavy
 var _buffered_attack_dir: Vector3 = Vector3.ZERO
+var _buffered_attack_height: int = -1
+var _buffered_attack_target: Node3D = null
 var _buffered_attack_timer: float = 0.0
 var _last_damage_status: CombatEnums.DamageStatus = CombatEnums.DamageStatus.INTACT
 var _telegraph_sent: bool = false
@@ -193,20 +195,26 @@ func _physics_process(delta: float) -> void:
 			_set_state(CombatEnums.CombatState.STRUCTURE_BROKEN)
 			_state_timer = maxf(_state_timer, 1.4)
 
-	# Procesar input buffer de ataque para encadenar combos fluidos sin perder clics
+	# Procesar input buffer de ataque para encadenar combos fluidos sin perder clics ni perder la altura apuntada
 	if _buffered_attack_timer > 0.0:
 		_buffered_attack_timer -= delta
 		if _buffered_attack_kind != 0 and can_attack():
 			var kind: int = _buffered_attack_kind
 			var bdir: Vector3 = _buffered_attack_dir
+			var bh: int = _buffered_attack_height
+			var bt: Node3D = _buffered_attack_target if (_buffered_attack_target != null and is_instance_valid(_buffered_attack_target)) else null
 			_buffered_attack_kind = 0
+			_buffered_attack_height = -1
+			_buffered_attack_target = null
 			_buffered_attack_timer = 0.0
 			if kind == 1:
-				request_light_attack(bdir)
+				request_light_attack(bdir, bh, bt)
 			elif kind == 2:
-				request_heavy_attack(bdir)
+				request_heavy_attack(bdir, bh, bt)
 		elif _buffered_attack_timer <= 0.0:
 			_buffered_attack_kind = 0
+			_buffered_attack_height = -1
+			_buffered_attack_target = null
 
 	# Regeneración gradual de Postura tras un periodo sin recibir impactos
 	if _structure_regen_delay_timer > 0.0:
@@ -652,7 +660,7 @@ func arm_ai_parry(allow_from_stun: bool = false) -> bool:
 	return true
 
 
-func request_light_attack(input_dir_world: Vector3) -> bool:
+func request_light_attack(input_dir_world: Vector3, aimed_height: int = -1, preferred_target: Node3D = null) -> bool:
 	if not is_alive() or current_moveset == null:
 		return false
 
@@ -673,10 +681,12 @@ func request_light_attack(input_dir_world: Vector3) -> bool:
 			return _begin_attack(counter_atk, input_dir_world, counter_target_node)
 
 	if not can_attack():
-		# Encolar el golpe (input buffer) si estamos en medio de un golpe, esquive o contraataque para fluidez total
+		# Encolar el golpe (input buffer) conservando la zona exacta del cuerpo que estás apuntando con el mouse
 		if current_state in [CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.RECOVERY, CombatEnums.CombatState.COUNTERING, CombatEnums.CombatState.DODGING]:
 			_buffered_attack_kind = 1
 			_buffered_attack_dir = input_dir_world
+			_buffered_attack_height = aimed_height
+			_buffered_attack_target = preferred_target
 			_buffered_attack_timer = 0.25
 		return false
 
@@ -689,20 +699,22 @@ func request_light_attack(input_dir_world: Vector3) -> bool:
 		drain_stamina(current_stamina)
 
 	var base_atk: AttackData = current_moveset.get_light_attack(_combo_step_light)
-	var target_preview: Node3D = find_soft_lock_target(input_dir_world, base_atk.magnet_range)
-	var final_atk: AttackData = _resolve_situational_attack(false, target_preview, base_atk)
+	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 4.4)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
+	var final_atk: AttackData = _resolve_situational_attack(false, target_preview, base_atk, aimed_height)
 	_combo_step_light += 1
 	_combo_reset_timer = current_moveset.combo_reset_time
 	return _begin_attack(final_atk, input_dir_world, target_preview)
 
 
-func request_heavy_attack(input_dir_world: Vector3) -> bool:
+func request_heavy_attack(input_dir_world: Vector3, aimed_height: int = -1, preferred_target: Node3D = null) -> bool:
 	if not is_alive() or current_moveset == null:
 		return false
 	if not can_attack():
 		if current_state in [CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.RECOVERY, CombatEnums.CombatState.COUNTERING, CombatEnums.CombatState.DODGING]:
 			_buffered_attack_kind = 2
 			_buffered_attack_dir = input_dir_world
+			_buffered_attack_height = aimed_height
+			_buffered_attack_target = preferred_target
 			_buffered_attack_timer = 0.25
 		return false
 
@@ -713,8 +725,8 @@ func request_heavy_attack(input_dir_world: Vector3) -> bool:
 		return false
 
 	var base_atk: AttackData = current_moveset.get_heavy_attack(_combo_step_heavy)
-	var target_preview: Node3D = find_soft_lock_target(input_dir_world, base_atk.magnet_range)
-	var final_atk: AttackData = _resolve_situational_attack(true, target_preview, base_atk)
+	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 4.4)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
+	var final_atk: AttackData = _resolve_situational_attack(true, target_preview, base_atk, aimed_height)
 	_combo_step_heavy += 1
 	_combo_reset_timer = current_moveset.combo_reset_time
 	return _begin_attack(final_atk, input_dir_world, target_preview)
@@ -1243,7 +1255,7 @@ func bind_situational_detector(detector: SituationalCombatDetector) -> void:
 	situational_detector = detector
 
 
-func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: AttackData) -> AttackData:
+func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: AttackData, aimed_height: int = -1) -> AttackData:
 	# 0. DETECCIÓN EXPERIMENTAL AUTOMÁTICA DE RIVAL EN EL SUELO / ARRODILLADO / SENTADO / AGACHADO:
 	# Si el objetivo está en la lona o su cabeza está baja, el personaje adapta automáticamente el golpe hacia abajo
 	# (Ground-and-Pound encima, Pisotón, Patada rasante, Uppercut bajo, Rodillazo o Gancho picado).
@@ -1252,10 +1264,21 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 		if grounded_atk != null:
 			return grounded_atk
 
+	# 1. APUNTADO CON MOUSE A LA ZONA BAJA (PIERNAS): ejecuta patadas bajas alternadas en combo fluido
+	if aimed_height == int(CombatEnums.AttackHeight.LOW):
+		if current_moveset != null and current_moveset.is_weapon_moveset:
+			# Con arma: alterna barrido bajo con el tubo y patada baja izquierda para fluidez marcial
+			if _last_anim_state != &"weapon_pipe_low_sweep_r":
+				var low_wep: AttackData = _resolve_weapon_situational_attack(is_heavy, target, base_attack, aimed_height)
+				if low_wep != null and low_wep.attack_height == CombatEnums.AttackHeight.LOW:
+					return low_wep
+			return _build_player_low_kick(is_heavy, true)
+		return _build_player_low_kick(is_heavy, false)
+
 	if current_moveset == null:
 		return base_attack
 	if current_moveset.is_weapon_moveset:
-		return _resolve_weapon_situational_attack(is_heavy, target, base_attack)
+		return _resolve_weapon_situational_attack(is_heavy, target, base_attack, aimed_height)
 
 	var stance: CombatEnums.Stance = dodge_component.current_stance if dodge_component != null else CombatEnums.Stance.STANDING
 	var vel: Vector3 = owner_body.velocity if owner_body != null else Vector3.ZERO
@@ -1273,6 +1296,20 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 		if a != null and not seen_ids.has(a.attack_id):
 			seen_ids[a.attack_id] = true
 			pool.append(a)
+
+	# Si el jugador apuntó arriba o al medio con golpe pesado, incluir golpes de la misma altura para que SIEMPRE obedezca la mira
+	if aimed_height >= 0 and is_heavy:
+		for a_l: AttackData in current_moveset.light_combo:
+			if a_l != null and int(a_l.attack_height) == aimed_height and not seen_ids.has(a_l.attack_id):
+				seen_ids[a_l.attack_id] = true
+				var boosted_h: AttackData = a_l.duplicate() as AttackData
+				boosted_h.attack_type = CombatEnums.AttackType.HEAVY
+				boosted_h.hp_damage *= 1.38
+				boosted_h.structure_damage *= 1.42
+				boosted_h.knockback_force *= 1.25
+				boosted_h.startup_time *= 1.22
+				boosted_h.guard_break = true
+				pool.append(boosted_h)
 
 	var sit_keys: Array[String] = []
 	if is_heavy:
@@ -1305,6 +1342,13 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 		var score: float = randf_range(0.0, 0.78)
 		var anim_s: String = String(cand.animation_state).to_lower()
 		var cand_hand: int = _get_attack_hand_sign(cand)
+
+		# 0. PRIORIDAD MÁXIMA DE MIRA DEL MOUSE (Cabeza = HIGH, Cuerpo = MID) manteniendo alternancia fluida de combo
+		if aimed_height >= 0:
+			if int(cand.attack_height) == aimed_height:
+				score += 9.5
+			else:
+				score -= 7.5
 
 		# 1. REGLA ANTI-REPETICIÓN: jamás encadenar el mismo golpe (adiós a 3 uppercuts o 3 jabs idénticos)
 		if cand.attack_id == _last_attack_id:
@@ -1397,8 +1441,8 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 
 
 ## Resolución situacional completa para ARMAS (tubo, palo, bate, etc.):
-## Adapta el golpe según altura (arriba/abajo), distancia (infighting vs alcance), paredes estrechas, flancos y flujo continuo.
-func _resolve_weapon_situational_attack(is_heavy: bool, target: Node3D, base_attack: AttackData) -> AttackData:
+## Adapta el golpe según altura apuntada con el mouse (arriba/medio/abajo), distancia, paredes estrechas y flujo continuo.
+func _resolve_weapon_situational_attack(is_heavy: bool, target: Node3D, base_attack: AttackData, aimed_height: int = -1) -> AttackData:
 	var stance: CombatEnums.Stance = dodge_component.current_stance if dodge_component != null else CombatEnums.Stance.STANDING
 	var vel: Vector3 = owner_body.velocity if owner_body != null else Vector3.ZERO
 	var sit: Dictionary = {}
@@ -1456,6 +1500,13 @@ func _resolve_weapon_situational_attack(is_heavy: bool, target: Node3D, base_att
 	for cand: AttackData in pool:
 		var score: float = randf_range(0.0, 0.72)
 		var anim_s: String = String(cand.animation_state).to_lower()
+
+		# 0. PRIORIDAD DE MIRA DEL MOUSE EN ARMAS (Cabeza / Cuerpo / Piernas) manteniendo fluidez del combo
+		if aimed_height >= 0:
+			if int(cand.attack_height) == aimed_height:
+				score += 9.0
+			else:
+				score -= 6.5
 
 		# 1. Jamás repetir el mismo movimiento de arma dos veces seguidas
 		if cand.attack_id == _last_attack_id:
@@ -1540,6 +1591,92 @@ func _resolve_weapon_situational_attack(is_heavy: bool, target: Node3D, base_att
 		dodge_component.set_stance(CombatEnums.Stance.STANDING)
 
 	return best_atk
+
+
+## Genera patadas bajas fluidas y alternadas (der/izq) cuando el jugador apunta con el mouse a las piernas (LOW),
+## manteniendo la cadena de combo continua entre Cabeza -> Cuerpo -> Piernas -> Cabeza.
+func _build_player_low_kick(is_heavy: bool, force_left: bool = false) -> AttackData:
+	var use_left: bool = force_left
+	if not force_left:
+		if _last_anim_state == &"player_low_kick_r" or _last_anim_state == &"player_low_oblique_kick_r":
+			use_left = true
+		elif _last_anim_state == &"player_low_kick_l" or _last_anim_state == &"player_low_sweep_kick_l":
+			use_left = false
+		else:
+			# Alternar respecto al último lado golpeado para encadenar puño der -> patada izq o puño izq -> patada der
+			use_left = (_last_strike_hand > 0)
+
+	var atk: AttackData = AttackData.new()
+	atk.attack_height = CombatEnums.AttackHeight.LOW
+	atk.cancellable_to_defense = not is_heavy
+	atk.impact_window = 0.38
+	atk.range_distance = 1.85
+	atk.hit_radius = 0.80
+	atk.magnet_range = 3.8
+	atk.set_meta(&"ground_strike_lunge_dist", 1.04)
+
+	if is_heavy:
+		if use_left:
+			atk.attack_id = &"player_low_sweep_kick_l"
+			atk.animation_state = &"player_low_sweep_kick_l"
+			atk.display_name = "Patada Baja Circular Izq"
+			atk.hitbox_socket = &"foot_l"
+			atk.attack_type = CombatEnums.AttackType.HEAVY
+			atk.attack_direction = CombatEnums.AttackDirection.LEFT
+			atk.hp_damage = 16.5
+			atk.structure_damage = 34.0
+			atk.guard_break = true
+			atk.knockback_force = 5.4
+			atk.startup_time = 0.24
+			atk.active_time = 0.16
+			atk.recovery_time = 0.26
+			atk.hitstop_duration = 0.055
+		else:
+			atk.attack_id = &"player_low_oblique_kick_r"
+			atk.animation_state = &"player_low_oblique_kick_r"
+			atk.display_name = "Patada Frontal a Rodilla Der"
+			atk.hitbox_socket = &"foot_r"
+			atk.attack_type = CombatEnums.AttackType.HEAVY
+			atk.attack_direction = CombatEnums.AttackDirection.CENTER
+			atk.hp_damage = 17.5
+			atk.structure_damage = 38.0
+			atk.guard_break = true
+			atk.knockback_force = 6.2
+			atk.startup_time = 0.25
+			atk.active_time = 0.16
+			atk.recovery_time = 0.26
+			atk.hitstop_duration = 0.058
+	else:
+		if use_left:
+			atk.attack_id = &"player_low_kick_l"
+			atk.animation_state = &"player_low_kick_l"
+			atk.display_name = "Low Kick Izquierdo"
+			atk.hitbox_socket = &"foot_l"
+			atk.attack_type = CombatEnums.AttackType.LIGHT
+			atk.attack_direction = CombatEnums.AttackDirection.LEFT
+			atk.hp_damage = 11.5
+			atk.structure_damage = 22.0
+			atk.knockback_force = 3.2
+			atk.startup_time = 0.17
+			atk.active_time = 0.15
+			atk.recovery_time = 0.22
+			atk.hitstop_duration = 0.040
+		else:
+			atk.attack_id = &"player_low_kick_r"
+			atk.animation_state = &"player_low_kick_r"
+			atk.display_name = "Low Kick Derecho"
+			atk.hitbox_socket = &"foot_r"
+			atk.attack_type = CombatEnums.AttackType.LIGHT
+			atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+			atk.hp_damage = 12.0
+			atk.structure_damage = 24.0
+			atk.knockback_force = 3.5
+			atk.startup_time = 0.18
+			atk.active_time = 0.15
+			atk.recovery_time = 0.22
+			atk.hitstop_duration = 0.042
+
+	return atk
 
 
 func _get_attack_hand_sign(atk: AttackData) -> int:
@@ -2460,13 +2597,14 @@ func _poll_physical_strike_contact() -> void:
 	var fwd: Vector3 = _get_forward_dir()
 	var is_wep: bool = (current_moveset != null and current_moveset.is_weapon_moveset) or sock_name == &"weapon_socket"
 	var is_low_ground: bool = bool(active_attack.get_meta(&"is_low_ground_strike", false))
-	var y_bias: float = float(active_attack.get_meta(&"ground_strike_y_bias", 0.0)) if is_low_ground else 0.0
+	var is_low_kick: bool = (not is_low_ground and active_attack.attack_height == CombatEnums.AttackHeight.LOW and (sock_name == &"foot_l" or sock_name == &"foot_r"))
+	var y_bias: float = float(active_attack.get_meta(&"ground_strike_y_bias", 0.0)) if is_low_ground else (-0.06 if is_low_kick else 0.0)
 	if is_wep and not is_low_ground:
 		if active_attack.attack_height == CombatEnums.AttackHeight.LOW:
 			y_bias = -0.26
 		elif active_attack.attack_height == CombatEnums.AttackHeight.HIGH:
 			y_bias = 0.06
-	var tip_offset: Vector3 = fwd * (0.48 if is_wep else (0.24 if is_low_ground else 0.14)) + Vector3(0.0, y_bias, 0.0)
+	var tip_offset: Vector3 = fwd * (0.48 if is_wep else (0.24 if (is_low_ground or is_low_kick) else 0.14)) + Vector3(0.0, y_bias, 0.0)
 	var cur_pos: Vector3 = raw_socket_pos + tip_offset
 	var prev_pos: Vector3 = _prev_strike_socket_pos + tip_offset
 	_prev_strike_socket_pos = raw_socket_pos

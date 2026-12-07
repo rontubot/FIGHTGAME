@@ -48,6 +48,7 @@ var _active_boss: EnemyAIController = null
 ## Post-procesado global de visión borrosa / conmoción por cada golpe recibido (funciona en TODOS los Stages)
 var _impact_blur_rect: ColorRect = null
 var _impact_blur_mat: ShaderMaterial = null
+var _target_zone_reticle: TargetZoneArcReticle = null
 var _blur_intensity: float = 0.0
 var _blur_chromatic: float = 0.0
 var _blur_vignette: float = 0.0
@@ -64,6 +65,7 @@ var _surround_summary: String = "Postura: RELAJADA"
 
 func _ready() -> void:
 	_build_impact_blur_overlay()
+	_build_target_zone_reticle()
 	_build_cinematic_top_left_hud()
 	_apply_debug_visibility()
 
@@ -71,6 +73,8 @@ func _ready() -> void:
 	_stage_manager = get_node_or_null(stage_manager_path) as StageFlowManager
 
 	if _player != null:
+		if _target_zone_reticle != null:
+			_target_zone_reticle.bind_player(_player)
 		if _player.combat_component != null:
 			_player.combat_component.hp_changed.connect(_on_hp_changed)
 			_player.combat_component.stamina_changed.connect(_on_stamina_changed)
@@ -84,6 +88,10 @@ func _ready() -> void:
 			_player.combat_component.damage_status_changed.connect(_on_damage_status_changed)
 			_player.combat_component.moveset_changed.connect(_on_moveset_changed)
 			_player.combat_component.attack_started.connect(_on_player_attack_started)
+			_player.combat_component.attack_landed.connect(func(_v: Node3D, _a: AttackData, _b: bool) -> void:
+				if _target_zone_reticle != null:
+					_target_zone_reticle.notify_strike_pulse()
+			)
 			_player.combat_component.arkham_counter_executed.connect(_on_arkham_counter_executed)
 			_player.combat_component.stealth_takedown_executed.connect(func(_a: Node3D, _v: Node3D) -> void:
 				_show_feedback("★ NOQUEO SIGILOSO", Color(0.45, 0.96, 0.68, 1.0), 1.5)
@@ -201,6 +209,13 @@ func _build_impact_blur_overlay() -> void:
 	_impact_blur_rect.color = Color(1.0, 1.0, 1.0, 1.0)
 	add_child(_impact_blur_rect)
 	move_child(_impact_blur_rect, 0)
+
+
+func _build_target_zone_reticle() -> void:
+	_target_zone_reticle = TargetZoneArcReticle.new()
+	_target_zone_reticle.name = "TargetZoneArcReticle"
+	add_child(_target_zone_reticle)
+	move_child(_target_zone_reticle, 1)
 
 
 func trigger_impact_vision_blur(strength: float, chromatic: float = 0.008, vignette: float = 0.45) -> void:

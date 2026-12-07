@@ -11,10 +11,12 @@ signal stealth_state_changed(is_stealth: bool, stealth_target_ready: bool)
 
 @export_group("Immersive Over-the-Shoulder Camera")
 @export var mouse_sensitivity: float = 0.0028
-@export var min_pitch_deg: float = -42.0
-@export var max_pitch_deg: float = 20.0
+@export var min_pitch_deg: float = -44.0
+@export var max_pitch_deg: float = 26.0
 @export var body_follow_mouse_speed: float = 22.0
 @export var proximity_focus_assist_strength: float = 1.55
+@export var exploration_camera_distance: float = 2.42
+@export var combat_camera_distance: float = 1.76
 
 @export_group("Grounded Footwork & Stealth")
 @export var acceleration: float = 16.0
@@ -45,6 +47,10 @@ var _mouse_idle_timer: float = 0.0
 var _situation_poll_timer: float = 0.0
 var _camera_shake: float = 0.0
 var _camera_base_offset: Vector3 = Vector3(0.32, 1.52, 0.0)
+var _exploration_camera_offset: Vector3 = Vector3(0.32, 1.52, 0.0)
+var _combat_camera_offset: Vector3 = Vector3(0.38, 1.48, 0.0)
+var _aim_selected_target: Node3D = null
+var _aim_selected_height: CombatEnums.AttackHeight = CombatEnums.AttackHeight.HIGH
 var _breath_timer: float = 1.6
 var _injury_intensity: float = 0.0
 var _cardiac_phase: float = 0.0
@@ -70,6 +76,8 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if camera_pivot != null:
 		_camera_base_offset = camera_pivot.position
+		_exploration_camera_offset = camera_pivot.position
+		_combat_camera_offset = Vector3(camera_pivot.position.x + 0.06, camera_pivot.position.y - 0.04, camera_pivot.position.z)
 		camera_pivot.rotation.x = _camera_pitch
 	if camera_3d != null:
 		_base_camera_fov = camera_3d.fov
@@ -106,10 +114,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event.is_action_pressed(&"attack_light"):
 		_exit_stealth()
-		combat_component.request_light_attack(aim_dir)
+		_update_mouse_aim_targeting()
+		combat_component.request_light_attack(aim_dir, int(_aim_selected_height), _aim_selected_target)
 	elif event.is_action_pressed(&"attack_heavy"):
 		_exit_stealth()
-		combat_component.request_heavy_attack(aim_dir)
+		_update_mouse_aim_targeting()
+		combat_component.request_heavy_attack(aim_dir, int(_aim_selected_height), _aim_selected_target)
 	elif event.is_action_pressed(&"throw_weapon"):
 		# Ruedita del mouse: lanza el arma equipada (o un objeto cercano) hacia lo que estés apuntando
 		_exit_stealth()
@@ -347,6 +357,8 @@ func _physics_process(delta: float) -> void:
 		_update_player_status_card_tag(false, Vector2.ZERO)
 
 	_update_combat_readiness()
+	_update_combat_camera_zoom(delta)
+	_update_mouse_aim_targeting()
 	enforce_fighter_body_separation(delta, 0.86)
 
 	if _situation_poll_timer <= 0.0:
@@ -514,13 +526,133 @@ func set_exploration_mode(enabled: bool) -> void:
 	is_exploration_mode = enabled
 
 
+func get_aim_selected_target() -> Node3D:
+	if _aim_selected_target != null and is_instance_valid(_aim_selected_target):
+		return _aim_selected_target
+	return null
+
+
+func get_aim_selected_height() -> CombatEnums.AttackHeight:
+	return _aim_selected_height
+
+
+## Acerca dinámicamente la cámara sobre el hombro durante el combate para nivelar con precisión
+## la mira del mouse entre Cabeza (HIGH), Cuerpo (MID) y Piernas (LOW).
+func _update_combat_camera_zoom(delta: float) -> void:
+	if spring_arm == null:
+		return
+	var in_combat_cam: bool = is_in_combat_posture() and not is_sprinting
+	var desired_offset: Vector3 = _combat_camera_offset if in_combat_cam else _exploration_camera_offset
+	_camera_base_offset = _camera_base_offset.lerp(desired_offset, clampf(delta * 6.5, 0.0, 1.0))
+
+	if _camera_tween != null and _camera_tween.is_valid():
+		return
+	var desired_len: float = combat_camera_distance if in_combat_cam else exploration_camera_distance
+	spring_arm.spring_length = lerpf(spring_arm.spring_length, desired_len, clampf(delta * 6.0, 0.0, 1.0))
+
+
+## Detecta a qué rival estás apuntando con el mouse y a qué zona exacta del cuerpo (Cabeza / Cuerpo / Piernas).
+func _update_mouse_aim_targeting() -> void:
+	var tree: SceneTree = get_tree()
+	if tree == null or camera_3d == null or combat_component == null or not combat_component.is_alive():
+		_aim_selected_target = null
+		return
+
+	var cam_origin: Vector3 = camera_3d.global_position
+	var cam_fwd: Vector3 = -camera_3d.global_transform.basis.z.normalized()
+	var cam_fwd_flat: Vector3 = Vector3(cam_fwd.x, 0.0, cam_fwd.z)
+	if cam_fwd_flat.length_squared() < 0.001:
+		cam_fwd_flat = _get_mouse_look_forward()
+	else:
+		cam_fwd_flat = cam_fwd_flat.normalized()
+
+	var max_aim_dist: float = 6.2 if is_in_combat_posture() else 4.8
+	var best_enemy: Node3D = null
+	var best_score: float = -999.0
+
+	for node: Node in tree.get_nodes_in_group(&"enemies"):
+		if not (node is Node3D):
+			continue
+		var enemy: Node3D = node as Node3D
+		var e_combat: CombatComponent = enemy.get_node_or_null("Components/CombatComponent") as CombatComponent
+		if e_combat != null and not e_combat.is_alive():
+			continue
+		var diff_player: Vector3 = enemy.global_position - global_position
+		if absf(diff_player.y) > 2.0:
+			continue
+		var flat_dist: float = Vector2(diff_player.x, diff_player.z).length()
+		if flat_dist < 0.25 or flat_dist > max_aim_dist:
+			continue
+		var to_e_flat: Vector3 = Vector3(diff_player.x, 0.0, diff_player.z) / maxf(0.01, flat_dist)
+		var fwd_dot: float = cam_fwd_flat.dot(to_e_flat)
+		if fwd_dot < 0.56:
+			continue
+
+		# Alineación 3D del rayo de cámara contra el centro del torso del rival + leve sesgo de cercanía
+		var e_center: Vector3 = enemy.global_position + Vector3(0.0, 1.05, 0.0)
+		var to_center: Vector3 = e_center - cam_origin
+		var ray_dot: float = cam_fwd.dot(to_center.normalized())
+		var score: float = ray_dot * 3.0 + fwd_dot * 1.4 - (flat_dist / max_aim_dist) * 0.65
+		if enemy == _aim_selected_target:
+			score += 0.14 # Histéresis sutil para no saltar bruscamente entre dos rivales pegados
+		if score > best_score:
+			best_score = score
+			best_enemy = enemy
+
+	_aim_selected_target = best_enemy
+
+	if best_enemy != null:
+		var e_combat_sel: CombatComponent = best_enemy.get_node_or_null("Components/CombatComponent") as CombatComponent
+		if e_combat_sel != null and e_combat_sel.current_state == CombatEnums.CombatState.KNOCKED_DOWN:
+			_aim_selected_height = CombatEnums.AttackHeight.LOW
+			return
+
+		# Intersección del rayo de cámara con el plano vertical del rival -> altura exacta apuntada
+		var to_e_cam: Vector3 = best_enemy.global_position - cam_origin
+		var horiz_dist: float = Vector2(to_e_cam.x, to_e_cam.z).length()
+		var horiz_ray: float = maxf(0.20, Vector2(cam_fwd.x, cam_fwd.z).length())
+		var ray_t: float = horiz_dist / horiz_ray
+		var aim_world_y: float = cam_origin.y + cam_fwd.y * ray_t
+
+		var target_scale: float = 1.0
+		if best_enemy is FighterBase and (best_enemy as FighterBase).stats != null:
+			target_scale = clampf((best_enemy as FighterBase).stats.visual_scale, 0.75, 1.45)
+		var rel_h: float = (aim_world_y - best_enemy.global_position.y) / (1.72 * target_scale)
+
+		# Umbrales ergonómicos con histéresis suave entre Cabeza (HIGH), Cuerpo (MID) y Piernas (LOW)
+		match _aim_selected_height:
+			CombatEnums.AttackHeight.HIGH:
+				if rel_h < 0.34:
+					_aim_selected_height = CombatEnums.AttackHeight.LOW
+				elif rel_h < 0.68:
+					_aim_selected_height = CombatEnums.AttackHeight.MID
+			CombatEnums.AttackHeight.MID:
+				if rel_h >= 0.74:
+					_aim_selected_height = CombatEnums.AttackHeight.HIGH
+				elif rel_h < 0.35:
+					_aim_selected_height = CombatEnums.AttackHeight.LOW
+			_:
+				if rel_h >= 0.74:
+					_aim_selected_height = CombatEnums.AttackHeight.HIGH
+				elif rel_h >= 0.41:
+					_aim_selected_height = CombatEnums.AttackHeight.MID
+	else:
+		# Sin rival en mira: derivar altura desde la inclinación vertical (pitch) del mouse
+		if _camera_pitch >= -0.07:
+			_aim_selected_height = CombatEnums.AttackHeight.HIGH
+		elif _camera_pitch >= -0.26:
+			_aim_selected_height = CombatEnums.AttackHeight.MID
+		else:
+			_aim_selected_height = CombatEnums.AttackHeight.LOW
+
+
 func transition_camera_spring(target_length: float, duration: float = 0.75, target_pitch_deg: float = -11.0) -> void:
 	if spring_arm == null:
 		return
 	if _camera_tween != null and _camera_tween.is_valid():
 		_camera_tween.kill()
 	# Mantener siempre la cámara cercana a la espalda para inmersión de simulador
-	var clamped_len: float = clampf(target_length, 2.0, 3.1)
+	var clamped_len: float = clampf(target_length, 1.70, 2.90)
 	_camera_tween = create_tween()
 	_camera_tween.tween_property(spring_arm, "spring_length", clamped_len, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	if camera_pivot != null:

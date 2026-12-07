@@ -3021,6 +3021,95 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["knee_r"] = Vector3(-54.0, 0.0, 0.0)
 			return p
 
+		&"player_low_kick_r":
+			# Low kick derecho rápido de Muay Thai / Kickboxing al muslo/pantorrilla
+			if is_windup:
+				p["pelvis_pos"] = Vector3(-0.05, 0.87, 0.03)
+				p["pelvis"] = Vector3(2.0, -28.0, -6.0)
+				p["waist"] = Vector3(-4.0, -14.0, -4.0)
+				p["chest"] = Vector3(-6.0, -10.0, -4.0)
+				p["hip_r"] = Vector3(34.0, -24.0, 22.0)
+				p["knee_r"] = Vector3(-84.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(-16.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(16.0, 8.0, -6.0)
+				p["knee_l"] = Vector3(-24.0, 0.0, 0.0)
+			else:
+				p["pelvis_pos"] = Vector3(-0.04, 0.86, -0.10)
+				p["pelvis"] = Vector3(4.0, 34.0, -10.0)
+				p["waist"] = Vector3(-4.0, 18.0, -8.0)
+				p["chest"] = Vector3(-6.0, -12.0, -6.0)
+				p["head"] = Vector3(-6.0, -14.0, 4.0)
+				p["shoulder_r"] = Vector3(-16.0, -14.0, 28.0)
+				p["elbow_r"] = Vector3(44.0, 0.0, 0.0)
+				p["shoulder_l"] = Vector3(72.0, 22.0, 20.0)
+				p["elbow_l"] = Vector3(124.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(48.0, 20.0, 16.0)
+				p["knee_r"] = Vector3(-12.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(-32.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(14.0, 12.0, -6.0)
+				p["knee_l"] = Vector3(-18.0, 0.0, 0.0)
+			return p
+
+		&"player_low_kick_l", &"player_low_sweep_kick_l":
+			# Switch low kick izquierdo / barrido fuerte a la tibia/muslo manteniendo guardia alta derecha
+			var is_sweep_heavy: bool = (anim_state == &"player_low_sweep_kick_l")
+			if is_windup:
+				p["pelvis_pos"] = Vector3(0.05, 0.86, 0.04)
+				p["pelvis"] = Vector3(2.0, 26.0, 6.0)
+				p["waist"] = Vector3(-4.0, 14.0, 4.0)
+				p["chest"] = Vector3(-6.0, 12.0, 4.0)
+				p["hip_l"] = Vector3(40.0 if is_sweep_heavy else 32.0, 22.0, -24.0)
+				p["knee_l"] = Vector3(-90.0 if is_sweep_heavy else -82.0, 0.0, 0.0)
+				p["ankle_l"] = Vector3(-18.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(16.0, -6.0, 6.0)
+				p["knee_r"] = Vector3(-24.0, 0.0, 0.0)
+			else:
+				p["pelvis_pos"] = Vector3(0.03, 0.85, -0.11)
+				p["pelvis"] = Vector3(4.0, -38.0 if is_sweep_heavy else -30.0, 10.0)
+				p["waist"] = Vector3(-4.0, -18.0, 8.0)
+				p["chest"] = Vector3(-6.0, 14.0, 6.0)
+				p["head"] = Vector3(-6.0, 14.0, -4.0)
+				p["shoulder_l"] = Vector3(-16.0, 14.0, -28.0)
+				p["elbow_l"] = Vector3(42.0, 0.0, 0.0)
+				p["shoulder_r"] = Vector3(72.0, -22.0, -20.0)
+				p["elbow_r"] = Vector3(124.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(54.0 if is_sweep_heavy else 46.0, -18.0, -16.0)
+				p["knee_l"] = Vector3(-10.0, 0.0, 0.0)
+				p["ankle_l"] = Vector3(-34.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(14.0, -10.0, 6.0)
+				p["knee_r"] = Vector3(-18.0, 0.0, 0.0)
+			return p
+
+		&"player_low_oblique_kick_r":
+			# Patada oblicua / pisada frontal rápida a la rodilla/muslo (detiene avance y rompe postura)
+			if is_windup:
+				p["pelvis_pos"] = Vector3(-0.04, 0.88, 0.05)
+				p["pelvis"] = Vector3(6.0, 10.0, -6.0)
+				p["waist"] = Vector3(6.0, 6.0, -4.0)
+				p["chest"] = Vector3(4.0, 4.0, -4.0)
+				p["hip_r"] = Vector3(76.0, -6.0, 6.0)
+				p["knee_r"] = Vector3(-104.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(18.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(14.0, 6.0, -4.0)
+				p["knee_l"] = Vector3(-22.0, 0.0, 0.0)
+			else:
+				p["pelvis_pos"] = Vector3(-0.04, 0.88, -0.12)
+				p["pelvis"] = Vector3(14.0, -12.0, -8.0)
+				p["waist"] = Vector3(12.0, -8.0, -6.0)
+				p["chest"] = Vector3(8.0, -6.0, -4.0)
+				p["neck"] = Vector3(-10.0, 6.0, 4.0)
+				p["head"] = Vector3(-10.0, 8.0, 4.0)
+				p["shoulder_r"] = Vector3(-16.0, -12.0, 24.0)
+				p["elbow_r"] = Vector3(44.0, 0.0, 0.0)
+				p["shoulder_l"] = Vector3(70.0, 20.0, 18.0)
+				p["elbow_l"] = Vector3(122.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(64.0, -4.0, 6.0)
+				p["knee_r"] = Vector3(-8.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(22.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(10.0, 8.0, -4.0)
+				p["knee_l"] = Vector3(-16.0, 0.0, 0.0)
+			return p
+
 		&"boss_front_kick_r":
 			if is_windup:
 				p["pelvis_pos"] = Vector3(-0.04, 0.89, 0.06)
