@@ -616,12 +616,19 @@ func set_guarding(active: bool, is_fresh_press: bool = false) -> void:
 
 
 ## Activa o refresca la ventana exacta de Parry perfecto para la IA del Jefe justo antes del impacto.
-func arm_ai_parry() -> bool:
+## Cuando `allow_from_stun` es true, un Jefe en buen estado puede romper un combo del jugador desde STUNNED/RECOVERY.
+func arm_ai_parry(allow_from_stun: bool = false) -> bool:
 	if not is_alive():
 		return false
-	if current_state != CombatEnums.CombatState.GUARDING and not can_cancel_into_defense():
+	var can_break_combo: bool = allow_from_stun and current_state in [
+		CombatEnums.CombatState.STUNNED,
+		CombatEnums.CombatState.RECOVERY,
+		CombatEnums.CombatState.STARTUP,
+	]
+	if current_state != CombatEnums.CombatState.GUARDING and not can_cancel_into_defense() and not can_break_combo:
 		return false
 	_cancel_active_attack()
+	_knockback_velocity = Vector3.ZERO
 	_guard_pressed_at_msec = Time.get_ticks_msec()
 	_critical_parry_guard_timer = 0.0
 	_set_state(CombatEnums.CombatState.GUARDING)
@@ -1670,7 +1677,7 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 			atk.active_time = 0.16
 			atk.recovery_time = 0.22
 			atk.hitstop_duration = 0.042
-			atk.set_meta(&"ground_strike_lunge_dist", 0.62)
+			atk.set_meta(&"ground_strike_lunge_dist", 0.94)
 			atk.set_meta(&"ground_strike_y_bias", -0.18)
 		&"ground_pound_l":
 			atk.display_name = "Martillo al Suelo Izq"
@@ -1685,7 +1692,7 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 			atk.active_time = 0.16
 			atk.recovery_time = 0.22
 			atk.hitstop_duration = 0.040
-			atk.set_meta(&"ground_strike_lunge_dist", 0.62)
+			atk.set_meta(&"ground_strike_lunge_dist", 0.94)
 			atk.set_meta(&"ground_strike_y_bias", -0.18)
 		&"ground_stomp_r":
 			atk.display_name = "Pisotón Brutal"
@@ -1701,7 +1708,7 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 			atk.active_time = 0.17
 			atk.recovery_time = 0.28
 			atk.hitstop_duration = 0.060
-			atk.set_meta(&"ground_strike_lunge_dist", 0.72)
+			atk.set_meta(&"ground_strike_lunge_dist", 0.96)
 			atk.set_meta(&"ground_strike_y_bias", -0.16)
 		&"ground_soccer_kick_l":
 			atk.display_name = "Patada Baja en Lona"
@@ -1716,7 +1723,7 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 			atk.active_time = 0.16
 			atk.recovery_time = 0.24
 			atk.hitstop_duration = 0.045
-			atk.set_meta(&"ground_strike_lunge_dist", 0.86)
+			atk.set_meta(&"ground_strike_lunge_dist", 1.02)
 			atk.set_meta(&"ground_strike_y_bias", -0.12)
 		&"ground_weapon_smash_r":
 			atk.display_name = "Golpe Picado con Arma"
@@ -1732,7 +1739,7 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 			atk.active_time = 0.18
 			atk.recovery_time = 0.30
 			atk.hitstop_duration = 0.062
-			atk.set_meta(&"ground_strike_lunge_dist", 0.88)
+			atk.set_meta(&"ground_strike_lunge_dist", 1.08)
 			atk.set_meta(&"ground_strike_y_bias", -0.22)
 		&"low_rising_uppercut_r":
 			atk.display_name = "Uppercut Bajo al Mentón"
@@ -1748,7 +1755,7 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 			atk.active_time = 0.17
 			atk.recovery_time = 0.26
 			atk.hitstop_duration = 0.056
-			atk.set_meta(&"ground_strike_lunge_dist", 0.78)
+			atk.set_meta(&"ground_strike_lunge_dist", 0.95)
 			atk.set_meta(&"ground_strike_y_bias", -0.06)
 		&"knee_strike_r":
 			atk.display_name = "Rodillazo Ascendente"
@@ -1764,7 +1771,7 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 			atk.active_time = 0.16
 			atk.recovery_time = 0.26
 			atk.hitstop_duration = 0.055
-			atk.set_meta(&"ground_strike_lunge_dist", 0.72)
+			atk.set_meta(&"ground_strike_lunge_dist", 0.92)
 			atk.set_meta(&"ground_strike_y_bias", 0.0)
 		&"downward_hook_l":
 			atk.display_name = "Gancho Picado Izq"
@@ -1779,7 +1786,7 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 			atk.active_time = 0.16
 			atk.recovery_time = 0.22
 			atk.hitstop_duration = 0.036
-			atk.set_meta(&"ground_strike_lunge_dist", 0.78)
+			atk.set_meta(&"ground_strike_lunge_dist", 0.95)
 			atk.set_meta(&"ground_strike_y_bias", -0.10)
 		_:
 			atk.display_name = "Recto Picado Der"
@@ -1794,7 +1801,7 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 			atk.active_time = 0.16
 			atk.recovery_time = 0.22
 			atk.hitstop_duration = 0.036
-			atk.set_meta(&"ground_strike_lunge_dist", 0.78)
+			atk.set_meta(&"ground_strike_lunge_dist", 0.95)
 			atk.set_meta(&"ground_strike_y_bias", -0.10)
 
 	return atk
@@ -2172,6 +2179,9 @@ func receive_hit(
 			var body_weak: float = clampf((0.75 - get_body_part_ratio(struck_part)) / 0.75, 0.0, 1.0)
 			head_concussion_bonus = body_weak * 0.16
 		_stun_total_duration = clampf(0.22 + connection_magnitude * 0.19 + unbalance_bonus + head_concussion_bonus, 0.24, 0.96)
+		# Jefes en buen estado tienen aplomo marcial: se recomponen más rápido del hit-stun para romper combos largos
+		if _is_node_boss(owner_body) and not _is_low_balance_boss(owner_body):
+			_stun_total_duration = clampf(_stun_total_duration * 0.62, 0.16, 0.34)
 		_state_timer = _stun_total_duration
 
 	return true
@@ -2273,9 +2283,9 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 
 	if soft_lock_target != null:
 		_face_target_instantly(soft_lock_target)
-		# Acercamiento real a distancia física de alcance de brazo/arma/suelo para que el puño o pie 3D conecte limpio
+		# Acercamiento real a distancia física realista sin solaparse ni atravesar el cuerpo del rival
 		var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
-		var desired_dist: float = 1.08 if is_wep else 0.86
+		var desired_dist: float = 1.18 if is_wep else 0.96
 		if prepared_attack.has_meta(&"ground_strike_lunge_dist"):
 			desired_dist = float(prepared_attack.get_meta(&"ground_strike_lunge_dist", desired_dist))
 		_perform_magnetic_lunge(soft_lock_target, desired_dist, minf(0.18, prepared_attack.startup_time))
@@ -2433,7 +2443,7 @@ func _poll_physical_strike_contact() -> void:
 			y_bias = -0.26
 		elif active_attack.attack_height == CombatEnums.AttackHeight.HIGH:
 			y_bias = 0.06
-	var tip_offset: Vector3 = fwd * (0.48 if is_wep else (0.16 if is_low_ground else 0.12)) + Vector3(0.0, y_bias, 0.0)
+	var tip_offset: Vector3 = fwd * (0.48 if is_wep else (0.24 if is_low_ground else 0.14)) + Vector3(0.0, y_bias, 0.0)
 	var cur_pos: Vector3 = raw_socket_pos + tip_offset
 	var prev_pos: Vector3 = _prev_strike_socket_pos + tip_offset
 	_prev_strike_socket_pos = raw_socket_pos
@@ -2681,18 +2691,56 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 	var offset: Vector3 = target.global_position - owner_body.global_position
 	offset.y = 0.0
 	var current_dist: float = offset.length()
-	if current_dist <= desired_distance or current_dist > 5.5:
+	if current_dist < 0.01 or current_dist > 5.5:
 		return
 
+	# Distancia física mínima garantizada (> 2 radios de cápsula = 0.76m) para jamás atravesar al rival ni al golpear por abajo
+	var safe_dist: float = maxf(desired_distance, 0.90)
 	var dir: Vector3 = offset / current_dist
-	var leg_lunge_scale: float = lerpf(0.62, 1.0, clampf(get_body_part_ratio(CombatEnums.BodyPart.LEGS) / 0.75, 0.0, 1.0))
-	var raw_step: float = minf(current_dist - desired_distance, magnetic_lunge_speed * maxf(0.08, duration))
-	var move_dist: float = minf(raw_step, max_lunge_step * leg_lunge_scale)
-	if move_dist < 0.04:
-		return
-	var dest: Vector3 = owner_body.global_position + dir * move_dist
+	var dest: Vector3 = owner_body.global_position
 
-	# Verificar con un raycast corto que no atravesamos paredes (`env_wall`) en el desplazamiento magnético
+	if current_dist < safe_dist - 0.06:
+		# Si ya está pegado de más al rival: micro-reacomodo suave hacia atrás a la distancia realista de golpeo
+		var back_step: float = minf(safe_dist - current_dist, 0.34)
+		dest = owner_body.global_position - dir * back_step
+	elif current_dist > safe_dist:
+		var leg_lunge_scale: float = lerpf(0.62, 1.0, clampf(get_body_part_ratio(CombatEnums.BodyPart.LEGS) / 0.75, 0.0, 1.0))
+		var raw_step: float = minf(current_dist - safe_dist, magnetic_lunge_speed * maxf(0.08, duration))
+		var move_dist: float = minf(raw_step, max_lunge_step * leg_lunge_scale)
+		if move_dist < 0.04:
+			return
+		dest = owner_body.global_position + dir * move_dist
+	else:
+		return
+
+	# Garantizar separación mínima (>= 0.88m) contra TODOS los luchadores vivos cercanos (no traspasar a terceros ni caídos)
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		for grp: StringName in [&"enemies", &"player"]:
+			for node: Node in tree.get_nodes_in_group(grp):
+				if node == owner_body or not (node is Node3D):
+					continue
+				var other_c: CombatComponent = _get_combat_component(node as Node3D)
+				if other_c != null and not other_c.is_alive():
+					continue
+				var other_pos: Vector3 = (node as Node3D).global_position
+				if absf(other_pos.y - owner_body.global_position.y) > 1.35:
+					continue
+				var sep: Vector3 = dest - other_pos
+				sep.y = 0.0
+				var sep_len: float = sep.length()
+				var min_keep: float = 0.90 if (other_c != null and other_c.current_state == CombatEnums.CombatState.KNOCKED_DOWN) else 0.88
+				if sep_len < min_keep:
+					var push_dir: Vector3 = (sep / sep_len) if sep_len > 0.001 else -dir
+					dest = Vector3(other_pos.x + push_dir.x * min_keep, owner_body.global_position.y, other_pos.z + push_dir.z * min_keep)
+
+	var step_vec: Vector3 = dest - owner_body.global_position
+	step_vec.y = 0.0
+	if step_vec.length() < 0.03:
+		return
+	var step_dir: Vector3 = step_vec.normalized()
+
+	# Verificar con raycast contra paredes/puertas (`env_wall`, capa 1) que no atravesamos arquitectura
 	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
 	var ray_from: Vector3 = owner_body.global_position + Vector3(0.0, 0.9, 0.0)
 	var ray_to: Vector3 = dest + Vector3(0.0, 0.9, 0.0)
@@ -2701,7 +2749,7 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 	var hit: Dictionary = space.intersect_ray(query)
 	if not hit.is_empty():
 		var hit_pos: Vector3 = hit["position"] as Vector3
-		dest = Vector3(hit_pos.x, owner_body.global_position.y, hit_pos.z) - dir * 0.45
+		dest = Vector3(hit_pos.x, owner_body.global_position.y, hit_pos.z) - step_dir * 0.45
 
 	if _magnet_tween != null and _magnet_tween.is_valid():
 		_magnet_tween.kill()

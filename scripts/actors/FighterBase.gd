@@ -284,6 +284,61 @@ func update_door_push_interaction(intended_world_vel: Vector3, delta: float) -> 
 	stickman_animator.set_door_push_pose(brace_w, arm_side, push_effort)
 
 
+## Mantiene separación física realista entre cuerpos de luchadores vivos (de pie o en la lona)
+## para que jamás se encimen ni se traspasen al golpear por abajo o al acercarse en combate cerrado.
+func enforce_fighter_body_separation(delta: float, min_spacing: float = 0.86) -> void:
+	if combat_component == null or not combat_component.is_alive():
+		return
+	if combat_component.current_state in [
+		CombatEnums.CombatState.TAKEDOWN_ATTACKER,
+		CombatEnums.CombatState.TAKEDOWN_VICTIM,
+		CombatEnums.CombatState.COUNTERING,
+		CombatEnums.CombatState.GRAPPLED_VICTIM,
+		CombatEnums.CombatState.DEAD,
+	]:
+		return
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+
+	var push_total: Vector3 = Vector3.ZERO
+	for grp: StringName in [&"enemies", &"player"]:
+		for node: Node in tree.get_nodes_in_group(grp):
+			if node == self or not (node is FighterBase):
+				continue
+			var other: FighterBase = node as FighterBase
+			if other.combat_component == null or not other.combat_component.is_alive():
+				continue
+			if other.combat_component.current_state in [
+				CombatEnums.CombatState.TAKEDOWN_ATTACKER,
+				CombatEnums.CombatState.TAKEDOWN_VICTIM,
+				CombatEnums.CombatState.COUNTERING,
+				CombatEnums.CombatState.GRAPPLED_VICTIM,
+			]:
+				continue
+			if absf(other.global_position.y - global_position.y) > 1.35:
+				continue
+			var diff: Vector3 = global_position - other.global_position
+			diff.y = 0.0
+			var dist: float = diff.length()
+			var req_space: float = maxf(min_spacing, 0.90) if other.combat_component.current_state == CombatEnums.CombatState.KNOCKED_DOWN else min_spacing
+			if dist < req_space:
+				var push_dir: Vector3
+				if dist > 0.001:
+					push_dir = diff / dist
+				else:
+					push_dir = -(-visual_root.global_transform.basis.z if visual_root != null else Vector3.FORWARD)
+					push_dir.y = 0.0
+					push_dir = push_dir.normalized() if push_dir.length_squared() > 0.001 else Vector3.BACK
+				var penetration: float = req_space - dist
+				push_total += push_dir * minf(penetration, 0.24)
+
+	if push_total.length_squared() > 0.00001:
+		var motion: Vector3 = push_total * clampf(delta * 16.0, 0.18, 0.65)
+		motion.y = 0.0
+		move_and_collide(motion)
+
+
 ## Hook preparado para Godot 4.3+ PhysicalBoneSimulator3D (reacciones físicas parciales o ragdoll al morir).
 func trigger_physical_hit_reaction(bone_names: Array[StringName] = [], duration: float = 0.25) -> void:
 	if physical_bone_simulator == null:

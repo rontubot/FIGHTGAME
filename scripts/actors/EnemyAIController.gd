@@ -510,6 +510,8 @@ func _physics_process(delta: float) -> void:
 		velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
 		update_locomotion_animation(velocity)
 
+	enforce_fighter_body_separation(delta, 0.88)
+
 
 func _process_pre_combat_perception(delta: float) -> void:
 	var player: FighterBase = CombatDirector.player_target
@@ -747,24 +749,42 @@ func on_incoming_attack_telegraphed(attacker: Node3D, attack_data: AttackData) -
 		return
 	if attack_data.attack_type in [CombatEnums.AttackType.COUNTER, CombatEnums.AttackType.TAKEDOWN, CombatEnums.AttackType.THROW]:
 		return
-	if _defense_cooldown > 0.0 or not combat_component.can_move() or combat_component.is_guarding():
-		return
 	var boss_low_bal: bool = is_boss_low_balance()
-	var min_stam: float = 0.12 if (is_boss and not boss_low_bal) else 0.26
+	var boss_healthy: bool = is_boss and not boss_low_bal
+	# JEFE EN BUEN ESTADO: puede romper combos del jugador desde STUNNED o RECOVERY a partir del 2º golpe
+	# (jamás queda atrapado en stunlock infinito; los NPCs comunes NO tienen combo-breaker de élite).
+	var boss_can_combo_break: bool = (
+		boss_healthy
+		and _consecutive_hits_taken >= 1
+		and combat_component.current_state in [
+			CombatEnums.CombatState.STUNNED,
+			CombatEnums.CombatState.RECOVERY,
+			CombatEnums.CombatState.STARTUP,
+		]
+	)
+	if combat_component.is_guarding():
+		return
+	if not boss_can_combo_break:
+		if _defense_cooldown > 0.0 or not combat_component.can_move():
+			return
+	elif _defense_cooldown > 0.0 and _consecutive_hits_taken < 2:
+		return
+	var min_stam: float = 0.08 if boss_healthy else 0.26
 	if combat_component.get_stamina_ratio() < min_stam:
 		return
 	var bal_ratio: float = combat_component.current_structure / maxf(1.0, combat_component.max_structure)
 	if not is_boss and bal_ratio < 0.36:
 		return
 
-	# Solo puede defenderse si está mirando hacia el atacante (flanquear o golpear tras esquivar siempre entra limpio)
+	# Solo puede defenderse si está mirando hacia el atacante (en combo-break el Jefe gira y lee el ritmo del rival)
 	var to_att: Vector3 = attacker.global_position - global_position
 	to_att.y = 0.0
-	if to_att.length_squared() < 0.01 or to_att.length() > (3.6 if is_boss else 3.1):
+	if to_att.length_squared() < 0.01 or to_att.length() > (3.8 if is_boss else 3.1):
 		return
 	var fwd: Vector3 = -visual_root.global_transform.basis.z if visual_root != null else -global_transform.basis.z
 	fwd.y = 0.0
-	if fwd.normalized().dot(to_att.normalized()) < (0.12 if (is_boss and not boss_low_bal) else 0.30):
+	var min_dot: float = -0.35 if boss_can_combo_break else (0.05 if boss_healthy else 0.30)
+	if fwd.normalized().dot(to_att.normalized()) < min_dot:
 		return
 
 	var arch: CombatEnums.EnemyArchetype = stats.archetype if stats != null else CombatEnums.EnemyArchetype.BRAWLER
@@ -780,28 +800,36 @@ func on_incoming_attack_telegraphed(attacker: Node3D, attack_data: AttackData) -
 			dodge_chance = 0.08
 			block_chance = 0.12
 		else:
-			# JEFE EN BUEN ESTADO: élite marcial — PARRY sincronizado + ESQUIVE ágil muy superior a los NPCs comunes
-			parry_chance = 0.36 + spam_bonus * 0.90
-			dodge_chance = 0.38 + spam_bonus * 0.75
-			block_chance = 0.08
+			# JEFE EN BUEN ESTADO: maestro en PARRY sincronizado y ESQUIVE ágil, muy por encima de NPCs comunes.
+			# Si intentas encadenarle un combo, en el 2º golpe rompe ~78% y en el 3º+ casi garantiza (~95%) Parry o Esquive.
+			if _consecutive_hits_taken >= 2:
+				parry_chance = 0.49
+				dodge_chance = 0.46
+				block_chance = 0.0
+			elif _consecutive_hits_taken == 1:
+				parry_chance = 0.40
+				dodge_chance = 0.40
+				block_chance = 0.04
+			else:
+				parry_chance = 0.38
+				dodge_chance = 0.40
+				block_chance = 0.06
 			if attack_data.attack_type == CombatEnums.AttackType.LIGHT:
-				if _adapt_light >= 1.3:
-					parry_chance += clampf((_adapt_light - 1.1) * 0.10, 0.0, 0.18)
-					dodge_chance += clampf((_adapt_light - 1.1) * 0.08, 0.0, 0.14)
+				if _adapt_light >= 1.2:
+					parry_chance += clampf((_adapt_light - 1.0) * 0.10, 0.0, 0.16)
+					dodge_chance += clampf((_adapt_light - 1.0) * 0.08, 0.0, 0.12)
 			elif attack_data.attack_type == CombatEnums.AttackType.HEAVY:
-				dodge_chance += 0.14 + (clampf((_adapt_heavy - 1.0) * 0.12, 0.0, 0.18) if _adapt_heavy >= 1.0 else 0.0)
-				parry_chance = maxf(0.22, parry_chance * 0.68)
-				block_chance = 0.02
+				dodge_chance += 0.14 + (clampf((_adapt_heavy - 1.0) * 0.12, 0.0, 0.16) if _adapt_heavy >= 1.0 else 0.0)
+				parry_chance = maxf(0.26, parry_chance * 0.72)
+				block_chance = 0.0
 			if attack_data.attack_height == CombatEnums.AttackHeight.HIGH and _adapt_high >= 1.4:
 				dodge_chance += 0.08
 			elif attack_data.attack_height == CombatEnums.AttackHeight.MID and _adapt_mid >= 1.4:
 				parry_chance += 0.08
-			parry_chance = clampf(parry_chance, 0.24, 0.54)
-			dodge_chance = clampf(dodge_chance, 0.30, 0.54)
-			# Asegurar que parry + dodge no superen 0.84 (siempre deja una lectura real en flancos y recuperación)
+			var max_cap: float = 0.95 if _consecutive_hits_taken >= 2 else (0.86 if _consecutive_hits_taken == 1 else 0.84)
 			var total_elite: float = parry_chance + dodge_chance
-			if total_elite > 0.84:
-				var scale_f: float = 0.84 / total_elite
+			if total_elite > max_cap:
+				var scale_f: float = max_cap / total_elite
 				parry_chance *= scale_f
 				dodge_chance *= scale_f
 	else:
@@ -823,38 +851,38 @@ func on_incoming_attack_telegraphed(attacker: Node3D, attack_data: AttackData) -
 
 	var attacker_startup: float = clampf(attack_data.startup_time, 0.14, 0.65)
 	var roll: float = randf()
-	if is_boss and not boss_low_bal and roll < parry_chance:
+	if boss_healthy and roll < parry_chance:
 		# PARRY ÉLITE SINCRONIZADO AL IMPACTO: calcula el momento exacto del golpe del jugador para desviar con Parry Perfecto
-		_defense_cooldown = randf_range(0.55, 0.92)
+		_defense_cooldown = randf_range(0.36, 0.62)
 		_consecutive_hits_taken = 0
 		var parry_delay: float = maxf(0.0, attacker_startup - 0.13)
 		if parry_delay <= 0.03:
-			_execute_boss_timed_parry(attacker)
+			_execute_boss_timed_parry(attacker, boss_can_combo_break)
 		else:
 			var tree: SceneTree = get_tree()
 			if tree != null:
 				tree.create_timer(parry_delay).timeout.connect(func() -> void:
-					_execute_boss_timed_parry(attacker)
+					_execute_boss_timed_parry(attacker, boss_can_combo_break)
 				)
 	elif roll < parry_chance + dodge_chance and dodge_component != null:
-		_defense_cooldown = randf_range(0.62, 1.05) if (is_boss and not boss_low_bal) else randf_range(2.6, 4.1)
+		_defense_cooldown = randf_range(0.40, 0.68) if boss_healthy else randf_range(2.6, 4.1)
 		_consecutive_hits_taken = 0
 		var evade_delay: float = maxf(0.0, attacker_startup - 0.11) if is_boss else 0.0
 		if evade_delay <= 0.03:
-			_execute_ai_timed_evade(attacker, attack_data)
+			_execute_ai_timed_evade(attacker, attack_data, boss_can_combo_break)
 		else:
 			var tree: SceneTree = get_tree()
 			if tree != null:
 				tree.create_timer(evade_delay).timeout.connect(func() -> void:
-					_execute_ai_timed_evade(attacker, attack_data)
+					_execute_ai_timed_evade(attacker, attack_data, boss_can_combo_break)
 				)
-	elif roll < parry_chance + dodge_chance + block_chance:
-		_defense_cooldown = randf_range(1.15, 1.85) if is_boss else randf_range(2.2, 3.6)
-		_guard_hold_timer = randf_range(0.36, 0.58) if is_boss else randf_range(0.58, 0.92)
+	elif roll < parry_chance + dodge_chance + block_chance and not boss_can_combo_break:
+		_defense_cooldown = randf_range(0.95, 1.55) if is_boss else randf_range(2.2, 3.6)
+		_guard_hold_timer = randf_range(0.34, 0.52) if is_boss else randf_range(0.58, 0.92)
 		combat_component.set_guarding(true)
 
 
-func _execute_boss_timed_parry(attacker: Node3D) -> void:
+func _execute_boss_timed_parry(attacker: Node3D, allow_stun_break: bool = false) -> void:
 	if not is_instance_valid(self) or not is_instance_valid(attacker) or combat_component == null or not combat_component.is_alive():
 		return
 	if is_boss_low_balance():
@@ -862,20 +890,30 @@ func _execute_boss_timed_parry(attacker: Node3D) -> void:
 	var att_c: CombatComponent = attacker.get_node_or_null("Components/CombatComponent") as CombatComponent
 	if att_c == null or att_c.current_state not in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE]:
 		return
-	if not combat_component.can_move() and not combat_component.is_guarding():
+	var can_break_now: bool = allow_stun_break and combat_component.current_state in [
+		CombatEnums.CombatState.STUNNED,
+		CombatEnums.CombatState.RECOVERY,
+		CombatEnums.CombatState.STARTUP,
+	]
+	if not combat_component.can_move() and not combat_component.is_guarding() and not can_break_now:
 		return
 	var to_att: Vector3 = attacker.global_position - global_position
 	to_att.y = 0.0
 	if to_att.length_squared() > 0.01:
 		rotate_visual_toward(to_att.normalized(), 1.0)
 	_guard_hold_timer = 0.30
-	combat_component.arm_ai_parry()
+	combat_component.arm_ai_parry(allow_stun_break)
 
 
-func _execute_ai_timed_evade(attacker: Node3D, attack_data: AttackData) -> void:
+func _execute_ai_timed_evade(attacker: Node3D, attack_data: AttackData, allow_stun_break: bool = false) -> void:
 	if not is_instance_valid(self) or not is_instance_valid(attacker) or combat_component == null or not combat_component.is_alive() or dodge_component == null:
 		return
-	if not combat_component.can_move():
+	var can_break_now: bool = allow_stun_break and is_boss and not is_boss_low_balance() and combat_component.current_state in [
+		CombatEnums.CombatState.STUNNED,
+		CombatEnums.CombatState.RECOVERY,
+		CombatEnums.CombatState.STARTUP,
+	]
+	if not combat_component.can_move() and not can_break_now:
 		return
 	var att_c: CombatComponent = attacker.get_node_or_null("Components/CombatComponent") as CombatComponent
 	if att_c != null and att_c.current_state not in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE]:
@@ -897,7 +935,7 @@ func _execute_ai_timed_evade(attacker: Node3D, attack_data: AttackData) -> void:
 	combat_component.enter_evade_state(evade_dur)
 	dodge_component.trigger_ai_evade(maneuver, evade_dur, attacker)
 
-	# Impulso atlético real en el Jefe al hacer Slip lateral o Step-Back para salir físicamente del golpe
+	# Impulso atlético real en el Jefe al hacer Slip lateral o Step-Back para salir físicamente del combo
 	if is_boss and maneuver != CombatEnums.DodgeManeuver.DUCK:
 		var to_att: Vector3 = attacker.global_position - global_position
 		to_att.y = 0.0
@@ -908,14 +946,14 @@ func _execute_ai_timed_evade(attacker: Node3D, attack_data: AttackData) -> void:
 			step_dir = right_dir
 		elif maneuver == CombatEnums.DodgeManeuver.SLIP_LEFT:
 			step_dir = -right_dir
-		var step_v: Vector3 = _steer_around_walls(step_dir, 0.016) * 3.4
+		var step_v: Vector3 = _steer_around_walls(step_dir, 0.016) * 4.2
 		velocity.x = step_v.x
 		velocity.z = step_v.z
 
 	# Tras un esquive limpio, el Jefe castiga rápido con golpe o patada
-	var riposte_after_dodge: float = 0.88 if (is_boss and not is_boss_low_balance()) else 0.48
+	var riposte_after_dodge: float = 0.92 if (is_boss and not is_boss_low_balance()) else 0.48
 	if _riposte_cooldown <= 0.0 and randf() < riposte_after_dodge:
-		_schedule_npc_riposte(attacker, 0.16 if is_boss else 0.24, is_boss and not is_boss_low_balance())
+		_schedule_npc_riposte(attacker, 0.14 if is_boss else 0.24, is_boss and not is_boss_low_balance())
 
 
 func _schedule_npc_riposte(target: Node3D, delay_sec: float, allow_boss_kick: bool = false) -> void:

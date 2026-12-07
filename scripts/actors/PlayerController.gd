@@ -339,6 +339,7 @@ func _physics_process(delta: float) -> void:
 		_update_player_status_card_tag(false, Vector2.ZERO)
 
 	_update_combat_readiness()
+	enforce_fighter_body_separation(delta, 0.86)
 
 	if _situation_poll_timer <= 0.0:
 		_situation_poll_timer = 0.1

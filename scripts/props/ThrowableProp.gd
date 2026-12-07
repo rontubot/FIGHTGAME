@@ -85,7 +85,7 @@ func _physics_process(delta: float) -> void:
 
 ## True solo si el objeto está entero, apoyado y quieto en el suelo y fuera de cooldown (jamás relanzable en el aire).
 func can_be_thrown() -> bool:
-	if _is_broken or is_thrown or remaining_uses <= 0:
+	if _is_broken or is_thrown or is_claimed or remaining_uses <= 0:
 		return false
 	if _needs_ground_settle or _rethrow_cooldown > 0.0:
 		return false
@@ -94,8 +94,10 @@ func can_be_thrown() -> bool:
 	return true
 
 
-func launch_toward(target_world_pos: Vector3, source_actor: Node3D, speed_multiplier: float = 1.0) -> void:
-	if not can_be_thrown():
+func launch_toward(target_world_pos: Vector3, source_actor: Node3D, speed_multiplier: float = 1.0, is_kick_launch: bool = false, custom_origin: Vector3 = Vector3.ZERO) -> void:
+	if _is_broken or is_thrown or remaining_uses <= 0:
+		return
+	if _needs_ground_settle or _rethrow_cooldown > 0.0:
 		return
 	_clear_evaded_exceptions()
 	_clear_projectile_notifications()
@@ -110,18 +112,25 @@ func launch_toward(target_world_pos: Vector3, source_actor: Node3D, speed_multip
 	if source_actor is PhysicsBody3D:
 		add_collision_exception_with(source_actor)
 
-	# Elevar levemente del suelo al lanzar para evitar roce inmediato en el frame 0
-	global_position += Vector3(0.0, 0.14, 0.0)
-	var origin: Vector3 = global_position + Vector3(0.0, 0.28, 0.0)
-	var to_target: Vector3 = (target_world_pos + Vector3(0.0, 0.95, 0.0)) - origin
+	if custom_origin != Vector3.ZERO:
+		global_position = custom_origin
+	else:
+		# Elevar levemente del suelo al lanzar/patear para evitar roce inmediato en el frame 0
+		global_position += Vector3(0.0, 0.16 if is_kick_launch else 0.14, 0.0)
+	var origin: Vector3 = global_position + Vector3(0.0, 0.14 if is_kick_launch else 0.24, 0.0)
+	var target_h: float = 0.78 if is_kick_launch else 1.05
+	var to_target: Vector3 = (target_world_pos + Vector3(0.0, target_h, 0.0)) - origin
 	var dist: float = to_target.length()
 	var dir: Vector3 = to_target.normalized() if dist > 0.05 else (-source_actor.global_transform.basis.z if source_actor != null else Vector3.FORWARD)
-	var arc_lift: float = clampf(dist * 0.045, 0.08, 0.30)
+	var arc_lift: float = clampf(dist * (0.055 if is_kick_launch else 0.042), 0.10 if is_kick_launch else 0.07, 0.34)
 	var launch_dir: Vector3 = (dir + Vector3(0.0, arc_lift, 0.0)).normalized()
 
 	freeze = false
 	linear_velocity = launch_dir * (throw_speed * speed_multiplier)
-	angular_velocity = Vector3(randf_range(-8.0, 8.0), randf_range(-8.0, 8.0), randf_range(-8.0, 8.0))
+	if is_kick_launch:
+		angular_velocity = Vector3(randf_range(9.0, 15.0), randf_range(-5.0, 5.0), randf_range(-10.0, 10.0))
+	else:
+		angular_velocity = Vector3(randf_range(-8.0, 8.0), randf_range(-8.0, 8.0), randf_range(-8.0, 8.0))
 
 	_notify_incoming_projectile_targets(origin, target_world_pos, linear_velocity.length())
 

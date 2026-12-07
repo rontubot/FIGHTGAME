@@ -11,7 +11,20 @@ signal weapon_picked_up(weapon: WeaponProp, picker: Node3D)
 @export var highlight_color: Color = Color(1.0, 0.65, 0.15, 1.0)
 
 var is_picked_up: bool = false
+var is_reserved: bool = false
 var _visual_mesh: MeshInstance3D = null
+
+
+func reserve_pickup() -> bool:
+	if is_picked_up or is_reserved:
+		return false
+	is_reserved = true
+	return true
+
+
+func release_reserve() -> void:
+	if not is_picked_up:
+		is_reserved = false
 
 
 func _ready() -> void:

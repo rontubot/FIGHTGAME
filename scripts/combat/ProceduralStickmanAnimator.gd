@@ -198,6 +198,10 @@ var _door_push_target_weight: float = 0.0
 var _door_push_weight: float = 0.0
 var _door_push_side: float = 1.0 # -1 = brazo izq, +1 = brazo der
 var _door_push_effort: float = 0.0
+## Interacción física con armas y objetos del entorno (agacharse a recoger, patear del suelo, lanzar con una mano)
+var _env_action_type: StringName = &""
+var _env_action_elapsed: float = 0.0
+var _env_action_duration: float = 0.28
 
 
 func _ready() -> void:
@@ -396,6 +400,13 @@ func set_door_push_pose(weight: float, arm_side: float, push_effort: float) -> v
 	_door_push_effort = clampf(push_effort, 0.0, 1.0)
 
 
+func play_env_interaction(action_type: StringName, duration: float = 0.28) -> void:
+	_env_action_type = action_type
+	_env_action_elapsed = 0.0
+	_env_action_duration = maxf(0.16, duration)
+	_begin_state_crossfade(0.06)
+
+
 func get_door_push_weight() -> float:
 	return _door_push_weight
 
@@ -412,6 +423,13 @@ func get_hand_grip_target(is_left: bool) -> float:
 		var push_is_left: bool = _door_push_side < 0.0
 		if push_is_left == is_left:
 			return lerpf(0.18, 0.0, _door_push_weight)
+	# Interacción física con armas/objetos (abrir mano al bajar -> cerrar al sujetar; abrir al soltar tiro)
+	if _env_action_type != &"":
+		var eu: float = clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0)
+		if (_env_action_type == &"pickup_ground" or _env_action_type == &"pickup_mid") and not is_left:
+			return 0.12 if eu < 0.48 else 0.96
+		if (_env_action_type == &"prop_throw_r" and not is_left) or (_env_action_type == &"prop_throw_l" and is_left):
+			return 0.84 if eu < 0.50 else 0.06
 	# Muerto, derribado o aturdido al aire -> dedos semi-abiertos relajados
 	if _combat_state in [CombatEnums.CombatState.DEAD, CombatEnums.CombatState.KNOCKED_DOWN]:
 		return 0.10
@@ -796,6 +814,11 @@ func _process(delta: float) -> void:
 	_update_arm_inertia_physics(dt, move_ratio)
 	_update_idle_and_feint_timers(dt, move_ratio)
 	_door_push_weight = lerpf(_door_push_weight, _door_push_target_weight, clampf(dt * 11.5, 0.0, 1.0))
+	if _env_action_type != &"":
+		_env_action_elapsed += dt
+		if _env_action_elapsed >= _env_action_duration:
+			_env_action_type = &""
+			_begin_state_crossfade(0.11)
 	var target_pose: Dictionary = _compute_target_pose(move_ratio, dt)
 	if _parry_snap_timer > 0.0 and _combat_state not in [CombatEnums.CombatState.DEAD, CombatEnums.CombatState.KNOCKED_DOWN]:
 		_apply_parry_deflection_overlay(target_pose)
@@ -952,6 +975,11 @@ func _compute_target_pose(move_ratio: float, delta: float) -> Dictionary:
 	if _is_planted_stance:
 		return _pose_planted_head_movement(_planted_lean)
 
+	if _env_action_type != &"" and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING]:
+		var env_pose: Dictionary = _pose_env_interaction(base_pose, _env_action_type, clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0))
+		_apply_vital_condition_overlay(env_pose)
+		return env_pose
+
 	if _current_stance == CombatEnums.Stance.CROUCHED:
 		return _pose_boxing_evasion(CombatEnums.DodgeManeuver.DUCK)
 
@@ -967,6 +995,123 @@ func _compute_target_pose(move_ratio: float, delta: float) -> Dictionary:
 
 
 ## Apoya el brazo cercano y extiende la palma plana contra la puerta para empujarla físicamente al caminar/correr.
+func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: float) -> Dictionary:
+	var p: Dictionary = base_pose.duplicate(true)
+	var peak_env: float = sin(clampf(u, 0.0, 1.0) * PI)
+	match action_type:
+		&"pickup_ground":
+			# Agacharse físicamente para tomar el arma del suelo con la mano derecha y levantarse en guardia
+			var crouch_w: float = sin(clampf(u, 0.0, 1.0) * PI)
+			p["pelvis_pos"] = Vector3(0.03 * crouch_w, lerpf(0.88, 0.50, crouch_w), -0.10 * crouch_w)
+			p["pelvis"] = Vector3(-10.0 * crouch_w, -18.0 * crouch_w, -4.0 * crouch_w)
+			p["waist"] = Vector3(-34.0 * crouch_w, -10.0 * crouch_w, -6.0 * crouch_w)
+			p["chest"] = Vector3(-28.0 * crouch_w, -12.0 * crouch_w, -6.0 * crouch_w)
+			p["neck"] = Vector3(-14.0 * crouch_w, 12.0 * crouch_w, 0.0)
+			p["head"] = Vector3(-20.0 * crouch_w, 14.0 * crouch_w, 0.0)
+			# Mano derecha baja recta al piso a sujetar el mango; mano izquierda equilibra/protege
+			p["clavicle_r"] = Vector3(-6.0 * crouch_w, 16.0 * crouch_w, 8.0 * crouch_w)
+			p["shoulder_r"] = Vector3(lerpf(36.0, 48.0, crouch_w), lerpf(-12.0, 14.0, crouch_w), lerpf(-8.0, -4.0, crouch_w))
+			p["elbow_r"] = Vector3(lerpf(84.0, 12.0, crouch_w), 0.0, 0.0)
+			p["wrist_r"] = Vector3(-16.0 * crouch_w, 10.0 * crouch_w, 0.0)
+			p["shoulder_l"] = Vector3(54.0, 18.0, 16.0)
+			p["elbow_l"] = Vector3(98.0, 0.0, 0.0)
+			p["hip_l"] = Vector3(lerpf(18.0, 68.0, crouch_w), 10.0, -10.0)
+			p["knee_l"] = Vector3(lerpf(-22.0, -92.0, crouch_w), 0.0, 0.0)
+			p["ankle_l"] = Vector3(lerpf(6.0, 26.0, crouch_w), 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(-10.0, 54.0, crouch_w), -10.0, 12.0)
+			p["knee_r"] = Vector3(lerpf(-18.0, -86.0, crouch_w), 0.0, 0.0)
+			p["ankle_r"] = Vector3(lerpf(18.0, 32.0, crouch_w), 0.0, 0.0)
+			return p
+
+		&"pickup_mid":
+			# Recoger arma apoyada en mesa/caja a altura media con alcance natural de mano derecha
+			p["pelvis_pos"] = (p.get("pelvis_pos", Vector3(0.0, 0.88, 0.0)) as Vector3) + Vector3(0.0, -0.08 * peak_env, -0.09 * peak_env)
+			p["waist"] = (p.get("waist", Vector3.ZERO) as Vector3) + Vector3(-14.0 * peak_env, -12.0 * peak_env, 0.0)
+			p["chest"] = (p.get("chest", Vector3.ZERO) as Vector3) + Vector3(-12.0 * peak_env, -14.0 * peak_env, 0.0)
+			p["head"] = (p.get("head", Vector3.ZERO) as Vector3) + Vector3(-10.0 * peak_env, 12.0 * peak_env, 0.0)
+			p["shoulder_r"] = Vector3(lerpf(42.0, 74.0, peak_env), lerpf(-12.0, 8.0, peak_env), -6.0)
+			p["elbow_r"] = Vector3(lerpf(86.0, 18.0, peak_env), 0.0, 0.0)
+			p["wrist_r"] = Vector3(-10.0 * peak_env, 8.0 * peak_env, 0.0)
+			return p
+
+		&"prop_kick_r", &"prop_kick_l":
+			# Patada rasante/puntapié explosivo para lanzar objetos apoyados en el suelo
+			var is_left_kick: bool = (action_type == &"prop_kick_l")
+			var sgn: float = -1.0 if is_left_kick else 1.0
+			var k_hip: String = "hip_l" if is_left_kick else "hip_r"
+			var k_knee: String = "knee_l" if is_left_kick else "knee_r"
+			var k_ank: String = "ankle_l" if is_left_kick else "ankle_r"
+			var s_hip: String = "hip_r" if is_left_kick else "hip_l"
+			var s_knee: String = "knee_r" if is_left_kick else "knee_l"
+			var k_sh: String = "shoulder_l" if is_left_kick else "shoulder_r"
+			var k_el: String = "elbow_l" if is_left_kick else "elbow_r"
+			if u < 0.42:
+				var w: float = smoothstep(0.0, 1.0, u / 0.42)
+				p["pelvis_pos"] = Vector3(-sgn * 0.06 * w, 0.88 - 0.03 * w, 0.05 * w)
+				p["pelvis"] = Vector3(0.0, -sgn * 20.0 * w, -sgn * 6.0 * w)
+				p["waist"] = Vector3(-10.0 * w, -sgn * 12.0 * w, -sgn * 4.0 * w)
+				p["chest"] = Vector3(-10.0 * w, -sgn * 10.0 * w, -sgn * 4.0 * w)
+				p[k_hip] = Vector3(lerpf(-10.0, -28.0, w), -sgn * 8.0, sgn * 10.0)
+				p[k_knee] = Vector3(lerpf(-20.0, -76.0, w), 0.0, 0.0)
+				p[k_ank] = Vector3(-14.0 * w, 0.0, 0.0)
+				p[s_hip] = Vector3(18.0, sgn * 8.0, -sgn * 6.0)
+				p[s_knee] = Vector3(-26.0, 0.0, 0.0)
+			else:
+				var snap: float = sin(clampf((u - 0.42) / 0.58, 0.0, 1.0) * PI)
+				p["pelvis_pos"] = Vector3(-sgn * 0.04 * snap, 0.87 - 0.02 * snap, -0.09 * snap)
+				p["pelvis"] = Vector3(4.0 * snap, sgn * 28.0 * snap, -sgn * 8.0 * snap)
+				p["waist"] = Vector3(-6.0 * snap, sgn * 14.0 * snap, -sgn * 6.0 * snap)
+				p["chest"] = Vector3(-8.0 * snap, -sgn * 12.0 * snap, -sgn * 4.0 * snap)
+				p["head"] = Vector3(-8.0 * snap, sgn * 8.0 * snap, 0.0)
+				p[k_hip] = Vector3(lerpf(12.0, 62.0, snap), sgn * 10.0 * snap, sgn * 6.0)
+				p[k_knee] = Vector3(lerpf(-24.0, -10.0, snap), 0.0, 0.0)
+				p[k_ank] = Vector3(-28.0 * snap, 0.0, 0.0)
+				p[s_hip] = Vector3(16.0, sgn * 8.0, -sgn * 6.0)
+				p[s_knee] = Vector3(-24.0, 0.0, 0.0)
+				p[k_sh] = Vector3(-14.0 * snap, -sgn * 12.0, sgn * 26.0 * snap)
+				p[k_el] = Vector3(40.0, 0.0, 0.0)
+			return p
+
+		&"prop_throw_r", &"prop_throw_l":
+			# Lanzamiento atlético con UNA sola mano (armado lateral/hombro -> latigazo hacia el objetivo)
+			var is_left_throw: bool = (action_type == &"prop_throw_l")
+			var sgn: float = -1.0 if is_left_throw else 1.0
+			var t_clav: String = "clavicle_l" if is_left_throw else "clavicle_r"
+			var t_sh: String = "shoulder_l" if is_left_throw else "shoulder_r"
+			var t_el: String = "elbow_l" if is_left_throw else "elbow_r"
+			var t_wr: String = "wrist_l" if is_left_throw else "wrist_r"
+			var o_sh: String = "shoulder_r" if is_left_throw else "shoulder_l"
+			var o_el: String = "elbow_r" if is_left_throw else "elbow_l"
+			if u < 0.44:
+				var w: float = smoothstep(0.0, 1.0, u / 0.44)
+				p["pelvis_pos"] = Vector3(sgn * 0.05 * w, 0.87 - 0.03 * w, 0.05 * w)
+				p["pelvis"] = Vector3(0.0, -sgn * 30.0 * w, -sgn * 4.0 * w)
+				p["waist"] = Vector3(-4.0 * w, -sgn * 22.0 * w, -sgn * 6.0 * w)
+				p["chest"] = Vector3(-2.0 * w, -sgn * 26.0 * w, -sgn * 6.0 * w)
+				p["head"] = Vector3(0.0, sgn * 26.0 * w, 0.0)
+				p[t_clav] = Vector3(4.0 * w, -sgn * 16.0 * w, sgn * 10.0 * w)
+				p[t_sh] = Vector3(lerpf(48.0, 108.0, w), -sgn * 28.0 * w, sgn * 42.0 * w)
+				p[t_el] = Vector3(lerpf(92.0, 106.0, w), 0.0, 0.0)
+				p[t_wr] = Vector3(18.0 * w, -sgn * 12.0 * w, 0.0)
+				p[o_sh] = Vector3(68.0, sgn * 14.0, -sgn * 10.0)
+				p[o_el] = Vector3(62.0, 0.0, 0.0)
+			else:
+				var whip: float = sin(clampf((u - 0.44) / 0.56, 0.0, 1.0) * PI)
+				p["pelvis_pos"] = Vector3(-sgn * 0.05 * whip, 0.86 - 0.04 * whip, -0.10 * whip)
+				p["pelvis"] = Vector3(-4.0 * whip, sgn * 26.0 * whip, sgn * 4.0 * whip)
+				p["waist"] = Vector3(-14.0 * whip, sgn * 24.0 * whip, sgn * 6.0 * whip)
+				p["chest"] = Vector3(-16.0 * whip, sgn * 28.0 * whip, sgn * 6.0 * whip)
+				p["head"] = Vector3(6.0 * whip, -sgn * 26.0 * whip, 0.0)
+				p[t_clav] = Vector3(-2.0 * whip, sgn * 26.0 * whip, sgn * 8.0 * whip)
+				p[t_sh] = Vector3(lerpf(56.0, 96.0, whip), sgn * 20.0 * whip, -sgn * 8.0 * whip)
+				p[t_el] = Vector3(lerpf(88.0, 14.0, whip), 0.0, 0.0)
+				p[t_wr] = Vector3(-34.0 * whip, sgn * 18.0 * whip, 0.0)
+				p[o_sh] = Vector3(24.0, -sgn * 16.0, -sgn * 24.0)
+				p[o_el] = Vector3(104.0, 0.0, 0.0)
+			return p
+	return p
+
+
 func _apply_door_push_overlay(p: Dictionary) -> void:
 	if _door_push_weight <= 0.02:
 		return
