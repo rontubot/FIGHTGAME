@@ -36,6 +36,8 @@ var _gravity: float = float(ProjectSettings.get_setting("physics/3d/default_grav
 var _prev_visual_yaw: float = 0.0
 var _voice_pitch_mult: float = 1.0
 var _prev_planted_lean_mag: float = 0.0
+var _was_on_floor_prev: bool = true
+var _air_peak_fall_speed: float = 0.0
 
 
 func _ready() -> void:
@@ -188,10 +190,20 @@ func get_socket_global_position(socket_name: StringName) -> Vector3:
 
 
 func apply_gravity(delta: float) -> void:
-	if not is_on_floor():
+	var on_floor_now: bool = is_on_floor()
+	if not on_floor_now:
 		velocity.y -= _gravity * delta
+		_air_peak_fall_speed = maxf(_air_peak_fall_speed, maxf(0.0, -velocity.y))
 	else:
+		if not _was_on_floor_prev and _air_peak_fall_speed >= 1.85:
+			if stickman_animator != null:
+				stickman_animator.notify_landing_impact(_air_peak_fall_speed)
+			SoundManager.play_sfx_3d(&"footstep_wet", global_position, clampf(_air_peak_fall_speed * 0.45 - 1.5, -2.0, 2.5), 0.86, 90)
+		_air_peak_fall_speed = 0.0
 		velocity.y = 0.0
+	_was_on_floor_prev = on_floor_now
+	if stickman_animator != null:
+		stickman_animator.set_airborne_motion(not on_floor_now, velocity.y)
 
 
 func rotate_visual_toward(direction: Vector3, delta: float) -> void:

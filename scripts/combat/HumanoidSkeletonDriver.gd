@@ -242,8 +242,8 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 		return
 
 	var target_corr_y: float = 0.0
-	if _stickman.is_parkour_airborne():
-		# En vuelo de parkour / voltereta / back-vault: desactivar anclaje al piso para que el giro/salto sea 100% libre y limpio
+	if _stickman.is_parkour_airborne() or _stickman.is_airborne_free():
+		# En vuelo de parkour / voltereta / salto libre: desactivar anclaje al piso para que los pies despeguen limpios
 		_ground_offset_y = lerpf(_ground_offset_y, 0.0, 1.0 - exp(-22.0 * dt))
 	elif _stickman.is_upright_grounded():
 		var fl_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_foot_bone_l).origin
@@ -445,11 +445,13 @@ func _cache_skeleton_mapping() -> void:
 		elif arm_side > 0:
 			ref_inv = _tpose_right_arm_inv
 
-		var slerp_rate: float = 32.0
-		if suffix in ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head", "LeftShoulder", "RightShoulder"]:
-			slerp_rate = 21.0
-		elif suffix in ["LeftFoot", "RightFoot"]:
-			slerp_rate = 25.0
+		var slerp_rate: float = 34.0
+		if suffix in ["Neck", "Head"]:
+			slerp_rate = 18.5
+		elif suffix in ["Hips", "Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder"]:
+			slerp_rate = 20.5
+		elif suffix in ["LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "LeftFoot", "RightFoot"]:
+			slerp_rate = 34.0
 		elif suffix in ["LeftHand", "RightHand"]:
 			slerp_rate = 28.0
 		var entry: Dictionary = {

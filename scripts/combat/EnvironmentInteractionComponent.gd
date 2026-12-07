@@ -732,7 +732,10 @@ func _step_active_vault(delta: float) -> void:
 			dodge_c.is_evade_iframe_active = false
 		owner_body.global_position = _vault_end_pos
 		owner_body.velocity = _vault_dir * 1.4
-		SoundManager.play_sfx_3d(&"footstep_wet", _vault_end_pos, 0.2, 0.92, 70)
+		var land_anim: ProceduralStickmanAnimator = _get_stickman_animator()
+		if land_anim != null:
+			land_anim.notify_landing_impact(4.3)
+		SoundManager.play_sfx_3d(&"footstep_wet", _vault_end_pos, 0.4, 0.90, 70)
 		is_vaulting = false
 		active_vault_style = &""
 		_vault_obstacle = null
