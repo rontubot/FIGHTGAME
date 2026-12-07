@@ -1044,7 +1044,8 @@ func _schedule_npc_riposte(target: Node3D, delay_sec: float, allow_boss_kick: bo
 func _process_attacker_role(delta: float, player: FighterBase, dir_to_player: Vector3, dist_to_player: float) -> void:
 	var speed_mult: float = (0.72 if is_boss_low_balance() else 1.04) if is_boss else 0.78
 	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
-	var speed: float = (stats.move_speed if stats != null else 4.4) * speed_mult * leg_mult
+	var stam_mult: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
+	var speed: float = (stats.move_speed if stats != null else 4.4) * speed_mult * leg_mult * stam_mult
 	var same_floor: bool = absf(player.global_position.y - global_position.y) <= 1.45
 	var has_clear_los: bool = same_floor and _has_clear_line_to_point(player.global_position)
 
@@ -1079,7 +1080,8 @@ func _process_circle_strafe_role(delta: float, dir_to_player: Vector3) -> void:
 
 	var has_los_player: bool = absf(player.global_position.y - global_position.y) <= 1.6 and _has_clear_line_to_point(player.global_position)
 	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
-	var base_speed: float = (stats.move_speed if stats != null else 4.2) * (0.76 if is_boss else 0.56) * leg_mult
+	var stam_mult: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
+	var base_speed: float = (stats.move_speed if stats != null else 4.2) * (0.76 if is_boss else 0.56) * leg_mult * stam_mult
 
 	# Si el NPC está dentro de un cuarto o detrás de una pared sin ver al jugador, primero sale por la puerta / rodea el muro
 	if not has_los_player:
@@ -1303,11 +1305,12 @@ func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = nul
 		var aggr: float = stats.aggression_level if stats != null else 1.0
 		var blood_pressure_mult: float = lerpf(1.0, 0.76, player_wound)
 		var self_pain_slow: float = lerpf(1.0, 1.42, combat_component.get_overall_pain_ratio())
+		var self_stam_slow: float = lerpf(1.0, 1.55, combat_component.get_stamina_fatigue_factor())
 		if is_boss:
-			_attack_cadence_timer = (randf_range(0.56, 0.78) if is_boss_low_balance() else randf_range(0.18, 0.32)) * blood_pressure_mult * lerpf(1.0, self_pain_slow, 0.55)
+			_attack_cadence_timer = (randf_range(0.56, 0.78) if is_boss_low_balance() else randf_range(0.18, 0.32)) * blood_pressure_mult * lerpf(1.0, self_pain_slow * self_stam_slow, 0.55)
 		else:
 			var base_cadence: float = 0.45 if arch == CombatEnums.EnemyArchetype.RUSHER else 0.72
-			_attack_cadence_timer = clampf((base_cadence / maxf(0.6, aggr)) * blood_pressure_mult * self_pain_slow, 0.24, 1.35)
+			_attack_cadence_timer = clampf((base_cadence / maxf(0.6, aggr)) * blood_pressure_mult * self_pain_slow * self_stam_slow, 0.24, 1.75)
 		if _attacks_performed_with_token >= _max_combo_per_token:
 			var release_delay: float = (0.36 if is_boss else 0.65) * lerpf(1.0, 0.74, player_wound)
 			var tree_r: SceneTree = get_tree()

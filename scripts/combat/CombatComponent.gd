@@ -104,6 +104,8 @@ var _last_anim_state: StringName = &""
 var _last_strike_hand: int = 0 # -1 = hand_l, +1 = hand_r, 0 = none
 var _structure_regen_delay_timer: float = 0.0
 var _stamina_regen_delay_timer: float = 0.0
+var _rest_calm_timer: float = 0.0
+var _is_exhausted_state: bool = false
 var _recent_damage_timer: float = 0.0
 var _buffered_attack_kind: int = 0 # 0=none, 1=light, 2=heavy
 var _buffered_attack_dir: Vector3 = Vector3.ZERO
@@ -247,7 +249,26 @@ func _physics_process(delta: float) -> void:
 		var regen_rate: float = stats.structure_regen_rate if stats != null else 10.0
 		_set_structure(current_structure + regen_rate * delta)
 
-	# Regeneración realista de Estamina (se pausa al atacar, bloquear o ejecutar llave)
+	# Seguimiento de descanso consciente: detener ataques/dashes y bajar el ritmo permite recuperar aire mucho más rápido
+	var planar_spd: float = Vector2(owner_body.velocity.x, owner_body.velocity.z).length() if owner_body != null else 0.0
+	var is_resting_calmly: bool = (
+		_stamina_regen_delay_timer <= 0.0
+		and current_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]
+		and planar_spd < 1.35
+	)
+	if is_resting_calmly:
+		_rest_calm_timer = minf(4.0, _rest_calm_timer + delta)
+	else:
+		_rest_calm_timer = maxf(0.0, _rest_calm_timer - delta * 2.2)
+
+	# Histéresis de agotamiento real: al vaciar la estamina (< 12%) quedas pesado/exhausto hasta tomar un breve respiro (> 32%)
+	var sr_now: float = get_stamina_ratio()
+	if sr_now <= 0.12:
+		_is_exhausted_state = true
+	elif sr_now >= 0.32:
+		_is_exhausted_state = false
+
+	# Regeneración realista de Estamina (premia darte un respiro real sin atacar ni correr)
 	if _stamina_regen_delay_timer > 0.0:
 		_stamina_regen_delay_timer = maxf(0.0, _stamina_regen_delay_timer - delta)
 	elif current_stamina < max_stamina and current_state in [
@@ -256,13 +277,21 @@ func _physics_process(delta: float) -> void:
 		CombatEnums.CombatState.PLANTED_SLIP,
 		CombatEnums.CombatState.STUNNED,
 	]:
-		var stam_rate: float = stats.stamina_regen_rate if stats != null else 24.0
-		if current_state == CombatEnums.CombatState.MOVING:
-			stam_rate *= 0.72
+		var stam_rate: float = stats.stamina_regen_rate if stats != null else 22.0
+		if current_state == CombatEnums.CombatState.IDLE:
+			# Descansar quieto tomando aire acelera progresivamente el segundo aliento (hasta 1.50x tras ~1.4s)
+			var rest_ramp: float = clampf((_rest_calm_timer - 0.55) / 1.0, 0.0, 1.0)
+			stam_rate *= lerpf(1.0, 1.50, rest_ramp)
+		elif current_state == CombatEnums.CombatState.MOVING:
+			if planar_spd < 1.35:
+				var walk_rest: float = clampf((_rest_calm_timer - 0.65) / 1.1, 0.0, 1.0)
+				stam_rate *= lerpf(0.76, 1.15, walk_rest)
+			else:
+				stam_rate *= 0.58
 		elif current_state == CombatEnums.CombatState.PLANTED_SLIP:
-			stam_rate *= 0.45
+			stam_rate *= 0.42
 		elif current_state == CombatEnums.CombatState.STUNNED:
-			stam_rate *= 0.35
+			stam_rate *= 0.30
 		# Si el torso está castigado, cuesta más recuperar el aliento (regeneración de estamina más lenta)
 		var torso_ratio: float = get_body_part_ratio(CombatEnums.BodyPart.TORSO)
 		if torso_ratio < 0.70:
@@ -270,7 +299,7 @@ func _physics_process(delta: float) -> void:
 		# Si está herido, la fatiga y falta de aire ralentizan progresivamente la recuperación de estamina
 		var wound_diff: float = get_wound_difficulty_factor()
 		if wound_diff > 0.01:
-			stam_rate *= lerpf(1.0, 0.48, wound_diff)
+			stam_rate *= lerpf(1.0, 0.52, wound_diff)
 		elif get_damage_status() == CombatEnums.DamageStatus.CRITICAL:
 			stam_rate *= 0.65
 		_set_stamina(current_stamina + stam_rate * delta)
@@ -369,7 +398,9 @@ func consume_stamina(amount: float) -> bool:
 	if current_stamina < amount:
 		return false
 	_set_stamina(current_stamina - amount)
-	_stamina_regen_delay_timer = stats.stamina_regen_delay if stats != null else 0.85
+	_rest_calm_timer = 0.0
+	var base_delay: float = stats.stamina_regen_delay if stats != null else 0.85
+	_stamina_regen_delay_timer = base_delay * (1.28 if get_stamina_ratio() < 0.16 else 1.0)
 	return true
 
 
@@ -377,11 +408,50 @@ func drain_stamina(amount: float) -> void:
 	if amount <= 0.0:
 		return
 	_set_stamina(current_stamina - amount)
-	_stamina_regen_delay_timer = maxf(_stamina_regen_delay_timer, 0.35)
+	_rest_calm_timer = 0.0
+	var min_delay: float = 0.62 if get_stamina_ratio() < 0.18 else 0.38
+	_stamina_regen_delay_timer = maxf(_stamina_regen_delay_timer, min_delay)
 
 
 func get_stamina_ratio() -> float:
 	return clampf(current_stamina / maxf(1.0, max_stamina), 0.0, 1.0)
+
+
+## Factor progresivo de cansancio por estamina (0.0 fresco >= 55% -> 1.0 completamente exhausto en 0%).
+## Incluye histéresis leve si vaciaste la barra hasta que recuperes aire.
+func get_stamina_fatigue_factor() -> float:
+	var sr: float = get_stamina_ratio()
+	var base_fat: float = 0.0
+	if sr < 0.58:
+		var norm: float = clampf((0.58 - sr) / 0.58, 0.0, 1.0)
+		base_fat = pow(norm, 1.12)
+	if _is_exhausted_state:
+		base_fat = maxf(base_fat, lerpf(0.55, 1.0, clampf((0.32 - sr) / 0.32, 0.0, 1.0)))
+	return clampf(base_fat, 0.0, 1.0)
+
+
+func is_resting_recovery_active() -> bool:
+	return _rest_calm_timer >= 0.65 and get_stamina_ratio() < 0.96
+
+
+## Multiplicador de lentitud en ataques (startup / active / recovery) por baja estamina:
+## 1.00x fresco -> hasta 1.64x más lento cuando estás sin aliento.
+func get_stamina_attack_speed_multiplier() -> float:
+	var fat: float = get_stamina_fatigue_factor()
+	return lerpf(1.0, 1.64, fat)
+
+
+## Multiplicador de pesadez/velocidad corporal al caminar, girar o acercarte por baja estamina:
+## 1.00x fresco -> hasta 0.66x más pesado cuando estás agotado.
+func get_stamina_move_multiplier() -> float:
+	var fat: float = get_stamina_fatigue_factor()
+	return lerpf(1.0, 0.66, fat)
+
+
+## Multiplicador de fuerza de empuje / impacto según la estamina (golpes exhaustos empujan y sacuden mucho menos).
+func get_stamina_knockback_multiplier() -> float:
+	var fat: float = get_stamina_fatigue_factor()
+	return lerpf(1.0, 0.48, fat)
 
 
 ## Factor de dificultad y fatiga cuando el protagonista está herido (0.0 sano -> 1.0 en estado crítico).
@@ -395,16 +465,15 @@ func get_wound_difficulty_factor() -> float:
 
 
 ## Potencia de golpe dinámica según Estamina, integridad y DOLOR localizado del brazo/pierna y torso.
-## Un brazo o costado adolorido pega notablemente más suave (hasta 0.38x) tanto en jugador como en NPCs.
+## Cuando baja la estamina los golpes salen notablemente más suaves (hasta 0.36x); un brazo adolorido los debilita aún más.
 func get_strike_power_multiplier(hand_socket: StringName = &"hand_r") -> float:
 	var sr: float = get_stamina_ratio()
+	var fat: float = get_stamina_fatigue_factor()
 	var base_mult: float = 1.0
-	if sr >= 0.55:
-		base_mult = lerpf(1.04, 1.16, (sr - 0.55) / 0.45)
-	elif sr >= 0.25:
-		base_mult = lerpf(0.80, 1.04, (sr - 0.25) / 0.30)
+	if sr >= 0.58:
+		base_mult = lerpf(1.02, 1.14, (sr - 0.58) / 0.42)
 	else:
-		base_mult = lerpf(0.52, 0.80, sr / 0.25)
+		base_mult = lerpf(1.02, 0.36, fat)
 
 	# Dolor de pecho/espalda resta torque corporal a TODOS los golpes
 	var core_pain: float = maxf(get_body_part_pain_ratio(CombatEnums.BodyPart.TORSO), get_body_part_pain_ratio(CombatEnums.BodyPart.BACK))
@@ -434,13 +503,14 @@ func get_strike_power_multiplier(hand_socket: StringName = &"hand_r") -> float:
 	var wound_diff: float = get_wound_difficulty_factor()
 	if wound_diff > 0.01:
 		base_mult *= lerpf(1.0, 0.80, wound_diff)
-	return clampf(base_mult, 0.34, 1.20)
+	return clampf(base_mult, 0.28, 1.18)
 
 
-## Factor de lentitud al atacar con un brazo/pierna adolorido o con dolor general elevado.
+## Factor de lentitud al atacar por baja estamina, brazo/pierna adolorido o dolor general elevado.
 func get_limb_startup_multiplier(hand_socket: StringName = &"hand_r") -> float:
 	var overall_p: float = get_overall_pain_ratio()
-	var global_slow: float = lerpf(1.0, 1.18, maxf(get_wound_difficulty_factor(), overall_p * 0.85))
+	var stam_slow: float = get_stamina_attack_speed_multiplier()
+	var global_slow: float = lerpf(1.0, 1.18, maxf(get_wound_difficulty_factor(), overall_p * 0.85)) * stam_slow
 	if hand_socket == &"foot_l" or hand_socket == &"foot_r":
 		var leg_r: float = get_body_part_ratio(CombatEnums.BodyPart.LEGS)
 		var leg_p: float = get_body_part_pain_ratio(CombatEnums.BodyPart.LEGS)
@@ -512,7 +582,8 @@ func get_pain_stat_modifiers() -> Dictionary:
 		"power_l": get_strike_power_multiplier(&"hand_l"),
 		"power_r": get_strike_power_multiplier(&"hand_r"),
 		"power_legs": get_strike_power_multiplier(&"foot_r"),
-		"speed_mult": get_leg_speed_multiplier(),
+		"speed_mult": get_leg_speed_multiplier() * get_stamina_move_multiplier(),
+		"stamina_fatigue": get_stamina_fatigue_factor(),
 		"reaction_mult": lerpf(1.0, 0.45, clampf(head_p * 0.72 + overall * 0.35, 0.0, 1.0)),
 		"stumble_risk": clampf((leg_p - 0.36) / 0.64, 0.0, 1.0),
 	}
@@ -847,11 +918,12 @@ func can_attack() -> bool:
 	]:
 		return true
 	# Fluidez Arkham/Sifu: encadenar muy fluido durante la recuperación de golpes ligeros/combo;
-	# un Golpe de Nocaut en frío (Raw KO) tiene mayor compromiso y recuperación más pesada.
+	# si estás cansado/sin estamina o tras un Raw KO, la recuperación pesa más y el ritmo se frena.
 	if current_state == CombatEnums.CombatState.RECOVERY and active_attack != null:
 		var is_raw_ko_rec: bool = bool(active_attack.get_meta(&"stationary_ko_strike", false))
-		var cancel_ratio: float = 0.28 if is_raw_ko_rec else (0.64 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 0.80)
-		return _state_timer <= active_attack.recovery_time * cancel_ratio
+		var base_cancel: float = 0.28 if is_raw_ko_rec else (0.64 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 0.80)
+		var fatigue_damp: float = lerpf(1.0, 0.62, get_stamina_fatigue_factor())
+		return _state_timer <= active_attack.recovery_time * base_cancel * fatigue_damp
 	# Permitir conectar golpe fluido saliendo del esquive / paso rápido de combate (Dodge -> KO rápido!)
 	if current_state == CombatEnums.CombatState.DODGING and _state_timer <= 0.115:
 		return true
@@ -3231,7 +3303,9 @@ func _process_timed_state() -> void:
 				_send_attack_telegraph()
 			if _state_timer <= 0.0:
 				_set_state(CombatEnums.CombatState.ACTIVE)
-				var active_dur: float = maxf(0.14, active_attack.active_time if active_attack != null else 0.16)
+				var stam_fat_act: float = get_stamina_fatigue_factor()
+				var base_act: float = maxf(0.14, active_attack.active_time if active_attack != null else 0.16)
+				var active_dur: float = base_act * lerpf(1.0, 1.28, stam_fat_act)
 				_state_timer = active_dur
 				_hit_victims_this_attack.clear()
 				_prev_strike_socket_pos = _get_hitbox_origin(active_attack.hitbox_socket if active_attack != null else &"hand_r")
@@ -3241,7 +3315,8 @@ func _process_timed_state() -> void:
 			if _state_timer <= 0.0:
 				_check_physical_evade_miss_on_active_end()
 				_set_state(CombatEnums.CombatState.RECOVERY)
-				var rec_dur: float = active_attack.recovery_time if active_attack != null else 0.22
+				var base_rec: float = active_attack.recovery_time if active_attack != null else 0.22
+				var rec_dur: float = base_rec * lerpf(1.0, 1.54, get_stamina_fatigue_factor())
 				_state_timer = rec_dur
 				attack_phase_changed.emit(active_attack, CombatEnums.CombatState.RECOVERY, rec_dur)
 		CombatEnums.CombatState.RECOVERY:
@@ -3394,10 +3469,13 @@ func _poll_physical_strike_contact() -> void:
 
 		var strike_atk: AttackData = active_attack
 		var pwr_mult: float = get_strike_power_multiplier(sock_name)
-		if not is_equal_approx(pwr_mult, 1.0):
+		var kb_stam_mult: float = get_stamina_knockback_multiplier()
+		if not is_equal_approx(pwr_mult, 1.0) or not is_equal_approx(kb_stam_mult, 1.0):
 			strike_atk = active_attack.duplicate() as AttackData
 			strike_atk.hp_damage = active_attack.hp_damage * pwr_mult
-			strike_atk.structure_damage = active_attack.structure_damage * lerpf(0.55, 1.15, clampf((pwr_mult - 0.45) / 0.70, 0.0, 1.0))
+			strike_atk.structure_damage = active_attack.structure_damage * lerpf(0.36, 1.15, clampf((pwr_mult - 0.30) / 0.85, 0.0, 1.0))
+			strike_atk.knockback_force = active_attack.knockback_force * kb_stam_mult
+			strike_atk.hitstop_duration = active_attack.hitstop_duration * lerpf(0.55, 1.0, clampf((pwr_mult - 0.30) / 0.70, 0.0, 1.0))
 
 		var landed: bool = bool(victim.call(&"receive_hit", owner_body, strike_atk, hit_dir, contact_pos, int(struck_part)))
 		_hit_victims_this_attack.append(victim)
@@ -3590,8 +3668,9 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 		dest = owner_body.global_position - dir * back_step
 	elif current_dist > safe_dist:
 		var leg_lunge_scale: float = lerpf(0.62, 1.0, clampf(get_body_part_ratio(CombatEnums.BodyPart.LEGS) / 0.75, 0.0, 1.0))
-		var raw_step: float = minf(current_dist - safe_dist, magnetic_lunge_speed * maxf(0.08, duration))
-		var move_dist: float = minf(raw_step, max_lunge_step * leg_lunge_scale)
+		var stam_lunge_scale: float = lerpf(1.0, 0.52, get_stamina_fatigue_factor())
+		var raw_step: float = minf(current_dist - safe_dist, magnetic_lunge_speed * stam_lunge_scale * maxf(0.08, duration))
+		var move_dist: float = minf(raw_step, max_lunge_step * leg_lunge_scale * stam_lunge_scale)
 		if move_dist < 0.04:
 			return
 		dest = owner_body.global_position + dir * move_dist

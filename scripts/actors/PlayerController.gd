@@ -297,10 +297,12 @@ func _physics_process(delta: float) -> void:
 			var dash_u: float = clampf(1.0 - (_combat_dash_timer / maxf(0.05, _combat_dash_duration_active)), 0.0, 1.0)
 			var speed_curve: float = lerpf(1.18, 0.28, pow(dash_u, 1.35))
 			var leg_mult: float = combat_component.get_leg_speed_multiplier()
+			var stam_fat_dash: float = combat_component.get_stamina_fatigue_factor()
 			var dash_leg_scale: float = lerpf(0.68, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0))
+			var dash_stam_scale: float = lerpf(1.0, 0.68, stam_fat_dash)
 			var wound_dash_scale: float = lerpf(1.0, 0.84, _injury_intensity)
 			var dir_scale: float = 0.94 if _combat_dash_local_dir.y < -0.5 else 1.0
-			var dash_vel: Vector3 = _combat_dash_world_dir * (combat_dash_speed * speed_curve * dash_leg_scale * wound_dash_scale * dir_scale)
+			var dash_vel: Vector3 = _combat_dash_world_dir * (combat_dash_speed * speed_curve * dash_leg_scale * dash_stam_scale * wound_dash_scale * dir_scale)
 			velocity.x = dash_vel.x
 			velocity.z = dash_vel.z
 			update_door_push_interaction(dash_vel, delta)
@@ -343,21 +345,25 @@ func _physics_process(delta: float) -> void:
 					stickman_animator.set_sprinting(is_sprinting)
 
 				var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
-				var target_speed: float = (sprint_speed * lerpf(0.62, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0))) if is_sprinting else _get_active_move_speed()
+				var stam_fat: float = combat_component.get_stamina_fatigue_factor() if combat_component != null else 0.0
+				var stam_mv: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
+				var target_speed: float = (sprint_speed * lerpf(0.62, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0)) * lerpf(1.0, 0.72, stam_fat)) if is_sprinting else _get_active_move_speed()
 
 				# Juego de pies realista: retroceder es más pausado y controlado que avanzar (salvo al correr libre)
 				if not is_sprinting and move_dir.length_squared() > 0.01 and move_dir.dot(look_fwd) < -0.35:
 					target_speed *= 0.76
 				elif is_sprinting and move_dir.length_squared() > 0.01:
 					# Al esprintar, el cuerpo gira orgánicamente hacia la dirección de carrera
-					rotate_visual_toward(move_dir, delta * 0.9)
+					rotate_visual_toward(move_dir, delta * 0.9 * stam_mv)
 
 				if combat_component.current_state == CombatEnums.CombatState.GUARDING:
 					target_speed *= 0.45
 
 				var desired_vel: Vector3 = move_dir * target_speed
 				update_door_push_interaction(desired_vel, delta)
-				var blend: float = acceleration if move_dir.length_squared() > 0.01 else friction
+				# Al bajar la estamina, arrancar y frenar se sienten físicamente más pesados (inercia corporal real)
+				var heaviness_accel: float = lerpf(1.0, 0.50, stam_fat)
+				var blend: float = (acceleration * heaviness_accel) if move_dir.length_squared() > 0.01 else (friction * lerpf(1.0, 0.64, stam_fat))
 				velocity.x = move_toward(velocity.x, desired_vel.x, blend * delta)
 				velocity.z = move_toward(velocity.z, desired_vel.z, blend * delta)
 
@@ -485,9 +491,10 @@ func _try_start_combat_dash() -> bool:
 	is_sprinting = false
 	_combat_dash_world_dir = dash_dir
 	_combat_dash_local_dir = local_2d
-	_combat_dash_duration_active = combat_dash_duration
-	_combat_dash_timer = combat_dash_duration
-	_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.42, _injury_intensity)
+	var dash_fat: float = combat_component.get_stamina_fatigue_factor()
+	_combat_dash_duration_active = combat_dash_duration * lerpf(1.0, 1.18, dash_fat)
+	_combat_dash_timer = _combat_dash_duration_active
+	_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.42, _injury_intensity) * lerpf(1.0, 1.45, dash_fat)
 	if stickman_animator != null:
 		stickman_animator.set_sprinting(false)
 		stickman_animator.set_combat_dash_pose(true, local_2d, 0.0)
@@ -878,18 +885,21 @@ func _update_protagonist_breathing(delta: float) -> void:
 		return
 
 	var st_ratio: float = combat_component.get_stamina_ratio()
+	var stam_fat: float = combat_component.get_stamina_fatigue_factor()
 	var dmg_status: CombatEnums.DamageStatus = combat_component.get_damage_status()
 	var sev: float = _injury_intensity
 
-	if sev >= 0.22 or (sev >= 0.10 and st_ratio < 0.45):
-		# Jadeo exhausto, rasposo y agitado que refleja claramente el cansancio y el dolor físico
-		var exhaust_vol: float = lerpf(-0.5, 4.8, sev)
-		var tremor_pitch: float = _voice_pitch_mult * randf_range(0.92, 1.06)
-		if sev >= 0.38 or randf() < 0.65:
+	if sev >= 0.22 or (sev >= 0.10 and st_ratio < 0.45) or stam_fat >= 0.58:
+		# Jadeo exhausto, rasposo y agitado que refleja claramente falta de aire o heridas graves
+		var effort: float = maxf(sev, stam_fat)
+		var exhaust_vol: float = lerpf(-0.5, 4.4, effort)
+		var tremor_pitch: float = _voice_pitch_mult * randf_range(0.92, 1.05)
+		if effort >= 0.42 or randf() < 0.65:
 			SoundManager.play_sfx(&"breath_exhausted", exhaust_vol, tremor_pitch, 580)
 		else:
 			SoundManager.play_sfx(&"breath_heavy", exhaust_vol - 0.5, tremor_pitch, 520)
-		_breath_timer = lerpf(1.30, 0.72, sev) * randf_range(0.90, 1.12)
+		var rest_calm_slow: float = 1.24 if combat_component.is_resting_recovery_active() else 1.0
+		_breath_timer = lerpf(1.30, 0.76, effort) * rest_calm_slow * randf_range(0.92, 1.10)
 		return
 
 	var is_exerted: bool = st_ratio < 0.62 or is_sprinting or dmg_status >= CombatEnums.DamageStatus.BRUISED
@@ -987,7 +997,8 @@ func _align_body_to_mouse(delta: float) -> void:
 	if target_dir.length_squared() < 0.001:
 		return
 	var target_yaw: float = atan2(-target_dir.x, -target_dir.z)
-	visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, clampf(body_follow_mouse_speed * delta, 0.0, 1.0))
+	var turn_heavy: float = lerpf(1.0, 0.58, combat_component.get_stamina_fatigue_factor()) if combat_component != null else 1.0
+	visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, clampf(body_follow_mouse_speed * turn_heavy * delta, 0.0, 1.0))
 
 
 func _apply_proximity_threat_focus_assist(delta: float) -> void:
@@ -1018,13 +1029,14 @@ func _apply_proximity_threat_focus_assist(delta: float) -> void:
 
 func _get_active_move_speed() -> float:
 	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+	var stam_mult: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
 	var wound_mult: float = lerpf(1.0, 0.82, _injury_intensity)
 	if is_stealthing:
-		return stealth_move_speed * leg_mult * wound_mult
+		return stealth_move_speed * leg_mult * lerpf(1.0, stam_mult, 0.6) * wound_mult
 	if stats == null:
-		return (3.0 if is_exploration_mode else 4.2) * leg_mult * wound_mult
+		return (3.0 if is_exploration_mode else 4.2) * leg_mult * stam_mult * wound_mult
 	var base_s: float = stats.exploration_walk_speed if is_exploration_mode else (stats.move_speed * combat_footwork_speed_scale)
-	return base_s * leg_mult * wound_mult
+	return base_s * leg_mult * stam_mult * wound_mult
 
 
 func _get_aim_target_world_position() -> Vector3:

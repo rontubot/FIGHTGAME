@@ -2255,12 +2255,13 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 			return blended_w
 
 		CombatEnums.CombatState.ACTIVE:
-			# Cadena cinética real desfasada (más explosiva aún en Combinaciones de Nocaut):
-			var snap_boost: float = 0.84 if _active_attack_is_combo_ko else 1.0
-			var t_legs: float = smoothstep(0.0, 0.36 * snap_boost, t)
-			var t_torso: float = smoothstep(0.06 * snap_boost, 0.50 * snap_boost, t)
-			var t_arm: float = smoothstep(0.12 * snap_boost, 0.70 * snap_boost, t)
-			var t_wrist: float = smoothstep(0.28 * snap_boost, 0.86 * snap_boost, t)
+			# Cadena cinética real desfasada (más explosiva en Combo KO; más pesada y floja al golpear sin estamina):
+			var punch_fat: float = clampf((0.55 - _stamina_ratio) / 0.55, 0.0, 1.0)
+			var snap_boost: float = (0.84 if _active_attack_is_combo_ko else 1.0) * lerpf(1.0, 1.24, punch_fat)
+			var t_legs: float = smoothstep(0.0, minf(0.95, 0.36 * snap_boost), t)
+			var t_torso: float = smoothstep(0.06 * snap_boost, minf(0.96, 0.50 * snap_boost), t)
+			var t_arm: float = smoothstep(0.12 * snap_boost, minf(0.98, 0.70 * snap_boost), t)
+			var t_wrist: float = smoothstep(0.28 * snap_boost, minf(0.99, 0.86 * snap_boost), t)
 			var mid_arc: float = sin(clampf(t / 0.78, 0.0, 1.0) * PI)
 			var follow_u: float = smoothstep(0.70, 1.0, t)
 
@@ -2374,13 +2375,22 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 				res[off_sh_k] = (res[off_sh_k] as Vector3) + Vector3(mid_arc * 5.0, -sgn * mid_arc * 5.0, -sgn * mid_arc * 4.0)
 				res[off_el_k] = (res[off_el_k] as Vector3) + Vector3(mid_arc * 8.0, 0.0, 0.0)
 
+				# Si ataca cansado / sin estamina: brazos más pesados y caídos (golpe visiblemente más suave y sin chispa)
+				if punch_fat > 0.20:
+					var droop: float = (punch_fat - 0.20) / 0.80
+					res[sh_k] = (res[sh_k] as Vector3) + Vector3(-droop * 14.0, 0.0, 0.0)
+					res[el_k] = (res[el_k] as Vector3) + Vector3(droop * 16.0, 0.0, 0.0)
+					res[off_sh_k] = (res[off_sh_k] as Vector3) + Vector3(-droop * 16.0, 0.0, 0.0)
+					res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, -droop * 0.028, droop * 0.022)
+
 			return res
 
 		_:
-			# RECOVERY: en Raw KO la recuperación del brazo es más pesada y tardía (compromiso real al fallar)
-			var raw_lag: float = 0.16 if _active_attack_is_raw_ko else 0.0
-			var t_arm_ret: float = smoothstep(raw_lag, minf(0.96, 0.68 + raw_lag), t)
-			var t_torso_ret: float = smoothstep(0.10 + raw_lag * 0.5, 0.90, t)
+			# RECOVERY: en Raw KO o con poca estamina, la recuperación de brazos y cuerpo es visiblemente más pesada
+			var rec_fat: float = clampf((0.55 - _stamina_ratio) / 0.55, 0.0, 1.0)
+			var raw_lag: float = (0.16 if _active_attack_is_raw_ko else 0.0) + rec_fat * 0.16
+			var t_arm_ret: float = smoothstep(raw_lag, minf(0.98, 0.68 + raw_lag), t)
+			var t_torso_ret: float = smoothstep(0.10 + raw_lag * 0.5, 0.94, t)
 			var t_legs_ret: float = smoothstep(0.18, 1.0, t)
 			var rec: Dictionary = _blend_poses(launch, return_base_pose, t_legs_ret)
 			for k: String in ["waist", "chest", "neck", "head", "clavicle_l", "clavicle_r"]:
@@ -2717,6 +2727,19 @@ func _apply_vital_condition_overlay(p: Dictionary) -> void:
 		p["head"] = (p["head"] as Vector3) + Vector3(-combined * 4.5, 0.0, 0.0)
 		p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3(-combined * 8.0, 0.0, -combined * 4.0)
 		p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(-combined * 8.0, 0.0, combined * 4.0)
+
+	# Fatiga pesada directa por ESTAMINA baja (< 55%): hombros/guardia caídos, respiración agitada de pecho y cuerpo pesado
+	var stam_heavy: float = clampf((0.55 - _stamina_ratio) / 0.55, 0.0, 1.0)
+	if stam_heavy > 0.04:
+		var pant: float = sin(_time * (4.4 + stam_heavy * 3.0)) * stam_heavy
+		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -stam_heavy * 0.034 + pant * 0.011, stam_heavy * 0.018)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(-stam_heavy * 7.5, 0.0, 0.0)
+		p["chest"] = (p["chest"] as Vector3) + Vector3(-stam_heavy * 6.5 + pant * 4.8, 0.0, 0.0)
+		p["clavicle_l"] = (p["clavicle_l"] as Vector3) + Vector3(-stam_heavy * 3.5 + pant * 2.4, 0.0, stam_heavy * 5.0)
+		p["clavicle_r"] = (p["clavicle_r"] as Vector3) + Vector3(-stam_heavy * 3.5 + pant * 2.4, 0.0, -stam_heavy * 5.0)
+		p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3(-stam_heavy * 15.0, 0.0, -stam_heavy * 5.0)
+		p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(-stam_heavy * 15.0, 0.0, stam_heavy * 5.0)
+		p["head"] = (p["head"] as Vector3) + Vector3(-stam_heavy * 5.0 - pant * 2.0, 0.0, 0.0)
 
 	# 1. DAÑO EN CABEZA -> cabeceo de mareo/conmoción y mentón caído
 	var head_hurt: float = _get_part_hurt(CombatEnums.BodyPart.HEAD, 0.72)

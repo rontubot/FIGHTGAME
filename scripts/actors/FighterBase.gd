@@ -474,21 +474,24 @@ func _on_attack_phase_changed(attack_data: AttackData, phase: CombatEnums.Combat
 	var chest_pos: Vector3 = global_position + Vector3(0.0, 1.28, 0.0)
 	var is_raw_ko: bool = bool(attack_data.get_meta(&"stationary_ko_strike", false))
 	var is_combo_ko: bool = bool(attack_data.get_meta(&"is_combo_ko", false))
+	var stam_fat: float = combat_component.get_stamina_fatigue_factor() if combat_component != null else 0.0
+	var fat_db_drop: float = -3.4 * stam_fat
+	var fat_pitch_drop: float = lerpf(1.0, 0.84, stam_fat)
 	if phase == CombatEnums.CombatState.STARTUP and is_raw_ko:
 		# Aviso sonoro sutil de carga pesada cuando alguien prepara un golpe de nocaut lento en frío
 		SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), -3.0, _voice_pitch_mult * 0.86, 260)
 	elif phase == CombatEnums.CombatState.ACTIVE:
 		var is_heavy: bool = attack_data.attack_type == CombatEnums.AttackType.HEAVY or attack_data.is_ko_finisher
 		if is_raw_ko:
-			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.2, 0.84, 65)
+			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.2 + fat_db_drop * 0.65, 0.84 * fat_pitch_drop, 65)
 			SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 1.0, _voice_pitch_mult * 0.90, 180)
 		elif is_combo_ko:
-			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.2, 1.15, 65)
+			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.2 + fat_db_drop * 0.75, 1.15 * fat_pitch_drop, 65)
 			SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 0.5, _voice_pitch_mult * 1.07, 160)
 		else:
-			SoundManager.play_sfx_3d(&"whoosh_heavy" if is_heavy else &"whoosh_light", chest_pos, 0.0, 1.0, 65)
-			if is_heavy:
-				SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 0.0, _voice_pitch_mult, 180)
+			SoundManager.play_sfx_3d(&"whoosh_heavy" if is_heavy else &"whoosh_light", chest_pos, fat_db_drop, fat_pitch_drop, 65)
+			if is_heavy or stam_fat >= 0.62:
+				SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), -1.2 if not is_heavy else 0.0, _voice_pitch_mult * lerpf(1.0, 0.90, stam_fat), 180)
 			elif randf() < 0.78:
 				SoundManager.play_sfx_3d(&"exert_light", chest_pos + Vector3(0.0, 0.25, 0.0), 0.0, _voice_pitch_mult, 140)
 
