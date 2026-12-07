@@ -706,41 +706,48 @@ func can_evade_attack(attack_data: AttackData, attacker: Node3D = null) -> bool:
 	var evaded: bool = false
 	var used_maneuver: CombatEnums.DodgeManeuver = active_maneuver
 
+	var is_raw_ko_evade: bool = bool(attack_data.get_meta(&"stationary_ko_strike", false))
+	var lean_min: float = 0.28 if is_raw_ko_evade else 0.36
+	var lean_edge_bonus: float = 0.08 if is_raw_ko_evade else 0.0
+
 	if is_evade_iframe_active and attack_data.attack_type != CombatEnums.AttackType.COUNTER and attack_data.attack_type != CombatEnums.AttackType.TAKEDOWN:
 		is_evade_iframe_active = false
 		evaded = true
 		used_maneuver = active_maneuver if active_maneuver != CombatEnums.DodgeManeuver.NONE else CombatEnums.DodgeManeuver.SLIP_RIGHT
-	elif is_planted_stance and planted_lean.length() > 0.36:
+	elif is_planted_stance and planted_lean.length() > lean_min:
 		match attack_data.attack_height:
 			CombatEnums.AttackHeight.HIGH:
 				# Duck bajo el golpe, Pull-Back atrás, o Slip alejándose del flanco del puño
-				if planted_lean.y < -0.40:
+				if planted_lean.y < -(0.40 - lean_edge_bonus):
 					evaded = true
 					used_maneuver = CombatEnums.DodgeManeuver.DUCK
-				elif planted_lean.y > 0.44:
+				elif planted_lean.y > (0.44 - lean_edge_bonus):
 					evaded = true
 					used_maneuver = CombatEnums.DodgeManeuver.STEP_BACK
-				elif attack_data.attack_direction == CombatEnums.AttackDirection.LEFT and planted_lean.x > 0.38:
+				elif attack_data.attack_direction == CombatEnums.AttackDirection.LEFT and planted_lean.x > (0.38 - lean_edge_bonus):
 					evaded = true
 					used_maneuver = CombatEnums.DodgeManeuver.SLIP_RIGHT
-				elif attack_data.attack_direction == CombatEnums.AttackDirection.RIGHT and planted_lean.x < -0.38:
+				elif attack_data.attack_direction == CombatEnums.AttackDirection.RIGHT and planted_lean.x < -(0.38 - lean_edge_bonus):
 					evaded = true
 					used_maneuver = CombatEnums.DodgeManeuver.SLIP_LEFT
-				elif attack_data.attack_direction == CombatEnums.AttackDirection.CENTER and absf(planted_lean.x) > 0.46:
+				elif (attack_data.attack_direction == CombatEnums.AttackDirection.CENTER or is_raw_ko_evade) and absf(planted_lean.x) > (0.46 - lean_edge_bonus):
 					evaded = true
 					used_maneuver = CombatEnums.DodgeManeuver.SLIP_RIGHT if planted_lean.x > 0.0 else CombatEnums.DodgeManeuver.SLIP_LEFT
 			CombatEnums.AttackHeight.MID:
-				if planted_lean.y > 0.48:
+				if planted_lean.y > (0.48 - lean_edge_bonus):
 					evaded = true
 					used_maneuver = CombatEnums.DodgeManeuver.STEP_BACK
-				elif attack_data.attack_direction == CombatEnums.AttackDirection.LEFT and planted_lean.x > 0.50:
+				elif attack_data.attack_direction == CombatEnums.AttackDirection.LEFT and planted_lean.x > (0.50 - lean_edge_bonus):
 					evaded = true
 					used_maneuver = CombatEnums.DodgeManeuver.SLIP_RIGHT
-				elif attack_data.attack_direction == CombatEnums.AttackDirection.RIGHT and planted_lean.x < -0.50:
+				elif attack_data.attack_direction == CombatEnums.AttackDirection.RIGHT and planted_lean.x < -(0.50 - lean_edge_bonus):
 					evaded = true
 					used_maneuver = CombatEnums.DodgeManeuver.SLIP_LEFT
+				elif is_raw_ko_evade and absf(planted_lean.x) > 0.42:
+					evaded = true
+					used_maneuver = CombatEnums.DodgeManeuver.SLIP_RIGHT if planted_lean.x > 0.0 else CombatEnums.DodgeManeuver.SLIP_LEFT
 			CombatEnums.AttackHeight.LOW:
-				if planted_lean.y > 0.48:
+				if planted_lean.y > (0.48 - lean_edge_bonus):
 					evaded = true
 					used_maneuver = CombatEnums.DodgeManeuver.STEP_BACK
 	elif current_stance == CombatEnums.Stance.CROUCHED and attack_data.attack_height == CombatEnums.AttackHeight.HIGH:

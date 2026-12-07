@@ -868,11 +868,41 @@ func on_incoming_attack_telegraphed(attacker: Node3D, attack_data: AttackData) -
 	dodge_chance *= lerpf(1.0, react_m * lerpf(1.0, 0.48, clampf((leg_p - 0.35) / 0.65, 0.0, 1.0)), boss_pain_resist)
 	block_chance *= lerpf(1.0, lerpf(1.0, 0.56, clampf((arms_p - 0.35) / 0.65, 0.0, 1.0)), boss_pain_resist)
 
-	# Los golpes pesados/guard-break son más difíciles de bloquear de frente
-	if attack_data.guard_break or attack_data.attack_type == CombatEnums.AttackType.HEAVY:
-		block_chance *= 0.45
+	# Los golpes pesados/guard-break son más difíciles de bloquear de frente;
+	# además, un Raw KO (solo clic derecho) es lento y muy telegrafiado -> los rivales lo esquivan mucho mejor,
+	# mientras que un Combo KO (L->R, L->L->R, Esquive->R...) llega veloz y sorprende su ritmo!
+	var is_raw_ko_in: bool = bool(attack_data.get_meta(&"stationary_ko_strike", false))
+	var is_combo_ko_in: bool = bool(attack_data.get_meta(&"is_combo_ko", false))
+	var ko_tier_in: int = int(attack_data.get_meta(&"ko_tier", 0))
+	var ko_level_chg_in: bool = bool(attack_data.get_meta(&"ko_level_change", false))
 
-	var attacker_startup: float = clampf(attack_data.startup_time, 0.14, 0.65)
+	if attack_data.guard_break or attack_data.attack_type == CombatEnums.AttackType.HEAVY:
+		block_chance *= 0.35
+
+	if is_raw_ko_in:
+		# Raw KO lento y telegrafiado: muy fácil de leer y esquivar para cualquier rival fresco
+		if is_boss and not boss_low_bal:
+			dodge_chance = minf(0.88, dodge_chance + 0.26)
+		elif not is_boss:
+			var raw_evade_bonus: float = 0.34
+			if arch == CombatEnums.EnemyArchetype.RUSHER:
+				raw_evade_bonus = 0.42
+			elif arch == CombatEnums.EnemyArchetype.HEAVY_LEADER:
+				raw_evade_bonus = 0.20
+			dodge_chance = clampf(dodge_chance + raw_evade_bonus * lerpf(1.0, react_m, 0.85), 0.0, 0.72)
+			block_chance *= 0.25
+	elif is_combo_ko_in:
+		# Combinación de Nocaut veloz: sorprende al rival y premia el combo real (aún más con cambio de nivel)
+		if not is_boss:
+			var combo_evade_scale: float = 0.38 if ko_tier_in <= 1 else 0.20
+			if ko_level_chg_in:
+				combo_evade_scale *= 0.65
+			dodge_chance *= combo_evade_scale
+		elif not boss_low_bal and (ko_level_chg_in or ko_tier_in >= 3):
+			dodge_chance = maxf(0.18, dodge_chance - 0.12)
+			parry_chance = maxf(0.16, parry_chance - 0.10)
+
+	var attacker_startup: float = clampf(attack_data.startup_time, 0.14, 0.72)
 	var roll: float = randf()
 	if boss_healthy and roll < parry_chance:
 		# PARRY ÉLITE SINCRONIZADO AL IMPACTO: calcula el momento exacto del golpe del jugador para desviar con Parry Perfecto
@@ -888,9 +918,14 @@ func on_incoming_attack_telegraphed(attacker: Node3D, attack_data: AttackData) -
 					_execute_boss_timed_parry(attacker, boss_can_combo_break)
 				)
 	elif roll < parry_chance + dodge_chance and dodge_component != null:
-		_defense_cooldown = randf_range(0.40, 0.68) if boss_healthy else randf_range(2.6, 4.1)
+		_defense_cooldown = randf_range(0.40, 0.68) if boss_healthy else (randf_range(1.4, 2.3) if is_raw_ko_in else randf_range(2.6, 4.1))
 		_consecutive_hits_taken = 0
-		var evade_delay: float = maxf(0.0, attacker_startup - 0.11) if is_boss else 0.0
+		# Sincronizar el esquive con el impacto real (especialmente ante Raw KO lentos de 0.56s+ para esquivar justo al pasar el puño)
+		var evade_delay: float = 0.0
+		if is_boss:
+			evade_delay = maxf(0.0, attacker_startup - 0.11)
+		elif is_raw_ko_in or attacker_startup >= 0.40:
+			evade_delay = maxf(0.0, attacker_startup - 0.16)
 		if evade_delay <= 0.03:
 			_execute_ai_timed_evade(attacker, attack_data, boss_can_combo_break)
 		else:

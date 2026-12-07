@@ -51,7 +51,8 @@ signal moveset_changed(new_moveset: MovesetResource)
 @export var enemy_telegraph_min_heavy: float = 0.48
 @export_group("Stamina Costs")
 @export var light_attack_stamina_cost: float = 4.5
-@export var heavy_attack_stamina_cost: float = 10.5
+@export var heavy_attack_stamina_cost: float = 10.0
+@export var raw_ko_stamina_cost: float = 15.5
 @export var counter_lock_stamina_cost: float = 14.0
 @export var counter_whiff_stamina_cost: float = 7.0
 @export var guard_block_stamina_cost: float = 6.5
@@ -90,9 +91,13 @@ var _stun_total_duration: float = 0.3
 var _combo_step_light: int = 0
 var _combo_step_heavy: int = 0
 var _combo_hits_landed: int = 0
+var _combo_light_heights: Array[int] = []
 var _heavy_ko_chain_step: int = 0
 var _last_attack_was_heavy: bool = false
 var _recent_evade_timer: float = 0.0
+var _recent_evade_maneuver: CombatEnums.DodgeManeuver = CombatEnums.DodgeManeuver.NONE
+var _recent_vault_timer: float = 0.0
+var _recent_parry_timer: float = 0.0
 var _combo_reset_timer: float = 0.0
 var _last_attack_id: StringName = &""
 var _last_anim_state: StringName = &""
@@ -272,6 +277,12 @@ func _physics_process(delta: float) -> void:
 
 	if _recent_evade_timer > 0.0:
 		_recent_evade_timer = maxf(0.0, _recent_evade_timer - delta)
+		if _recent_evade_timer <= 0.0:
+			_recent_evade_maneuver = CombatEnums.DodgeManeuver.NONE
+	if _recent_vault_timer > 0.0:
+		_recent_vault_timer = maxf(0.0, _recent_vault_timer - delta)
+	if _recent_parry_timer > 0.0:
+		_recent_parry_timer = maxf(0.0, _recent_parry_timer - delta)
 	_tick_body_pain_and_stumble(delta)
 
 	# Reinicio del índice de combo si pasa demasiado tiempo entre golpes
@@ -281,6 +292,7 @@ func _physics_process(delta: float) -> void:
 			_combo_step_light = 0
 			_combo_step_heavy = 0
 			_combo_hits_landed = 0
+			_combo_light_heights.clear()
 			_heavy_ko_chain_step = 0
 			_last_attack_was_heavy = false
 			_last_attack_id = &""
@@ -834,11 +846,14 @@ func can_attack() -> bool:
 		CombatEnums.CombatState.PLANTED_SLIP,
 	]:
 		return true
-	# Fluidez Arkham/Sifu: encadenar muy fluido durante la recuperación (hasta 78% del recovery)
+	# Fluidez Arkham/Sifu: encadenar muy fluido durante la recuperación de golpes ligeros/combo;
+	# un Golpe de Nocaut en frío (Raw KO) tiene mayor compromiso y recuperación más pesada.
 	if current_state == CombatEnums.CombatState.RECOVERY and active_attack != null:
-		return _state_timer <= active_attack.recovery_time * 0.78
-	# Permitir conectar golpe fluido saliendo de los últimos instantes del paso rápido de combate
-	if current_state == CombatEnums.CombatState.DODGING and _state_timer <= 0.075:
+		var is_raw_ko_rec: bool = bool(active_attack.get_meta(&"stationary_ko_strike", false))
+		var cancel_ratio: float = 0.28 if is_raw_ko_rec else (0.64 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 0.80)
+		return _state_timer <= active_attack.recovery_time * cancel_ratio
+	# Permitir conectar golpe fluido saliendo del esquive / paso rápido de combate (Dodge -> KO rápido!)
+	if current_state == CombatEnums.CombatState.DODGING and _state_timer <= 0.115:
 		return true
 	return false
 
@@ -951,9 +966,12 @@ func request_light_attack(input_dir_world: Vector3, aimed_height: int = -1, pref
 	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 4.4)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
 	var final_atk: AttackData = _resolve_situational_attack(false, target_preview, base_atk, aimed_height)
 	_combo_step_light += 1
+	_combo_light_heights.append(int(final_atk.attack_height))
+	if _combo_light_heights.size() > 4:
+		_combo_light_heights.pop_front()
 	_heavy_ko_chain_step = 0
 	_last_attack_was_heavy = false
-	_combo_reset_timer = current_moveset.combo_reset_time
+	_combo_reset_timer = maxf(current_moveset.combo_reset_time, 1.38)
 	return _begin_attack(final_atk, input_dir_world, target_preview)
 
 
@@ -966,28 +984,39 @@ func request_heavy_attack(input_dir_world: Vector3, aimed_height: int = -1, pref
 			_buffered_attack_dir = input_dir_world
 			_buffered_attack_height = aimed_height
 			_buffered_attack_target = preferred_target
-			_buffered_attack_timer = 0.25
-		return false
-
-	var heavy_cost: float = heavy_attack_stamina_cost * lerpf(1.0, 1.28, get_wound_difficulty_factor())
-	if not consume_stamina(heavy_cost):
-		if dodge_component != null and target_group == &"enemies":
-			dodge_component.show_counter_feedback_failure("¡SIN ESTAMINA PARA NOCAUT!")
+			_buffered_attack_timer = 0.28
 		return false
 
 	var base_atk: AttackData = current_moveset.get_heavy_attack(_combo_step_heavy)
 	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 4.4)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
 	var final_atk: AttackData = _build_situational_knockout_attack(base_atk, target_preview, aimed_height)
 	var was_combo_ko: bool = bool(final_atk.get_meta(&"is_combo_ko", false))
+
+	var base_cost: float = heavy_attack_stamina_cost if was_combo_ko else raw_ko_stamina_cost
+	var heavy_cost: float = base_cost * lerpf(1.0, 1.28, get_wound_difficulty_factor())
+	if not consume_stamina(heavy_cost):
+		if dodge_component != null and target_group == &"enemies":
+			dodge_component.show_counter_feedback_failure("¡SIN ESTAMINA PARA NOCAUT!")
+		return false
+
+	# Si el Clic Derecho aprovechó la ventana de esquive limpio, consumirla
+	if dodge_component != null and dodge_component.counter_ready and bool(final_atk.get_meta(&"consumed_evade_counter", false)):
+		dodge_component.consume_counter_window()
+
 	_combo_step_heavy += 1
 	_last_attack_was_heavy = true
 	if was_combo_ko:
 		_heavy_ko_chain_step += 1
 		_combo_step_light = 0
+		_combo_light_heights.clear()
 		_recent_evade_timer = 0.0
+		_recent_evade_maneuver = CombatEnums.DodgeManeuver.NONE
+		_recent_vault_timer = 0.0
+		_recent_parry_timer = 0.0
 	else:
 		_heavy_ko_chain_step = 0
 		_combo_step_light = 0
+		_combo_light_heights.clear()
 		_combo_hits_landed = 0
 	_combo_reset_timer = current_moveset.combo_reset_time
 	return _begin_attack(final_atk, input_dir_world, target_preview)
@@ -1088,6 +1117,8 @@ func request_smart_tap_dodge(wasd_input: Vector2) -> bool:
 	var res: Dictionary = dodge_component.perform_smart_tap_dodge(wasd_input, was_mid_attack, is_advancing, false)
 	var dur: float = float(res.get("duration", 0.25))
 	var had_threat: bool = bool(res.get("had_threat", false))
+	_recent_evade_maneuver = res.get("maneuver", CombatEnums.DodgeManeuver.SLIP_RIGHT) as CombatEnums.DodgeManeuver
+	_recent_evade_timer = maxf(_recent_evade_timer, dur + 0.72)
 
 	drain_stamina(5.0 if had_threat else 3.5)
 	_set_state(CombatEnums.CombatState.DODGING)
@@ -1158,6 +1189,8 @@ func request_combat_dash(local_dir_2d: Vector2, dash_duration: float = 0.24) -> 
 	var res: Dictionary = dodge_component.perform_combat_step_dash(local_dir_2d, dash_duration, false)
 	var dur: float = float(res.get("duration", dash_duration))
 	var had_threat: bool = bool(res.get("had_threat", false))
+	_recent_evade_maneuver = res.get("maneuver", CombatEnums.DodgeManeuver.STEP_BACK) as CombatEnums.DodgeManeuver
+	_recent_evade_timer = maxf(_recent_evade_timer, dur + 0.75)
 
 	var dash_drain: float = (7.5 if had_threat else 6.5) * lerpf(1.0, 1.28, get_wound_difficulty_factor())
 	drain_stamina(dash_drain)
@@ -1714,13 +1747,18 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 	return best_atk
 
 
-## Motor de Golpes de Nocaut (Clic Derecho) y Combinaciones Situacionales Adaptativas:
-## - Lee el combate en tiempo real (ritmo de combo ligero, esquive/parkour previo, postura del rival,
-##   paredes/puertas/cajas/bordes cercanos, distancia y altura apuntada).
-## - Si la combinación está bien encadenada o aprovecha una apertura real -> Combinación de Nocaut fluida con
-##   paso dinámico, redirección al entorno y poder real de derribo/KO.
-## - Si se lanza en frío / mal sincronizado / spameado sin preparación -> Golpe de Nocaut Quieto (pies plantados,
-##   sin lunge magnético y mayor telegrafiado, pero igualmente contundente si conecta).
+## Motor de Golpes de Nocaut (Clic Derecho) y Combinaciones Cinéticas de Boxeo / Pelea Callejera:
+## - SOLO CLIC DERECHO (en frío, sin combinación): golpe muy pesado, lento y telegrafiado (0.56s–0.64s),
+##   pies plantados y fácil de esquivar para rivales atentos, pero devastador si realmente conecta.
+## - COMBINACIONES CON CLIC IZQUIERDO / ESQUIVE / PARKOUR / PARRY -> CLIC DERECHO:
+##   1) L -> R ("1-2 Relámpago"): nocaut ágil (~0.24s) con la mano opuesta.
+##   2) L -> L -> R ("Tridente / Revés Giratorio"): nocaut muy rápido (~0.20s) con Spinning Backfist o gancho cruzado.
+##   3) L -> L -> L+ -> R ("Ráfaga Blitz"): nocaut relámpago (~0.16s) con Gazelle KO explosivo y máximo derribo.
+##   4) Esquive / Slip / Duck / Dash -> R ("Contragolpe de Nocaut"): sale desde la torsión (~0.17s) con Superman Punch,
+##      Gazelle Uppercut, Spinning Backfist o Pull-Cross según cómo esquivaste.
+##   5) Parkour Vault -> R ("Impacto en Vuelo"): Superman Punch con inercia de salto (~0.18s) y gran empuje.
+##   6) Parry [Q] -> R ("Castigo de Desvío"): riposte instantáneo (~0.16s) por la guardia abierta.
+##   + Bonus de Cambio de Nivel (ej. L al cuerpo/piernas -> R a la cabeza) para acelerar aún más y sorprender al rival.
 func _build_situational_knockout_attack(base_attack: AttackData, target: Node3D, aimed_height: int = -1) -> AttackData:
 	var stance: CombatEnums.Stance = dodge_component.current_stance if dodge_component != null else CombatEnums.Stance.STANDING
 	var vel: Vector3 = owner_body.velocity if owner_body != null else Vector3.ZERO
@@ -1729,29 +1767,13 @@ func _build_situational_knockout_attack(base_attack: AttackData, target: Node3D,
 		sit = situational_detector.sample_situation(target, vel, stance)
 
 	var is_player_attacker: bool = (target_group == &"enemies")
+	var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
 	var has_target: bool = target != null and is_instance_valid(target)
-	var target_open_for_ko: bool = false
 	var target_guarding: bool = bool(sit.get("rival_guarding", false))
 	var env_redirect_dir: Vector3 = Vector3.ZERO
 	var env_has_hazard: bool = false
 
 	if has_target:
-		var t_combat: CombatComponent = _get_combat_component(target)
-		if t_combat != null:
-			var t_hp_r: float = t_combat.current_hp / maxf(1.0, t_combat.max_hp)
-			var t_st_r: float = t_combat.current_structure / maxf(1.0, t_combat.max_structure)
-			target_open_for_ko = (
-				t_combat.current_state in [
-					CombatEnums.CombatState.STUNNED,
-					CombatEnums.CombatState.STRUCTURE_BROKEN,
-					CombatEnums.CombatState.WALL_SLAMMED,
-					CombatEnums.CombatState.KNOCKED_DOWN,
-					CombatEnums.CombatState.COUNTER_WHIFF,
-				]
-				or t_st_r <= 0.36
-				or t_hp_r <= 0.40
-			)
-		# Lectura real del entorno alrededor del rival: puerta, pared, caja destructible o borde
 		if situational_detector != null:
 			var wall_info: Dictionary = situational_detector._find_nearest_wall_or_door_for_target(target)
 			if bool(wall_info.get("found", false)):
@@ -1766,22 +1788,59 @@ func _build_situational_knockout_attack(base_attack: AttackData, target: Node3D,
 					env_redirect_dir = ld.normalized()
 					env_has_hazard = true
 
-	# Evaluar calidad de ejecución: ¿viene encadenado en combinación real o lanzado quieto en frío?
-	var from_light_combo: bool = (_combo_step_light >= 1 and _combo_reset_timer > 0.0 and not _last_attack_was_heavy)
-	var from_connected_chain: bool = (_combo_hits_landed >= 1 and _combo_reset_timer > 0.0 and _heavy_ko_chain_step < 2)
-	var from_evade_or_parkour: bool = (_recent_evade_timer > 0.0 or stance == CombatEnums.Stance.CROUCHED or (dodge_component != null and dodge_component.counter_ready))
-	var from_opening_punish: bool = (has_target and target_open_for_ko and not _last_attack_was_heavy)
-	var from_env_trap: bool = (has_target and env_has_hazard and (bool(sit.get("is_advancing", false)) or _combo_step_light >= 1) and not _last_attack_was_heavy)
+	# Evaluar receta exacta de combinación activa (NUNCA regala velocidad por spam de Clic Derecho en frío)
+	var light_chain: int = _combo_step_light if (_combo_reset_timer > 0.0 and not _last_attack_was_heavy) else 0
+	var has_evade_counter_ready: bool = dodge_component != null and dodge_component.counter_ready
+	var from_parry: bool = (_recent_parry_timer > 0.0)
+	var from_vault: bool = (_recent_vault_timer > 0.0)
+	var from_evade: bool = (
+		_recent_evade_timer > 0.0
+		or stance == CombatEnums.Stance.CROUCHED
+		or has_evade_counter_ready
+		or current_state == CombatEnums.CombatState.DODGING
+	)
+	var from_light_combo: bool = (light_chain >= 1)
 
-	var is_combo_ko: bool = from_light_combo or from_connected_chain or from_evade_or_parkour or from_opening_punish or from_env_trap
-	# Anti-spam: si encadena pesados en frío sin haber conectado ningún golpe, cae a golpe quieto telegrafiado
-	if _last_attack_was_heavy and _combo_hits_landed <= 0:
-		is_combo_ko = false
+	var combo_recipe: StringName = &"raw_ko"
+	var combo_tier: int = 0 # 0=Raw lento, 1=L->R, 2=L->L->R / Evade->R, 3=L->L->L->R / Vault->R / Parry->R
+	if from_parry:
+		combo_recipe = &"parry_ko"
+		combo_tier = 3
+	elif from_vault:
+		combo_recipe = &"vault_ko"
+		combo_tier = 3
+	elif from_evade and light_chain == 0:
+		combo_recipe = &"evade_ko"
+		combo_tier = 3 if has_evade_counter_ready else 2
+	elif light_chain >= 3:
+		combo_recipe = &"blitz_3l_ko"
+		combo_tier = 3
+	elif light_chain == 2:
+		combo_recipe = &"trident_2l_ko"
+		combo_tier = 2
+	elif light_chain == 1:
+		combo_recipe = &"onetwo_1l_ko"
+		combo_tier = 1
+
+	# Anti-spam: encadenar Clic Derecho tras otro Clic Derecho siempre cae en Raw KO lento/telegrafiado
+	if _last_attack_was_heavy and not from_evade and not from_vault and not from_parry:
+		combo_recipe = &"raw_ko"
+		combo_tier = 0
+
+	var is_combo_ko: bool = (combo_tier > 0)
 
 	# Si el rival está cubierto en guardia alta y no forzamos altura baja, leer y castigar al cuerpo/quiebre
 	var eff_height: int = aimed_height
 	if eff_height < 0 and target_guarding and is_combo_ko:
 		eff_height = int(CombatEnums.AttackHeight.MID)
+
+	# Detectar Cambio de Nivel (ej. golpe ligero a cuerpo/piernas -> nocaut a la cabeza, o viceversa)
+	var has_level_change: bool = false
+	if not _combo_light_heights.is_empty():
+		var target_h_cmp: int = eff_height if eff_height >= 0 else int(CombatEnums.AttackHeight.HIGH)
+		var prev_h: int = _combo_light_heights[_combo_light_heights.size() - 1]
+		if prev_h != target_h_cmp:
+			has_level_change = true
 
 	var chosen: AttackData = _resolve_situational_attack(true, target, base_attack, eff_height)
 	if chosen == null:
@@ -1792,35 +1851,224 @@ func _build_situational_knockout_attack(base_attack: AttackData, target: Node3D,
 	ko_atk.cancellable_to_defense = false
 	ko_atk.set_meta(&"is_ko_strike", true)
 	ko_atk.set_meta(&"is_combo_ko", is_combo_ko)
+	ko_atk.set_meta(&"ko_recipe", combo_recipe)
+	ko_atk.set_meta(&"ko_tier", combo_tier)
+	ko_atk.set_meta(&"ko_level_change", has_level_change)
+
+	# Asignar animación y estilo característico de cada combinación (solo a mano vacía y cuando no es patada baja/suelo)
+	var is_ground_or_low_kick: bool = (
+		bool(ko_atk.get_meta(&"is_low_ground_strike", false))
+		or eff_height == int(CombatEnums.AttackHeight.LOW)
+	)
+	if not is_wep and not is_ground_or_low_kick and is_combo_ko:
+		_apply_signature_ko_combo_style(ko_atk, combo_recipe, eff_height, stance, has_level_change)
 
 	var npc_balance_scale: float = 1.0 if is_player_attacker else 0.78
+	var npc_struct_scale: float = 1.0 if is_player_attacker else 0.84
+	var hits_connected_bonus: float = clampf(float(_combo_hits_landed) * 0.04, 0.0, 0.14)
 
 	if is_combo_ko:
-		# COMBINACIÓN DE NOCAUT FLUIDA: paso dinámico, transición ágil desde combo/esquive y máximo poder de impacto
-		var chain_depth: float = minf(float(_combo_step_light + _combo_hits_landed), 4.0)
-		var combo_boost: float = 1.0 + chain_depth * 0.075
 		ko_atk.set_meta(&"stationary_ko_strike", false)
-		ko_atk.hp_damage = ko_atk.hp_damage * (1.22 * combo_boost) * npc_balance_scale
-		ko_atk.structure_damage = ko_atk.structure_damage * 1.38 * lerpf(1.0, 0.85, 0.0 if is_player_attacker else 1.0)
-		ko_atk.knockback_force = maxf(ko_atk.knockback_force * 1.18, 9.4)
-		ko_atk.startup_time = maxf(0.15, ko_atk.startup_time * 0.86)
-		ko_atk.recovery_time = maxf(0.22, ko_atk.recovery_time * 0.90)
-		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.085)
+		ko_atk.set_meta(&"consumed_evade_counter", has_evade_counter_ready and combo_recipe == &"evade_ko")
+		var target_startup: float = 0.24
+		var target_recovery: float = 0.28
+		var dmg_mult: float = 1.12
+		var struct_mult: float = 1.26
+		var kb_floor: float = 8.6
+
+		match combo_recipe:
+			&"onetwo_1l_ko":
+				# L -> R: 1-2 Relámpago (rápido, compacto, castiga aberturas sin comprometer tanto)
+				target_startup = 0.24 - (0.025 if _combo_hits_landed >= 1 else 0.0)
+				target_recovery = 0.28
+				dmg_mult = 1.10 + hits_connected_bonus * 0.5
+				struct_mult = 1.24
+				kb_floor = 8.4
+			&"trident_2l_ko":
+				# L -> L -> R: Tridente / Spinning Backfist (muy veloz y fluido)
+				target_startup = 0.20 - (0.02 if _combo_hits_landed >= 2 else 0.0)
+				target_recovery = 0.26
+				dmg_mult = 1.20 + hits_connected_bonus * 0.65
+				struct_mult = 1.38
+				kb_floor = 9.6
+			&"blitz_3l_ko":
+				# L -> L -> L+ -> R: Ráfaga Blitz Finisher (velocidad máxima y máximo poder de nocaut)
+				target_startup = 0.165
+				target_recovery = 0.25
+				dmg_mult = 1.30 + hits_connected_bonus * 0.75
+				struct_mult = 1.50
+				kb_floor = 10.8
+			&"evade_ko":
+				# Esquive / Slip / Duck / Dash -> R: Contragolpe relámpago saliendo del impulso corporal
+				target_startup = 0.17 if has_evade_counter_ready else 0.195
+				target_recovery = 0.25
+				dmg_mult = 1.28 if has_evade_counter_ready else 1.18
+				struct_mult = 1.46 if has_evade_counter_ready else 1.34
+				kb_floor = 10.2
+			&"vault_ko":
+				# Parkour Vault / Roll -> R: Impacto en Vuelo con toda la inercia del salto
+				target_startup = 0.18
+				target_recovery = 0.27
+				dmg_mult = 1.30
+				struct_mult = 1.48
+				kb_floor = 11.8
+			&"parry_ko":
+				# Parry [Q] -> R: Castigo de Desvío instantáneo
+				target_startup = 0.16
+				target_recovery = 0.24
+				dmg_mult = 1.28
+				struct_mult = 1.54
+				kb_floor = 10.4
+
+		if has_level_change:
+			target_startup *= 0.90
+			struct_mult *= 1.08
+
+		if is_wep:
+			target_startup = clampf(target_startup + 0.03, 0.18, 0.29)
+
+		ko_atk.startup_time = clampf(target_startup, 0.15, 0.30)
+		ko_atk.recovery_time = clampf(target_recovery, 0.22, 0.34)
+		ko_atk.hp_damage = ko_atk.hp_damage * dmg_mult * npc_balance_scale
+		ko_atk.structure_damage = ko_atk.structure_damage * struct_mult * npc_struct_scale
+		ko_atk.knockback_force = maxf(ko_atk.knockback_force * 1.15, kb_floor)
+		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.080)
 		if env_has_hazard:
 			ko_atk.set_meta(&"ko_redirect_dir", env_redirect_dir)
 			ko_atk.knockback_force = maxf(ko_atk.knockback_force, 12.6)
 	else:
-		# GOLPE DE NOCAUT QUIETO (en frío / mal sincronizado): pies plantados sin lunge magnético y mayor telegrafiado
+		# SOLO CLIC DERECHO (Raw KO en frío): MUY lento, muy telegrafiado y fácil de esquivar,
+		# pies plantados sin lunge magnético, pero descarga máxima fuerza bruta si logra conectar.
 		ko_atk.set_meta(&"stationary_ko_strike", true)
-		ko_atk.hp_damage = ko_atk.hp_damage * 1.10 * npc_balance_scale
-		ko_atk.structure_damage = ko_atk.structure_damage * 1.20 * lerpf(1.0, 0.85, 0.0 if is_player_attacker else 1.0)
-		ko_atk.knockback_force = maxf(ko_atk.knockback_force * 1.05, 8.0)
-		ko_atk.startup_time = ko_atk.startup_time * 1.22
-		ko_atk.recovery_time = ko_atk.recovery_time * 1.18
-		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.075)
-		ko_atk.magnet_range = minf(ko_atk.magnet_range, 2.2)
+		ko_atk.set_meta(&"consumed_evade_counter", false)
+		ko_atk.hp_damage = ko_atk.hp_damage * 1.36 * npc_balance_scale
+		ko_atk.structure_damage = ko_atk.structure_damage * 1.48 * npc_struct_scale
+		ko_atk.knockback_force = maxf(ko_atk.knockback_force * 1.24, 10.8)
+		ko_atk.startup_time = clampf(maxf(ko_atk.startup_time * 1.95, 0.56), 0.56, 0.66)
+		ko_atk.recovery_time = clampf(maxf(ko_atk.recovery_time * 1.42, 0.46), 0.46, 0.56)
+		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.095)
+		ko_atk.magnet_range = minf(ko_atk.magnet_range, 1.95)
+		if env_has_hazard:
+			ko_atk.set_meta(&"ko_redirect_dir", env_redirect_dir)
 
 	return ko_atk
+
+
+## Selecciona la animación y trayectoria creativa de cada receta de Combinación de Nocaut.
+func _apply_signature_ko_combo_style(
+	ko_atk: AttackData,
+	recipe: StringName,
+	eff_height: int,
+	stance: CombatEnums.Stance,
+	has_level_change: bool
+) -> void:
+	match recipe:
+		&"onetwo_1l_ko":
+			# 1-2 Relámpago: sale con la mano contraria al golpe ligero previo
+			if eff_height == int(CombatEnums.AttackHeight.MID):
+				if _last_strike_hand >= 0:
+					ko_atk.animation_state = &"boxing_body_hook_l"
+					ko_atk.hitbox_socket = &"hand_l"
+					ko_atk.attack_direction = CombatEnums.AttackDirection.LEFT
+					ko_atk.display_name = "Gancho al Hígado KO"
+				else:
+					ko_atk.animation_state = &"boxing_uppercut_r"
+					ko_atk.hitbox_socket = &"hand_r"
+					ko_atk.attack_direction = CombatEnums.AttackDirection.CENTER
+					ko_atk.display_name = "Uppercut Relámpago KO"
+			else:
+				if _last_strike_hand >= 0:
+					ko_atk.animation_state = &"boxing_hook_l"
+					ko_atk.hitbox_socket = &"hand_l"
+					ko_atk.attack_direction = CombatEnums.AttackDirection.LEFT
+					ko_atk.display_name = "Hook Izquierdo KO"
+				else:
+					ko_atk.animation_state = &"boxing_cross_r"
+					ko_atk.hitbox_socket = &"hand_r"
+					ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+					ko_atk.display_name = "1-2 Recto KO"
+				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
+		&"trident_2l_ko":
+			# L -> L -> R: Revés Giratorio (Spinning Backfist) en cabeza o Gazelle Uppercut al cuerpo/cambio de nivel
+			if eff_height == int(CombatEnums.AttackHeight.MID):
+				ko_atk.animation_state = &"boxing_gazelle_ko_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.CENTER
+				ko_atk.attack_height = CombatEnums.AttackHeight.MID
+				ko_atk.display_name = "Tridente Gazelle KO"
+			elif has_level_change or randf() < 0.62:
+				ko_atk.animation_state = &"boxing_spinning_backfist_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
+				ko_atk.display_name = "Revés Giratorio KO"
+			else:
+				ko_atk.animation_state = &"boxing_overhand_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
+				ko_atk.display_name = "Volea Tridente KO"
+		&"blitz_3l_ko":
+			# L -> L -> L+ -> R: Finisher Blitz Explosivo (Gazelle KO o Superman Punch / Revés Giratorio)
+			if eff_height == int(CombatEnums.AttackHeight.MID):
+				ko_atk.animation_state = &"boxing_gazelle_ko_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.CENTER
+				ko_atk.attack_height = CombatEnums.AttackHeight.MID
+				ko_atk.display_name = "Ráfaga Gazelle KO"
+			elif randf() < 0.52:
+				ko_atk.animation_state = &"boxing_gazelle_ko_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.CENTER
+				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
+				ko_atk.display_name = "Uppercut Blitz KO"
+			else:
+				ko_atk.animation_state = &"boxing_spinning_backfist_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
+				ko_atk.display_name = "Tornado Backfist KO"
+		&"evade_ko":
+			# Esquive -> R: se adapta al movimiento de esquive que acabas de hacer!
+			var m: CombatEnums.DodgeManeuver = _recent_evade_maneuver
+			if stance == CombatEnums.Stance.CROUCHED or m == CombatEnums.DodgeManeuver.DUCK:
+				ko_atk.animation_state = &"boxing_gazelle_ko_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.CENTER
+				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH if eff_height != int(CombatEnums.AttackHeight.MID) else CombatEnums.AttackHeight.MID
+				ko_atk.display_name = "Gazelle Contragolpe KO"
+			elif m == CombatEnums.DodgeManeuver.STEP_BACK:
+				ko_atk.animation_state = &"boxing_superman_ko_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH if eff_height != int(CombatEnums.AttackHeight.MID) else CombatEnums.AttackHeight.MID
+				ko_atk.display_name = "Superman Punch KO"
+			elif m == CombatEnums.DodgeManeuver.SLIP_LEFT:
+				ko_atk.animation_state = &"boxing_body_hook_l" if eff_height == int(CombatEnums.AttackHeight.MID) else &"boxing_hook_l"
+				ko_atk.hitbox_socket = &"hand_l"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.LEFT
+				ko_atk.display_name = "Slip-Hook Relámpago KO"
+			elif m == CombatEnums.DodgeManeuver.SLIP_RIGHT:
+				ko_atk.animation_state = &"boxing_spinning_backfist_r" if randf() < 0.38 else &"boxing_cross_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+				ko_atk.display_name = "Slip-Cross Contragolpe KO"
+			else:
+				ko_atk.animation_state = &"boxing_spinning_backfist_r"
+				ko_atk.hitbox_socket = &"hand_r"
+				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+				ko_atk.display_name = "Contragolpe Giratorio KO"
+		&"vault_ko":
+			ko_atk.animation_state = &"boxing_superman_ko_r"
+			ko_atk.hitbox_socket = &"hand_r"
+			ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
+			ko_atk.attack_height = CombatEnums.AttackHeight.HIGH if eff_height != int(CombatEnums.AttackHeight.MID) else CombatEnums.AttackHeight.MID
+			ko_atk.display_name = "Impacto en Vuelo KO"
+		&"parry_ko":
+			ko_atk.animation_state = &"boxing_gazelle_ko_r" if eff_height == int(CombatEnums.AttackHeight.MID) else &"boxing_cross_r"
+			ko_atk.hitbox_socket = &"hand_r"
+			ko_atk.attack_direction = CombatEnums.AttackDirection.CENTER
+			ko_atk.display_name = "Castigo de Desvío KO"
 
 
 ## Resolución situacional completa para ARMAS (tubo, palo, bate, etc.):
@@ -2521,6 +2769,7 @@ func receive_hit(
 			if dodge_component != null and dodge_component.floating_prompt != null and attacker != null:
 				dodge_component.floating_prompt.show_executed_flash(attacker, "", Color(0.42, 0.96, 1.0, 1.0), 0.36)
 			camera_impact_impulse.emit(0.42)
+			_recent_parry_timer = 1.05
 			if target_group == &"enemies":
 				_trigger_counter_slowmo(0.46, 0.28)
 			parry_executed.emit(attacker, attack_data)
@@ -2704,8 +2953,11 @@ func receive_hit(
 	var is_self_boss: bool = _is_node_boss(owner_body)
 	var is_victim_enemy: bool = (target_group == &"player")
 
-	# Evaluación de Nocaut / Derribo real al conectar un Golpe de Nocaut limpio sin bloqueo
+	# Evaluación de Nocaut / Derribo real al conectar un Golpe de Nocaut limpio sin bloqueo:
+	# - Raw KO (solo clic derecho): pega fuertísimo, pero NO regala KO ni derribo barato en enemigos frescos.
+	# - Combo KO (L->R, L->L->R, L->L->L->R, Esquive->R, Parkour->R, Parry->R): escala su poder de derribo/KO con la combinación.
 	var triggered_ko_knockdown: bool = false
+	var ko_tier: int = int(attack_data.get_meta(&"ko_tier", 1 if is_combo_ko else 0))
 	if is_ko_strike and not was_blocked and current_hp > 0.0:
 		var hp_after_r: float = current_hp / maxf(1.0, max_hp)
 		var st_after_r: float = current_structure / maxf(1.0, max_structure)
@@ -2714,17 +2966,21 @@ func receive_hit(
 			CombatEnums.CombatState.WALL_SLAMMED,
 		]
 		if is_victim_enemy and not is_self_boss:
-			if (is_combo_ko and (hp_after_r <= 0.28 or st_after_r <= 0.20 or was_vulnerable_state)) or (not is_combo_ko and (hp_after_r <= 0.18 or was_vulnerable_state)):
+			var ko_hp_cut: float = 0.16 if ko_tier == 0 else (0.22 if ko_tier == 1 else (0.28 if ko_tier == 2 else 0.34))
+			var ko_st_cut: float = 0.0 if ko_tier == 0 else (0.14 if ko_tier == 1 else (0.20 if ko_tier == 2 else 0.26))
+			var kd_hp_cut: float = 0.0 if ko_tier == 0 else (0.42 if ko_tier == 1 else (0.56 if ko_tier == 2 else 0.68))
+			var kd_st_cut: float = 0.24 if ko_tier == 0 else (0.36 if ko_tier == 1 else (0.46 if ko_tier == 2 else 0.56))
+			if hp_after_r <= ko_hp_cut or (ko_st_cut > 0.0 and st_after_r <= ko_st_cut) or was_vulnerable_state:
 				# NOCAUT LIMPIO INSTANTÁNEO
 				current_hp = 0.0
 				hp_changed.emit(current_hp, max_hp)
 				attack_data.is_ko_finisher = true
 				triggered_ko_knockdown = true
-			elif (is_combo_ko and (hp_after_r <= 0.62 or st_after_r <= 0.48 or attack_data.attack_height == CombatEnums.AttackHeight.LOW)) or (not is_combo_ko and st_after_r <= 0.30):
+			elif (kd_hp_cut > 0.0 and hp_after_r <= kd_hp_cut) or st_after_r <= kd_st_cut or (is_combo_ko and attack_data.attack_height == CombatEnums.AttackHeight.LOW):
 				triggered_ko_knockdown = true
 		elif is_victim_enemy and is_self_boss:
 			# Jefes: jamás KO barato frescos; solo caen con KO dramático cuando ya están al límite (<= 14% HP)
-			if is_combo_ko and hp_after_r <= 0.14:
+			if is_combo_ko and ko_tier >= 2 and hp_after_r <= 0.14:
 				current_hp = 0.0
 				hp_changed.emit(current_hp, max_hp)
 				attack_data.is_ko_finisher = true
@@ -2921,9 +3177,15 @@ func _compute_enemy_variable_startup(attack_data: AttackData) -> float:
 	var anim_s: String = String(attack_data.animation_state).to_lower()
 	var base_t: float = 0.38
 
-	# 1. Velocidad intrínseca por tipo de golpe (jabs veloces vs pesados amplios)
-	if attack_data.attack_type == CombatEnums.AttackType.HEAVY or anim_s.contains("overhand"):
-		base_t = randf_range(0.50, 0.64)
+	# 1. Velocidad intrínseca por tipo de golpe (jabs veloces vs Raw KO muy telegrafiado vs Combo KO ágil)
+	var is_raw_ko: bool = bool(attack_data.get_meta(&"stationary_ko_strike", false))
+	var is_combo_ko: bool = bool(attack_data.get_meta(&"is_combo_ko", false))
+	if is_raw_ko:
+		base_t = randf_range(0.64, 0.78)
+	elif is_combo_ko:
+		base_t = randf_range(0.40, 0.50)
+	elif attack_data.attack_type == CombatEnums.AttackType.HEAVY or anim_s.contains("overhand"):
+		base_t = randf_range(0.56, 0.70)
 		# A veces un pesado amaga/retrasa levemente el impacto para romper el ritmo automático de [E]
 		if randf() < 0.28:
 			base_t += 0.11
@@ -2957,8 +3219,8 @@ func _compute_enemy_variable_startup(attack_data: AttackData) -> float:
 	# 3. Aceleración en combos (en Jefe con poco equilibrio no acelera: mantiene el ritmo cansado)
 	var combo_mult: float = 1.0 if is_soft_boss else (0.87 if (_combo_step_light + _combo_step_heavy) >= 1 else 1.0)
 
-	var min_clamp: float = 0.44 if is_soft_boss else (0.19 if attack_data.attack_type != CombatEnums.AttackType.HEAVY else 0.36)
-	return clampf(base_t * arch_mult * combo_mult, min_clamp, 0.78)
+	var min_clamp: float = 0.44 if is_soft_boss else (0.54 if is_raw_ko else (0.19 if attack_data.attack_type != CombatEnums.AttackType.HEAVY else 0.36))
+	return clampf(base_t * arch_mult * combo_mult, min_clamp, 0.86)
 
 
 func _process_timed_state() -> void:
@@ -3146,7 +3408,8 @@ func _poll_physical_strike_contact() -> void:
 			_spawn_contact_impact_fx(contact_pos, struck_part, was_blocked)
 			if not was_blocked:
 				_combo_hits_landed += 1
-				var refund: float = 5.5 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 3.5
+				var is_raw_ko_hit: bool = bool(active_attack.get_meta(&"stationary_ko_strike", false))
+				var refund: float = 2.5 if is_raw_ko_hit else (4.0 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 3.5)
 				restore_stamina(refund)
 			attack_landed.emit(victim, strike_atk, was_blocked)
 			var is_ko_hit: bool = bool(strike_atk.get_meta(&"is_ko_strike", false))
@@ -3560,19 +3823,23 @@ func _get_dodge_component(node: Node) -> AdaptiveDodgeComponent:
 	return null
 
 
-func _on_dodge_started(_maneuver: CombatEnums.DodgeManeuver, _is_perfect: bool, _attacker: Node3D) -> void:
+func _on_dodge_started(maneuver: CombatEnums.DodgeManeuver, _is_perfect: bool, _attacker: Node3D) -> void:
+	_recent_evade_maneuver = maneuver
+	_recent_evade_timer = maxf(_recent_evade_timer, 0.85)
 	_set_state(CombatEnums.CombatState.DODGING)
 
 
-func _on_dodge_finished(_maneuver: CombatEnums.DodgeManeuver) -> void:
+func _on_dodge_finished(maneuver: CombatEnums.DodgeManeuver) -> void:
 	_is_critical_recovery_dodge = false
-	_recent_evade_timer = 0.90
+	_recent_evade_maneuver = maneuver
+	_recent_evade_timer = 0.95
 	if current_state == CombatEnums.CombatState.DODGING:
 		_set_state(CombatEnums.CombatState.IDLE)
 
 
-func _on_planted_evade_reward(_maneuver: CombatEnums.DodgeManeuver, _attacker: Node3D) -> void:
-	_recent_evade_timer = 1.05
+func _on_planted_evade_reward(maneuver: CombatEnums.DodgeManeuver, _attacker: Node3D) -> void:
+	_recent_evade_maneuver = maneuver
+	_recent_evade_timer = 1.10
 	# Recompensa por esquive limpio: si venía de situación crítica sin equilibrio, devuelve un impulso fuerte de Equilibrio + foco
 	if _is_critical_recovery_dodge:
 		_is_critical_recovery_dodge = false
@@ -3607,6 +3874,7 @@ func _on_vault_started(_obstacle: Node) -> void:
 
 
 func _on_vault_finished(_obstacle: Node) -> void:
-	_recent_evade_timer = 0.95
+	_recent_evade_timer = 1.05
+	_recent_vault_timer = 1.15
 	if current_state == CombatEnums.CombatState.VAULTING:
 		_set_state(CombatEnums.CombatState.IDLE)
