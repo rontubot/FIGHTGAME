@@ -6,6 +6,7 @@ All real combat, foley, vocal, and ambience audio files in `res://audio/` were s
 - **Male Grunt / Yelling Sounds** by HaelDB (CC0) — `audio/vocals/exert_*.wav`, `audio/vocals/aggro_*.wav`
 - **Damage Sounds Male Audio Pack** (OpenGameArt) — `audio/vocals/pain_*.wav`
 - **Breathing Tired** (CC0) — `audio/vocals/breath_tired.ogg`
+- **Heartbeat sounds** by bart (CC0) — `audio/vocals/heartbeat_lub.wav`, `audio/vocals/heartbeat_dub.wav`
 - **Rain Loopable** (CC0) — `audio/ambience/rain_loop_*.ogg`
 - **High Traffic Road Sounds** (CC0) — `audio/ambience/street_traffic_loop.ogg`, `audio/ambience/car_pass_street.ogg`
 - **100 CC0 SFX & 100 CC0 Metal and Wood SFX** (CC0) — `audio/foley/door_*.ogg`, `audio/combat/wall_slam_*.ogg`, `audio/combat/ko_finisher_*.ogg`, `audio/combat/counter_lock_*.ogg`, `audio/combat/punch_heavy_07..08.ogg`

@@ -246,16 +246,20 @@
 			"max_distance": 10.0
 		},
 		"heartbeat_lub": {
-			"file": "",
-			"volume_db": -1.5,
-			"pitch_min": 0.99,
-			"pitch_max": 1.01
+			"files": [
+				"res://audio/vocals/heartbeat_lub.wav"
+			],
+			"volume_db": -1.0,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0
 		},
 		"heartbeat_dub": {
-			"file": "",
-			"volume_db": -2.5,
-			"pitch_min": 0.99,
-			"pitch_max": 1.01
+			"files": [
+				"res://audio/vocals/heartbeat_dub.wav"
+			],
+			"volume_db": 0.0,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0
 		},
 		"exert_light": {
 			"files": [
