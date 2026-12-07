@@ -242,7 +242,9 @@ func _update_impact_blur_overlay(delta: float) -> void:
 	_blur_chromatic = move_toward(_blur_chromatic, 0.0, 0.020 * delta)
 	_blur_vignette = move_toward(_blur_vignette, 0.0, 0.62 * delta)
 
-	_low_hp_pulse_weight = lerpf(_low_hp_pulse_weight, injury_sev, clampf(delta * 4.5, 0.0, 1.0))
+	_low_hp_pulse_weight = lerpf(_low_hp_pulse_weight, injury_sev, clampf(delta * 5.0, 0.0, 1.0))
+	if injury_sev <= 0.001 and _low_hp_pulse_weight < 0.006:
+		_low_hp_pulse_weight = 0.0
 
 	# Sincronización 1:1 con el latido cardíaco del protagonista (titileo fuerte, visión borrosa y túnel sanguíneo)
 	var beat_drive: float = clampf(hb_pulse * _low_hp_pulse_weight, 0.0, 1.0)

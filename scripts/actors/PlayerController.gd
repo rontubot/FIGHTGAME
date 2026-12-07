@@ -815,21 +815,29 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 	var overall_pain: float = combat_component.get_overall_pain_ratio()
 	var stam_r: float = combat_component.get_stamina_ratio()
 
+	# La salud global (HP < 60%) gobierna el estado crítico de latidos, mareo, túnel visual y blanco y negro:
+	# al curarse / recuperar salud por encima del 60%, desaparecen latidos, borrosidad y mareo,
+	# aunque el cuerpo conserve sus lesiones localizadas (puntos rojos, cojera, brazo adolorido, etc.).
 	var target_sev: float = 0.0
 	if hp_r < 0.60:
-		# Escala de forma marcada cuando baja de 60% HP y muy intensa por debajo de 38% HP
 		var lin: float = clampf((0.60 - hp_r) / 0.60, 0.0, 1.0)
+		var hp_gate: float = clampf((0.60 - hp_r) / 0.18, 0.0, 1.0)
 		target_sev = pow(lin, 0.82)
-	if overall_pain >= 0.32:
-		target_sev = maxf(target_sev, clampf((overall_pain - 0.32) / 0.68, 0.0, 1.0) * 0.78)
-	if head_r < 0.65:
-		target_sev = maxf(target_sev, clampf((0.65 - head_r) / 0.65, 0.0, 1.0) * 0.88)
-	if torso_r < 0.55:
-		target_sev = maxf(target_sev, clampf((0.55 - torso_r) / 0.55, 0.0, 1.0) * 0.64)
-	if target_sev > 0.10 and stam_r < 0.30:
-		target_sev = minf(1.0, target_sev + (0.30 - stam_r) * 0.45)
+		# Las heridas corporales y el dolor agudo amplifican el trauma SOLO mientras la salud siga baja
+		var body_amp: float = 0.0
+		if overall_pain >= 0.30:
+			body_amp = maxf(body_amp, clampf((overall_pain - 0.30) / 0.70, 0.0, 1.0) * 0.28)
+		if head_r < 0.65:
+			body_amp = maxf(body_amp, clampf((0.65 - head_r) / 0.65, 0.0, 1.0) * 0.30)
+		if torso_r < 0.55:
+			body_amp = maxf(body_amp, clampf((0.55 - torso_r) / 0.55, 0.0, 1.0) * 0.20)
+		target_sev = clampf(target_sev + body_amp * hp_gate, 0.0, 1.0)
+		if target_sev > 0.10 and stam_r < 0.30:
+			target_sev = minf(1.0, target_sev + (0.30 - stam_r) * 0.38 * hp_gate)
 
-	_injury_intensity = lerpf(_injury_intensity, target_sev, clampf(delta * 4.2, 0.0, 1.0))
+	_injury_intensity = lerpf(_injury_intensity, target_sev, clampf(delta * (5.2 if target_sev < _injury_intensity else 4.2), 0.0, 1.0))
+	if target_sev <= 0.001 and _injury_intensity < 0.008:
+		_injury_intensity = 0.0
 	SoundManager.set_wounded_audio_intensity(_injury_intensity)
 
 	if _injury_intensity > 0.08:
