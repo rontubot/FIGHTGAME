@@ -1,25 +1,46 @@
 class_name StagePauseMenu
 extends CanvasLayer
-## Overlay AAA Noir con fondo esmerilado en tiempo real (`ui_frosted_blur.gdshader`) para Pausa [ESC],
-## Stage Completado y Derrota. Reutilizable automáticamente en todos los Stages y escenarios UGC.
+## Menú de Pausa [ESC] minimalista y moderno en pantalla dividida (estética Noir editorial):
+## - Derecha: opciones limpias y minimalistas de Pausa / Configuración / Reiniciar / Menú.
+## - Izquierda: dossier médico y stats en vivo del personaje (silueta por zonas, heridas, sangrado, dolor y degradación real).
+## Reutilizable automáticamente en todos los Stages y escenarios UGC.
 
 @export var player_path: NodePath
 @export var stage_manager_path: NodePath
 @export var main_menu_scene_path: String = "res://scenes/ui/MainMenu.tscn"
 
 var _overlay: Control = null
-var _panel_style: StyleBoxFlat = null
-var _top_accent: ColorRect = null
+var _right_accent_line: ColorRect = null
 var _kicker_label: Label = null
 var _title_label: Label = null
 var _subtitle_label: Label = null
 var _stats_label: Label = null
+var _esc_hint_label: Label = null
+
 var _resume_btn: Button = null
 var _next_stage_btn: Button = null
 var _settings_btn: Button = null
 var _retry_btn: Button = null
 var _menu_btn: Button = null
 
+# Panel izquierdo: estado del personaje, silueta, etiquetas clínicas, vitales, partes del cuerpo y stats
+var _silhouette: PlayerSilhouetteDiamond = null
+var _cond_title_lbl: Label = null
+var _status_chips_flow: HFlowContainer = null
+var _hp_bar: ProgressBar = null
+var _hp_val_lbl: Label = null
+var _stamina_bar: ProgressBar = null
+var _stamina_val_lbl: Label = null
+var _balance_bar: ProgressBar = null
+var _balance_val_lbl: Label = null
+var _part_rows: Dictionary = {} # BodyPart -> {bar, fill, pct, state}
+var _stat_power_l_lbl: Label = null
+var _stat_power_r_lbl: Label = null
+var _stat_speed_lbl: Label = null
+var _stat_pain_lbl: Label = null
+var _weapon_line_lbl: Label = null
+
+var _player: PlayerController = null
 var _stage_mgr: StageFlowManager = null
 var _is_open: bool = false
 var _is_end_screen: bool = false
@@ -32,9 +53,9 @@ func _ready() -> void:
 	_build_overlay()
 	_overlay.visible = false
 
-	var player: PlayerController = get_node_or_null(player_path) as PlayerController
-	if player != null and player.combat_component != null:
-		player.combat_component.died.connect(_on_player_died)
+	_player = get_node_or_null(player_path) as PlayerController
+	if _player != null and _player.combat_component != null:
+		_player.combat_component.died.connect(_on_player_died)
 
 	_stage_mgr = get_node_or_null(stage_manager_path) as StageFlowManager
 	if _stage_mgr != null:
@@ -59,16 +80,18 @@ func _unhandled_input(event: InputEvent) -> void:
 func _open_pause() -> void:
 	_is_open = true
 	_is_end_screen = false
-	_apply_overlay_theme(Color(0.55, 0.82, 0.90, 1.0))
+	_apply_overlay_theme(Color(0.50, 0.84, 0.94, 1.0))
 	_kicker_label.text = "COMBATE EN PAUSA"
 	_title_label.text = "PAUSA"
-	_title_label.modulate = Color(0.96, 0.98, 1.0, 1.0)
-	_subtitle_label.text = "Tómate un respiro o cambia de escenario desde el menú principal."
+	_title_label.modulate = Color(0.97, 0.98, 1.0, 1.0)
+	_subtitle_label.text = "Revisa tu estado físico y lesiones antes de volver al combate."
 	_refresh_stats_line()
+	_refresh_character_dossier()
 	_resume_btn.visible = true
 	_next_stage_btn.visible = false
 	_retry_btn.text = "REINICIAR STAGE"
-	_overlay.visible = true
+	_esc_hint_label.visible = true
+	_show_overlay_animated()
 	get_tree().paused = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -78,6 +101,14 @@ func _close_pause() -> void:
 	_overlay.visible = false
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _show_overlay_animated() -> void:
+	_overlay.visible = true
+	_overlay.modulate.a = 0.0
+	var tw: Tween = create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.tween_property(_overlay, "modulate:a", 1.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func _on_stage_completed(_stage_id: StringName, next_scene: String) -> void:
@@ -94,10 +125,12 @@ func _on_stage_completed(_stage_id: StringName, next_scene: String) -> void:
 		_title_label.modulate = green_accent
 		_subtitle_label.text = "Todos los hostiles neutralizados. Continúa al siguiente escenario o repite este combate."
 		_refresh_stats_line()
+		_refresh_character_dossier()
 		_resume_btn.visible = false
 		_next_stage_btn.visible = (not _next_stage_scene.is_empty() and ResourceLoader.exists(_next_stage_scene))
 		_retry_btn.text = "REPETIR STAGE"
-		_overlay.visible = true
+		_esc_hint_label.visible = false
+		_show_overlay_animated()
 		get_tree().paused = true
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	)
@@ -116,10 +149,12 @@ func _on_player_died(_victim: Node3D) -> void:
 		_title_label.modulate = red_accent
 		_subtitle_label.text = "Has caído en combate. Levántate y vuelve a intentarlo."
 		_refresh_stats_line()
+		_refresh_character_dossier()
 		_resume_btn.visible = false
 		_next_stage_btn.visible = false
 		_retry_btn.text = "REINTENTAR STAGE"
-		_overlay.visible = true
+		_esc_hint_label.visible = false
+		_show_overlay_animated()
 		get_tree().paused = true
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	)
@@ -130,7 +165,7 @@ func _refresh_stats_line() -> void:
 		return
 	if _stage_mgr != null:
 		var stage_title: String = _stage_mgr.stage_config.stage_name if _stage_mgr.stage_config != null else "Stage"
-		_stats_label.text = "%s   •   Neutralizados: %d / %d" % [
+		_stats_label.text = "%s   •   %d / %d" % [
 			stage_title.to_upper(),
 			_stage_mgr.get_total_defeated(),
 			_stage_mgr.get_total_expected(),
@@ -141,12 +176,163 @@ func _refresh_stats_line() -> void:
 
 
 func _apply_overlay_theme(accent: Color) -> void:
-	if _top_accent != null:
-		_top_accent.color = accent
+	if _right_accent_line != null:
+		_right_accent_line.color = accent
 	if _kicker_label != null:
 		_kicker_label.modulate = accent.lightened(0.22)
-	if _panel_style != null:
-		_panel_style.border_color = Color(accent.r, accent.g, accent.b, 0.55)
+
+
+## Lee en tiempo real salud, estamina, equilibrio, lesiones por zona, sangrado, dolor y degradación de stats.
+func _refresh_character_dossier() -> void:
+	if _player == null or not is_instance_valid(_player):
+		_player = get_node_or_null(player_path) as PlayerController
+	if _player == null or _player.combat_component == null:
+		return
+
+	var cc: CombatComponent = _player.combat_component
+	var hp_r: float = clampf(cc.current_hp / maxf(1.0, cc.max_hp), 0.0, 1.0)
+	var st_r: float = cc.get_stamina_ratio()
+	var bal_r: float = clampf(cc.current_structure / maxf(1.0, cc.max_structure), 0.0, 1.0)
+	var dmg_status: CombatEnums.DamageStatus = cc.get_damage_status()
+	var mods: Dictionary = cc.get_pain_stat_modifiers()
+
+	if _cond_title_lbl != null:
+		_cond_title_lbl.text = CombatEnums.damage_status_to_label(dmg_status)
+		_cond_title_lbl.modulate = CombatEnums.damage_status_to_color(dmg_status)
+
+	if _silhouette != null:
+		_silhouette.set_damage_status(dmg_status)
+
+	if _hp_bar != null:
+		_hp_bar.value = hp_r * 100.0
+	if _hp_val_lbl != null:
+		_hp_val_lbl.text = "%d / %d" % [int(round(cc.current_hp)), int(round(cc.max_hp))]
+	if _stamina_bar != null:
+		_stamina_bar.value = st_r * 100.0
+	if _stamina_val_lbl != null:
+		_stamina_val_lbl.text = "%d%%" % int(round(st_r * 100.0))
+	if _balance_bar != null:
+		_balance_bar.value = bal_r * 100.0
+	if _balance_val_lbl != null:
+		_balance_val_lbl.text = "%d%%" % int(round(bal_r * 100.0))
+
+	# Actualizar silueta + cada una de las 6 zonas anatómicas (integridad + dolor + estado clínico)
+	var any_bleeding: bool = false
+	var any_wounded: bool = false
+	for part: CombatEnums.BodyPart in [
+		CombatEnums.BodyPart.HEAD,
+		CombatEnums.BodyPart.TORSO,
+		CombatEnums.BodyPart.BACK,
+		CombatEnums.BodyPart.LEFT_ARM,
+		CombatEnums.BodyPart.RIGHT_ARM,
+		CombatEnums.BodyPart.LEGS,
+	]:
+		var integ_r: float = cc.get_body_part_ratio(part)
+		var pain_v: float = cc.get_body_part_pain(part)
+		var pain_cat: CombatEnums.PainCategory = cc.get_body_part_pain_category(part)
+		var eff_r: float = minf(integ_r, clampf(1.0 - (pain_v / 100.0) * 0.85, 0.0, 1.0))
+
+		if _silhouette != null:
+			_silhouette.set_body_part_integrity(part, eff_r, false)
+
+		var part_col: Color = _color_for_ratio(eff_r)
+		var state_txt: String = "SANO"
+		if integ_r < 0.36 or pain_cat == CombatEnums.PainCategory.CRITICAL:
+			state_txt = "SANGRANDO" if part in [CombatEnums.BodyPart.HEAD, CombatEnums.BodyPart.TORSO, CombatEnums.BodyPart.BACK] else "LESIÓN GRAVE"
+			any_bleeding = true
+			any_wounded = true
+		elif integ_r < 0.62 or pain_cat == CombatEnums.PainCategory.SEVERE:
+			state_txt = "CONMOCIÓN" if part == CombatEnums.BodyPart.HEAD else ("DOLOR INTENSO" if part != CombatEnums.BodyPart.LEGS else "COJERA FUERTE")
+			any_wounded = true
+		elif integ_r < 0.84 or pain_cat == CombatEnums.PainCategory.MODERATE:
+			state_txt = "MAGULLADO" if pain_cat <= CombatEnums.PainCategory.MILD else "ADOLORIDO"
+			any_wounded = true
+		elif pain_cat == CombatEnums.PainCategory.MILD:
+			state_txt = "DOLOR LEVE"
+
+		if _part_rows.has(part):
+			var row_d: Dictionary = _part_rows[part] as Dictionary
+			var bar: ProgressBar = row_d["bar"] as ProgressBar
+			var fill: StyleBoxFlat = row_d["fill"] as StyleBoxFlat
+			var pct_l: Label = row_d["pct"] as Label
+			var st_l: Label = row_d["state"] as Label
+			bar.value = integ_r * 100.0
+			fill.bg_color = part_col
+			pct_l.text = "%d%%" % int(round(integ_r * 100.0))
+			pct_l.modulate = part_col
+			st_l.text = state_txt
+			st_l.modulate = part_col
+
+	# Etiquetas clínicas dinámicas (SANGRANDO, HERIDO, CONMOCIÓN, SIN ALIENTO, BRAZO RESENTIDO, COJEANDO...)
+	if _status_chips_flow != null:
+		for ch: Node in _status_chips_flow.get_children():
+			ch.queue_free()
+
+		var chips: Array[Dictionary] = []
+		if not cc.is_alive():
+			chips.append({"text": "INCAPACITADO", "col": Color(1.0, 0.24, 0.22, 1.0)})
+		else:
+			if hp_r < 0.45 or any_bleeding:
+				chips.append({"text": "SANGRANDO", "col": Color(1.0, 0.24, 0.22, 1.0)})
+			if hp_r < 0.60:
+				chips.append({"text": "HERIDO", "col": Color(1.0, 0.56, 0.20, 1.0)})
+			elif any_wounded:
+				chips.append({"text": "GOLPEADO", "col": Color(0.98, 0.82, 0.34, 1.0)})
+			if float(mods.get("head_pain", 0.0)) >= 0.40 or cc.get_body_part_ratio(CombatEnums.BodyPart.HEAD) < 0.62:
+				chips.append({"text": "CONMOCIÓN", "col": Color(1.0, 0.42, 0.36, 1.0)})
+			if float(mods.get("chest_pain", 0.0)) >= 0.40 or cc.get_body_part_ratio(CombatEnums.BodyPart.TORSO) < 0.62:
+				chips.append({"text": "PECHO RESENTIDO", "col": Color(1.0, 0.64, 0.24, 1.0)})
+			if float(mods.get("arm_l_pain", 0.0)) >= 0.36 or float(mods.get("arm_r_pain", 0.0)) >= 0.36:
+				chips.append({"text": "BRAZO ADOLORIDO", "col": Color(0.98, 0.72, 0.28, 1.0)})
+			if float(mods.get("leg_pain", 0.0)) >= 0.40 or cc.get_body_part_ratio(CombatEnums.BodyPart.LEGS) < 0.66:
+				chips.append({"text": "RIESGO TROPIEZO", "col": Color(1.0, 0.52, 0.28, 1.0)})
+			if st_r < 0.30:
+				chips.append({"text": "SIN ALIENTO", "col": Color(0.68, 0.84, 0.96, 1.0)})
+			if chips.is_empty():
+				chips.append({"text": "ESTABLE", "col": Color(0.28, 0.92, 0.58, 1.0)})
+
+		for chip_d: Dictionary in chips:
+			_status_chips_flow.add_child(_make_status_chip(str(chip_d["text"]), chip_d["col"] as Color))
+
+	# Stats efectivos degradados por el dolor y heridas
+	var p_l_pct: int = int(round(float(mods.get("power_l", 1.0)) * 100.0))
+	var p_r_pct: int = int(round(float(mods.get("power_r", 1.0)) * 100.0))
+	var spd_pct: int = int(round(float(mods.get("speed_mult", 1.0)) * 100.0))
+	var pain_cat_all: CombatEnums.PainCategory = mods.get("pain_category", CombatEnums.PainCategory.NONE) as CombatEnums.PainCategory
+
+	if _stat_power_l_lbl != null:
+		_stat_power_l_lbl.text = "%d%%" % p_l_pct
+		_stat_power_l_lbl.modulate = _color_for_ratio(float(p_l_pct) / 100.0)
+	if _stat_power_r_lbl != null:
+		_stat_power_r_lbl.text = "%d%%" % p_r_pct
+		_stat_power_r_lbl.modulate = _color_for_ratio(float(p_r_pct) / 100.0)
+	if _stat_speed_lbl != null:
+		_stat_speed_lbl.text = "%d%%" % spd_pct
+		_stat_speed_lbl.modulate = _color_for_ratio(float(spd_pct) / 100.0)
+	if _stat_pain_lbl != null:
+		_stat_pain_lbl.text = CombatEnums.pain_category_to_label(pain_cat_all)
+		_stat_pain_lbl.modulate = _color_for_ratio(1.0 - float(mods.get("overall_pain", 0.0)))
+
+	if _weapon_line_lbl != null:
+		if _player.env_component != null and _player.env_component.has_weapon_equipped():
+			_weapon_line_lbl.text = "ARMA: %s  (%d/%d)" % [
+				_player.env_component.equipped_weapon_name.to_upper(),
+				_player.env_component.equipped_weapon_durability,
+				_player.env_component.equipped_weapon_max_durability,
+			]
+			_weapon_line_lbl.visible = true
+		else:
+			_weapon_line_lbl.visible = false
+
+
+func _color_for_ratio(r: float) -> Color:
+	if r < 0.34:
+		return Color(1.0, 0.26, 0.24, 1.0)
+	if r < 0.62:
+		return Color(1.0, 0.60, 0.20, 1.0)
+	if r < 0.84:
+		return Color(0.98, 0.86, 0.38, 1.0)
+	return Color(0.38, 0.92, 0.66, 1.0)
 
 
 func _on_retry_pressed() -> void:
@@ -193,133 +379,446 @@ func _build_overlay() -> void:
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_overlay)
 
-	# Fondo desenfocado esmerilado en tiempo real sobre el 3D congelado
+	# Fondo esmerilado suave sobre la escena 3D congelada
 	var dimmer: ColorRect = ColorRect.new()
 	dimmer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	var blur_res: Resource = load("res://shaders/ui_frosted_blur.gdshader")
 	if blur_res is Shader:
 		var mat: ShaderMaterial = ShaderMaterial.new()
 		mat.shader = blur_res as Shader
-		mat.set_shader_parameter(&"blur_lod", 2.5)
-		mat.set_shader_parameter(&"tint_color", Color(0.018, 0.024, 0.036, 0.72))
+		mat.set_shader_parameter(&"blur_lod", 2.2)
+		mat.set_shader_parameter(&"tint_color", Color(0.016, 0.022, 0.032, 0.68))
 		dimmer.material = mat
-	dimmer.color = Color(0.02, 0.03, 0.045, 0.78)
+	dimmer.color = Color(0.018, 0.024, 0.036, 0.72)
 	_overlay.add_child(dimmer)
 
-	var center: CenterContainer = CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_overlay.add_child(center)
+	# Bandas laterales translúcidas muy limpias (diseño editorial moderno sin recuadro pesado)
+	var left_scrim: ColorRect = ColorRect.new()
+	left_scrim.anchor_left = 0.0
+	left_scrim.anchor_top = 0.0
+	left_scrim.anchor_right = 0.0
+	left_scrim.anchor_bottom = 1.0
+	left_scrim.offset_right = 450.0
+	left_scrim.color = Color(0.015, 0.022, 0.034, 0.64)
+	left_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.add_child(left_scrim)
 
-	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(460, 0)
-	_panel_style = StyleBoxFlat.new()
-	_panel_style.bg_color = Color(0.030, 0.042, 0.058, 0.90)
-	_panel_style.border_color = Color(0.55, 0.82, 0.90, 0.55)
-	_panel_style.border_width_left = 1
-	_panel_style.border_width_top = 1
-	_panel_style.border_width_right = 1
-	_panel_style.border_width_bottom = 1
-	_panel_style.corner_radius_top_left = 6
-	_panel_style.corner_radius_top_right = 6
-	_panel_style.corner_radius_bottom_left = 6
-	_panel_style.corner_radius_bottom_right = 6
-	_panel_style.content_margin_left = 28
-	_panel_style.content_margin_right = 28
-	_panel_style.content_margin_top = 22
-	_panel_style.content_margin_bottom = 26
-	_panel_style.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
-	_panel_style.shadow_size = 18
-	panel.add_theme_stylebox_override("panel", _panel_style)
-	center.add_child(panel)
+	var right_scrim: ColorRect = ColorRect.new()
+	right_scrim.anchor_left = 1.0
+	right_scrim.anchor_top = 0.0
+	right_scrim.anchor_right = 1.0
+	right_scrim.anchor_bottom = 1.0
+	right_scrim.offset_left = -380.0
+	right_scrim.color = Color(0.012, 0.018, 0.028, 0.74)
+	right_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.add_child(right_scrim)
 
-	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	panel.add_child(vbox)
+	# Contenedor principal dividido: IZQUIERDA (Estado y Lesiones) | ESPACIO LIBRE | DERECHA (Pausa minimalista)
+	var margin: MarginContainer = MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 44)
+	margin.add_theme_constant_override("margin_right", 48)
+	margin.add_theme_constant_override("margin_top", 38)
+	margin.add_theme_constant_override("margin_bottom", 34)
+	_overlay.add_child(margin)
 
-	_top_accent = ColorRect.new()
-	_top_accent.custom_minimum_size = Vector2(0, 3)
-	_top_accent.color = Color(0.55, 0.82, 0.90, 1.0)
-	vbox.add_child(_top_accent)
+	var split_row: HBoxContainer = HBoxContainer.new()
+	split_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_child(split_row)
+
+	_build_left_character_panel(split_row)
+
+	var center_gap: Control = Control.new()
+	center_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	split_row.add_child(center_gap)
+
+	_build_right_pause_column(split_row)
+
+
+func _build_left_character_panel(parent: HBoxContainer) -> void:
+	var left_wrap: HBoxContainer = HBoxContainer.new()
+	left_wrap.custom_minimum_size = Vector2(370, 0)
+	left_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	left_wrap.add_theme_constant_override("separation", 18)
+	parent.add_child(left_wrap)
+
+	var rail: ColorRect = ColorRect.new()
+	rail.custom_minimum_size = Vector2(2, 0)
+	rail.color = Color(0.42, 0.72, 0.82, 0.42)
+	left_wrap.add_child(rail)
+
+	var col: VBoxContainer = VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 12)
+	left_wrap.add_child(col)
+
+	# Cabecera de estado físico
+	var head_box: VBoxContainer = VBoxContainer.new()
+	head_box.add_theme_constant_override("separation", 2)
+	col.add_child(head_box)
+
+	var kicker: Label = Label.new()
+	kicker.text = "ESTADO FÍSICO Y LESIONES"
+	kicker.add_theme_font_size_override("font_size", 11)
+	kicker.modulate = Color(0.58, 0.76, 0.86, 0.85)
+	head_box.add_child(kicker)
+
+	_cond_title_lbl = Label.new()
+	_cond_title_lbl.text = "COMO NUEVO"
+	_cond_title_lbl.add_theme_font_size_override("font_size", 22)
+	_cond_title_lbl.modulate = Color(0.32, 0.92, 0.62, 1.0)
+	head_box.add_child(_cond_title_lbl)
+
+	# Fila Silueta anatómica grande + Etiquetas de estado (Sangrando / Herido / Conmoción / Cojeando)
+	var hero_row: HBoxContainer = HBoxContainer.new()
+	hero_row.add_theme_constant_override("separation", 16)
+	col.add_child(hero_row)
+
+	_silhouette = PlayerSilhouetteDiamond.new()
+	_silhouette.custom_minimum_size = Vector2(106, 106)
+	hero_row.add_child(_silhouette)
+
+	var chips_col: VBoxContainer = VBoxContainer.new()
+	chips_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chips_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chips_col.add_theme_constant_override("separation", 6)
+	hero_row.add_child(chips_col)
+
+	_status_chips_flow = HFlowContainer.new()
+	_status_chips_flow.add_theme_constant_override("h_separation", 6)
+	_status_chips_flow.add_theme_constant_override("v_separation", 6)
+	chips_col.add_child(_status_chips_flow)
+
+	_weapon_line_lbl = Label.new()
+	_weapon_line_lbl.text = ""
+	_weapon_line_lbl.visible = false
+	_weapon_line_lbl.add_theme_font_size_override("font_size", 11)
+	_weapon_line_lbl.modulate = Color(0.98, 0.84, 0.48, 0.94)
+	chips_col.add_child(_weapon_line_lbl)
+
+	# Vitales principales (barras finas minimalistas)
+	var vitals_box: VBoxContainer = VBoxContainer.new()
+	vitals_box.add_theme_constant_override("separation", 6)
+	col.add_child(vitals_box)
+
+	var hp_pack: Dictionary = _make_vital_bar_row("SALUD", Color(0.92, 0.95, 0.98, 0.96))
+	_hp_bar = hp_pack["bar"] as ProgressBar
+	_hp_val_lbl = hp_pack["val"] as Label
+	vitals_box.add_child(hp_pack["root"] as Control)
+
+	var st_pack: Dictionary = _make_vital_bar_row("ESTAMINA", Color(0.30, 0.88, 0.64, 0.94))
+	_stamina_bar = st_pack["bar"] as ProgressBar
+	_stamina_val_lbl = st_pack["val"] as Label
+	vitals_box.add_child(st_pack["root"] as Control)
+
+	var bal_pack: Dictionary = _make_vital_bar_row("EQUILIBRIO", Color(0.96, 0.78, 0.28, 0.94))
+	_balance_bar = bal_pack["bar"] as ProgressBar
+	_balance_val_lbl = bal_pack["val"] as Label
+	vitals_box.add_child(bal_pack["root"] as Control)
+
+	var div_parts: ColorRect = ColorRect.new()
+	div_parts.custom_minimum_size = Vector2(0, 1)
+	div_parts.color = Color(1.0, 1.0, 1.0, 0.10)
+	col.add_child(div_parts)
+
+	# Zonas del cuerpo detalladas
+	var parts_title: Label = Label.new()
+	parts_title.text = "ZONAS DEL CUERPO"
+	parts_title.add_theme_font_size_override("font_size", 10)
+	parts_title.modulate = Color(0.58, 0.70, 0.80, 0.80)
+	col.add_child(parts_title)
+
+	var parts_box: VBoxContainer = VBoxContainer.new()
+	parts_box.add_theme_constant_override("separation", 5)
+	col.add_child(parts_box)
+
+	var part_defs: Array[Dictionary] = [
+		{"part": CombatEnums.BodyPart.HEAD, "label": "CABEZA"},
+		{"part": CombatEnums.BodyPart.TORSO, "label": "PECHO"},
+		{"part": CombatEnums.BodyPart.BACK, "label": "ESPALDA"},
+		{"part": CombatEnums.BodyPart.LEFT_ARM, "label": "BRAZO IZQ"},
+		{"part": CombatEnums.BodyPart.RIGHT_ARM, "label": "BRAZO DER"},
+		{"part": CombatEnums.BodyPart.LEGS, "label": "PIERNAS"},
+	]
+	for pd: Dictionary in part_defs:
+		var part_enum: CombatEnums.BodyPart = pd["part"] as CombatEnums.BodyPart
+		var row_pack: Dictionary = _make_body_part_row(str(pd["label"]))
+		_part_rows[part_enum] = row_pack
+		parts_box.add_child(row_pack["root"] as Control)
+
+	var div_stats: ColorRect = ColorRect.new()
+	div_stats.custom_minimum_size = Vector2(0, 1)
+	div_stats.color = Color(1.0, 1.0, 1.0, 0.10)
+	col.add_child(div_stats)
+
+	# Rendimiento efectivo en vivo (stats degradados por dolor/heridas)
+	var stats_grid: GridContainer = GridContainer.new()
+	stats_grid.columns = 2
+	stats_grid.add_theme_constant_override("h_separation", 20)
+	stats_grid.add_theme_constant_override("v_separation", 6)
+	col.add_child(stats_grid)
+
+	_stat_power_l_lbl = _add_stat_metric(stats_grid, "GOLPE IZQ")
+	_stat_power_r_lbl = _add_stat_metric(stats_grid, "GOLPE DER")
+	_stat_speed_lbl = _add_stat_metric(stats_grid, "MOVILIDAD")
+	_stat_pain_lbl = _add_stat_metric(stats_grid, "DOLOR")
+
+
+func _build_right_pause_column(parent: HBoxContainer) -> void:
+	var right_col: VBoxContainer = VBoxContainer.new()
+	right_col.custom_minimum_size = Vector2(300, 0)
+	right_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	right_col.add_theme_constant_override("separation", 10)
+	parent.add_child(right_col)
+
+	_right_accent_line = ColorRect.new()
+	_right_accent_line.custom_minimum_size = Vector2(56, 3)
+	_right_accent_line.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_right_accent_line.color = Color(0.50, 0.84, 0.94, 1.0)
+	right_col.add_child(_right_accent_line)
 
 	_kicker_label = Label.new()
 	_kicker_label.text = "COMBATE EN PAUSA"
-	_kicker_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_kicker_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_kicker_label.add_theme_font_size_override("font_size", 11)
-	vbox.add_child(_kicker_label)
+	right_col.add_child(_kicker_label)
 
 	_title_label = Label.new()
 	_title_label.text = "PAUSA"
-	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title_label.add_theme_font_size_override("font_size", 32)
-	vbox.add_child(_title_label)
+	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_title_label.add_theme_font_size_override("font_size", 42)
+	right_col.add_child(_title_label)
 
 	_stats_label = Label.new()
 	_stats_label.text = ""
-	_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_stats_label.add_theme_font_size_override("font_size", 12)
-	_stats_label.modulate = Color(0.72, 0.82, 0.88, 0.88)
-	vbox.add_child(_stats_label)
+	_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_stats_label.add_theme_font_size_override("font_size", 11)
+	_stats_label.modulate = Color(0.68, 0.78, 0.86, 0.82)
+	right_col.add_child(_stats_label)
 
 	_subtitle_label = Label.new()
 	_subtitle_label.text = ""
-	_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_subtitle_label.add_theme_font_size_override("font_size", 13)
-	_subtitle_label.modulate = Color(0.72, 0.78, 0.85, 0.88)
-	vbox.add_child(_subtitle_label)
+	_subtitle_label.add_theme_font_size_override("font_size", 12)
+	_subtitle_label.modulate = Color(0.70, 0.78, 0.84, 0.78)
+	right_col.add_child(_subtitle_label)
 
 	var div: ColorRect = ColorRect.new()
 	div.custom_minimum_size = Vector2(0, 1)
-	div.color = Color(1.0, 1.0, 1.0, 0.12)
-	vbox.add_child(div)
+	div.color = Color(1.0, 1.0, 1.0, 0.14)
+	right_col.add_child(div)
 
-	_resume_btn = _make_menu_button("CONTINUAR COMBATE", Color(0.12, 0.44, 0.28, 0.92), Color(0.28, 0.92, 0.56, 0.82))
+	var btn_box: VBoxContainer = VBoxContainer.new()
+	btn_box.add_theme_constant_override("separation", 6)
+	right_col.add_child(btn_box)
+
+	_resume_btn = _make_minimal_action_button("CONTINUAR", Color(0.28, 0.94, 0.60, 1.0))
 	_resume_btn.pressed.connect(_close_pause)
-	vbox.add_child(_resume_btn)
+	btn_box.add_child(_resume_btn)
 
-	_next_stage_btn = _make_menu_button("SIGUIENTE STAGE  ▸", Color(0.56, 0.34, 0.10, 0.94), Color(1.0, 0.70, 0.24, 0.88))
+	_next_stage_btn = _make_minimal_action_button("SIGUIENTE STAGE  ▸", Color(1.0, 0.74, 0.26, 1.0))
 	_next_stage_btn.visible = false
 	_next_stage_btn.pressed.connect(_on_next_stage_pressed)
-	vbox.add_child(_next_stage_btn)
+	btn_box.add_child(_next_stage_btn)
 
-	_retry_btn = _make_menu_button("REINICIAR STAGE", Color(0.10, 0.18, 0.28, 0.90), Color(0.40, 0.70, 0.94, 0.65))
-	_retry_btn.pressed.connect(_on_retry_pressed)
-	vbox.add_child(_retry_btn)
-
-	_settings_btn = _make_menu_button("CONFIGURACIÓN", Color(0.11, 0.16, 0.24, 0.90), Color(0.42, 0.80, 0.92, 0.65))
+	_settings_btn = _make_minimal_action_button("CONFIGURACIÓN", Color(0.42, 0.82, 0.96, 1.0))
 	_settings_btn.pressed.connect(func() -> void:
 		if SettingsManager != null:
 			SettingsManager.open_settings()
 	)
-	vbox.add_child(_settings_btn)
+	btn_box.add_child(_settings_btn)
 
-	_menu_btn = _make_menu_button("VOLVER AL MENÚ PRINCIPAL", Color(0.14, 0.11, 0.14, 0.88), Color(0.68, 0.38, 0.40, 0.52))
+	_retry_btn = _make_minimal_action_button("REINICIAR STAGE", Color(0.76, 0.84, 0.92, 0.92))
+	_retry_btn.pressed.connect(_on_retry_pressed)
+	btn_box.add_child(_retry_btn)
+
+	_menu_btn = _make_minimal_action_button("MENÚ PRINCIPAL", Color(0.92, 0.42, 0.42, 0.95))
 	_menu_btn.pressed.connect(_on_main_menu_pressed)
-	vbox.add_child(_menu_btn)
+	btn_box.add_child(_menu_btn)
+
+	_esc_hint_label = Label.new()
+	_esc_hint_label.text = "[ESC]  VOLVER"
+	_esc_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_esc_hint_label.add_theme_font_size_override("font_size", 11)
+	_esc_hint_label.modulate = Color(0.58, 0.68, 0.76, 0.62)
+	right_col.add_child(_esc_hint_label)
 
 
-func _make_menu_button(label_text: String, bg_color: Color, border_color: Color) -> Button:
+func _make_minimal_action_button(label_text: String, accent_col: Color) -> Button:
 	var btn: Button = Button.new()
 	btn.text = label_text
-	btn.custom_minimum_size = Vector2(0, 46)
-	btn.add_theme_font_size_override("font_size", 14)
+	btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	btn.custom_minimum_size = Vector2(0, 44)
+	btn.add_theme_font_size_override("font_size", 15)
+	btn.add_theme_color_override("font_color", Color(0.88, 0.92, 0.96, 0.92))
+	btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0, 1.0))
+	btn.add_theme_color_override("font_pressed_color", accent_col.lightened(0.18))
+
 	var normal: StyleBoxFlat = StyleBoxFlat.new()
-	normal.bg_color = bg_color
-	normal.border_color = border_color
-	normal.border_width_left = 3
-	normal.border_width_top = 1
-	normal.border_width_right = 1
-	normal.border_width_bottom = 1
-	normal.corner_radius_top_left = 5
-	normal.corner_radius_top_right = 5
-	normal.corner_radius_bottom_left = 5
-	normal.corner_radius_bottom_right = 5
+	normal.bg_color = Color(1.0, 1.0, 1.0, 0.025)
+	normal.border_color = Color(accent_col.r, accent_col.g, accent_col.b, 0.35)
+	normal.border_width_right = 2
+	normal.content_margin_left = 14
+	normal.content_margin_right = 16
+	normal.corner_radius_top_left = 3
+	normal.corner_radius_bottom_left = 3
+
 	var hover: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
-	hover.bg_color = bg_color.lightened(0.14)
-	hover.border_color = border_color.lightened(0.22)
-	var pressed: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = bg_color.darkened(0.16)
+	hover.bg_color = Color(accent_col.r, accent_col.g, accent_col.b, 0.14)
+	hover.border_color = accent_col
+	hover.border_width_right = 4
+	hover.content_margin_right = 20
+
+	var pressed: StyleBoxFlat = hover.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(accent_col.r, accent_col.g, accent_col.b, 0.24)
+
 	btn.add_theme_stylebox_override("normal", normal)
 	btn.add_theme_stylebox_override("hover", hover)
 	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("focus", hover)
 	return btn
+
+
+func _make_vital_bar_row(title_txt: String, bar_col: Color) -> Dictionary:
+	var vb: VBoxContainer = VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 3)
+
+	var top: HBoxContainer = HBoxContainer.new()
+	vb.add_child(top)
+
+	var lbl: Label = Label.new()
+	lbl.text = title_txt
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.modulate = Color(0.74, 0.82, 0.88, 0.86)
+	top.add_child(lbl)
+
+	var val_lbl: Label = Label.new()
+	val_lbl.text = "100%"
+	val_lbl.add_theme_font_size_override("font_size", 11)
+	val_lbl.modulate = bar_col
+	top.add_child(val_lbl)
+
+	var bar: ProgressBar = ProgressBar.new()
+	bar.custom_minimum_size = Vector2(0, 5)
+	bar.show_percentage = false
+	bar.max_value = 100.0
+	bar.value = 100.0
+	var bg: StyleBoxFlat = StyleBoxFlat.new()
+	bg.bg_color = Color(1.0, 1.0, 1.0, 0.10)
+	bg.corner_radius_top_left = 2
+	bg.corner_radius_top_right = 2
+	bg.corner_radius_bottom_left = 2
+	bg.corner_radius_bottom_right = 2
+	var fill: StyleBoxFlat = StyleBoxFlat.new()
+	fill.bg_color = bar_col
+	fill.corner_radius_top_left = 2
+	fill.corner_radius_top_right = 2
+	fill.corner_radius_bottom_left = 2
+	fill.corner_radius_bottom_right = 2
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill)
+	vb.add_child(bar)
+
+	return {"root": vb, "bar": bar, "val": val_lbl}
+
+
+func _make_body_part_row(part_name: String) -> Dictionary:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+
+	var name_l: Label = Label.new()
+	name_l.text = part_name
+	name_l.custom_minimum_size = Vector2(78, 0)
+	name_l.add_theme_font_size_override("font_size", 11)
+	name_l.modulate = Color(0.80, 0.86, 0.92, 0.90)
+	row.add_child(name_l)
+
+	var bar: ProgressBar = ProgressBar.new()
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.custom_minimum_size = Vector2(0, 4)
+	bar.show_percentage = false
+	bar.max_value = 100.0
+	bar.value = 100.0
+	var bg: StyleBoxFlat = StyleBoxFlat.new()
+	bg.bg_color = Color(1.0, 1.0, 1.0, 0.10)
+	bg.corner_radius_top_left = 2
+	bg.corner_radius_top_right = 2
+	bg.corner_radius_bottom_left = 2
+	bg.corner_radius_bottom_right = 2
+	var fill: StyleBoxFlat = StyleBoxFlat.new()
+	fill.bg_color = Color(0.38, 0.92, 0.66, 1.0)
+	fill.corner_radius_top_left = 2
+	fill.corner_radius_top_right = 2
+	fill.corner_radius_bottom_left = 2
+	fill.corner_radius_bottom_right = 2
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill)
+	row.add_child(bar)
+
+	var pct_l: Label = Label.new()
+	pct_l.text = "100%"
+	pct_l.custom_minimum_size = Vector2(36, 0)
+	pct_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	pct_l.add_theme_font_size_override("font_size", 11)
+	row.add_child(pct_l)
+
+	var state_l: Label = Label.new()
+	state_l.text = "SANO"
+	state_l.custom_minimum_size = Vector2(96, 0)
+	state_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	state_l.add_theme_font_size_override("font_size", 10)
+	row.add_child(state_l)
+
+	return {"root": row, "bar": bar, "fill": fill, "pct": pct_l, "state": state_l}
+
+
+func _make_status_chip(txt: String, col: Color) -> PanelContainer:
+	var pc: PanelContainer = PanelContainer.new()
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(col.r, col.g, col.b, 0.14)
+	sb.border_color = Color(col.r, col.g, col.b, 0.72)
+	sb.border_width_left = 2
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 1
+	sb.corner_radius_top_left = 3
+	sb.corner_radius_top_right = 3
+	sb.corner_radius_bottom_left = 3
+	sb.corner_radius_bottom_right = 3
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	pc.add_theme_stylebox_override("panel", sb)
+
+	var lbl: Label = Label.new()
+	lbl.text = txt
+	lbl.add_theme_font_size_override("font_size", 10)
+	lbl.modulate = col.lightened(0.16)
+	pc.add_child(lbl)
+	return pc
+
+
+func _add_stat_metric(grid: GridContainer, title_txt: String) -> Label:
+	var hb: HBoxContainer = HBoxContainer.new()
+	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(hb)
+
+	var k: Label = Label.new()
+	k.text = title_txt
+	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	k.add_theme_font_size_override("font_size", 11)
+	k.modulate = Color(0.64, 0.74, 0.82, 0.82)
+	hb.add_child(k)
+
+	var v: Label = Label.new()
+	v.text = "100%"
+	v.add_theme_font_size_override("font_size", 11)
+	v.modulate = Color(0.92, 0.96, 1.0, 0.96)
+	hb.add_child(v)
+	return v
