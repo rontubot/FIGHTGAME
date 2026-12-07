@@ -1962,82 +1962,102 @@ func _pose_high_guard(move_ratio: float) -> Dictionary:
 func _pose_boxing_evasion(maneuver: CombatEnums.DodgeManeuver) -> Dictionary:
 	var stance: Dictionary = _pose_real_boxer_stance(0.0)
 	var p: Dictionary = _pose_real_boxer_stance(0.0)
+	var u: float = clampf(_dodge_elapsed / maxf(0.18, _dodge_duration), 0.0, 1.0)
 	match maneuver:
 		CombatEnums.DodgeManeuver.SLIP_LEFT:
-			p["pelvis_pos"] = Vector3(-0.18, 0.81, -0.04)
-			p["pelvis"] = Vector3(0.0, -10.0, 8.0)
-			p["waist"] = Vector3(-12.0, -12.0, 18.0)
-			p["chest"] = Vector3(-10.0, -14.0, 20.0)
-			p["neck"] = Vector3(4.0, 18.0, -12.0)
-			p["head"] = Vector3(6.0, 18.0, -12.0)
-			p["clavicle_l"] = Vector3(0.0, 10.0, -10.0)
-			p["shoulder_l"] = Vector3(62.0, 16.0, 18.0)
-			p["elbow_l"] = Vector3(114.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(60.0, -18.0, -18.0)
-			p["elbow_r"] = Vector3(120.0, 0.0, 0.0)
-			p["hip_l"] = Vector3(36.0, 10.0, -12.0)
-			p["knee_l"] = Vector3(-52.0, 0.0, 0.0)
-			p["ankle_l"] = Vector3(16.0, 0.0, 0.0)
-			p["hip_r"] = Vector3(-8.0, -8.0, 14.0)
-			p["knee_r"] = Vector3(-34.0, 0.0, 0.0)
-			p["ankle_r"] = Vector3(30.0, 0.0, 0.0)
+			# Slip de boxeador real hacia la izquierda: baja cadera, saca cabeza de la línea central
+			# y rota el hombro derecho al frente cargando el gancho/uppercut izquierdo (Peek-a-Boo)
+			p["pelvis_pos"] = Vector3(-0.26, 0.62, -0.07)
+			p["pelvis"] = Vector3(-8.0, -4.0, 12.0)
+			p["waist"] = Vector3(-22.0, -24.0, 28.0)
+			p["chest"] = Vector3(-20.0, -28.0, 30.0)
+			p["neck"] = Vector3(12.0, 26.0, -20.0)
+			p["head"] = Vector3(14.0, 28.0, -20.0)
+			p["clavicle_l"] = Vector3(4.0, 14.0, -14.0)
+			p["shoulder_l"] = Vector3(72.0, 24.0, 22.0)
+			p["elbow_l"] = Vector3(132.0, 0.0, 0.0)
+			p["wrist_l"] = Vector3(-4.0, 18.0, 0.0)
+			p["clavicle_r"] = Vector3(4.0, 22.0, 14.0)
+			p["shoulder_r"] = Vector3(78.0, -26.0, -24.0)
+			p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
+			p["wrist_r"] = Vector3(-4.0, -18.0, 0.0)
+			p["hip_l"] = Vector3(64.0, 14.0, -16.0)
+			p["knee_l"] = Vector3(-84.0, 0.0, 0.0)
+			p["ankle_l"] = Vector3(24.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(24.0, -10.0, 16.0)
+			p["knee_r"] = Vector3(-62.0, 0.0, 0.0)
+			p["ankle_r"] = Vector3(36.0, 0.0, 0.0)
 
 		CombatEnums.DodgeManeuver.SLIP_RIGHT:
-			p["pelvis_pos"] = Vector3(0.18, 0.81, -0.02)
-			p["pelvis"] = Vector3(0.0, -34.0, -8.0)
-			p["waist"] = Vector3(-12.0, 10.0, -18.0)
-			p["chest"] = Vector3(-10.0, 14.0, -20.0)
-			p["neck"] = Vector3(4.0, 8.0, 12.0)
-			p["head"] = Vector3(6.0, 10.0, 12.0)
-			p["shoulder_l"] = Vector3(68.0, 18.0, 18.0)
-			p["elbow_l"] = Vector3(118.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(50.0, -14.0, -16.0)
-			p["elbow_r"] = Vector3(122.0, 0.0, 0.0)
-			p["hip_l"] = Vector3(28.0, 10.0, -10.0)
-			p["knee_l"] = Vector3(-38.0, 0.0, 0.0)
-			p["ankle_l"] = Vector3(10.0, 0.0, 0.0)
-			p["hip_r"] = Vector3(16.0, -10.0, 16.0)
-			p["knee_r"] = Vector3(-54.0, 0.0, 0.0)
-			p["ankle_r"] = Vector3(32.0, 0.0, 0.0)
+			# Slip de boxeador real hacia la derecha: baja cadera, quiebra cintura/cabeza a la derecha
+			# y rota el hombro izquierdo al frente cargando el recto/uppercut derecho
+			p["pelvis_pos"] = Vector3(0.26, 0.62, -0.05)
+			p["pelvis"] = Vector3(-8.0, -44.0, -12.0)
+			p["waist"] = Vector3(-22.0, 24.0, -28.0)
+			p["chest"] = Vector3(-20.0, 28.0, -30.0)
+			p["neck"] = Vector3(12.0, 6.0, 20.0)
+			p["head"] = Vector3(14.0, 8.0, 20.0)
+			p["clavicle_l"] = Vector3(4.0, -22.0, -14.0)
+			p["shoulder_l"] = Vector3(80.0, 26.0, 24.0)
+			p["elbow_l"] = Vector3(134.0, 0.0, 0.0)
+			p["wrist_l"] = Vector3(-4.0, 18.0, 0.0)
+			p["clavicle_r"] = Vector3(4.0, -14.0, 14.0)
+			p["shoulder_r"] = Vector3(70.0, -24.0, -22.0)
+			p["elbow_r"] = Vector3(132.0, 0.0, 0.0)
+			p["wrist_r"] = Vector3(-4.0, -18.0, 0.0)
+			p["hip_l"] = Vector3(46.0, 12.0, -14.0)
+			p["knee_l"] = Vector3(-64.0, 0.0, 0.0)
+			p["ankle_l"] = Vector3(20.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(54.0, -14.0, 18.0)
+			p["knee_r"] = Vector3(-86.0, 0.0, 0.0)
+			p["ankle_r"] = Vector3(36.0, 0.0, 0.0)
 
 		CombatEnums.DodgeManeuver.DUCK:
-			p["pelvis_pos"] = Vector3(0.0, 0.58, -0.06)
-			p["pelvis"] = Vector3(0.0, -18.0, 0.0)
-			p["waist"] = Vector3(-22.0, -6.0, 0.0)
-			p["chest"] = Vector3(-18.0, -6.0, 0.0)
-			p["neck"] = Vector3(14.0, 14.0, 0.0)
-			p["head"] = Vector3(16.0, 14.0, 0.0)
-			p["shoulder_l"] = Vector3(76.0, 22.0, 20.0)
-			p["elbow_l"] = Vector3(126.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(72.0, -22.0, -20.0)
-			p["elbow_r"] = Vector3(126.0, 0.0, 0.0)
-			p["hip_l"] = Vector3(70.0, 14.0, -14.0)
-			p["knee_l"] = Vector3(-98.0, 0.0, 0.0)
-			p["ankle_l"] = Vector3(28.0, 0.0, 0.0)
-			p["hip_r"] = Vector3(58.0, -14.0, 14.0)
-			p["knee_r"] = Vector3(-92.0, 0.0, 0.0)
-			p["ankle_r"] = Vector3(32.0, 0.0, 0.0)
+			# Agachada profunda de boxeo (Bob & Weave estilo Peek-a-Boo): baja muchísimo el centro de gravedad
+			# pasando por debajo de ganchos/rectos con ligera onda en U y vista clavada arriba hacia el rival
+			var weave_u: float = sin(u * PI * 1.35)
+			p["pelvis_pos"] = Vector3(weave_u * 0.11, 0.43, -0.10)
+			p["pelvis"] = Vector3(-12.0, -20.0 - weave_u * 10.0, -weave_u * 6.0)
+			p["waist"] = Vector3(-34.0, -8.0 + weave_u * 10.0, -weave_u * 12.0)
+			p["chest"] = Vector3(-28.0, -8.0 + weave_u * 12.0, -weave_u * 12.0)
+			p["neck"] = Vector3(24.0, 14.0 - weave_u * 8.0, weave_u * 8.0)
+			p["head"] = Vector3(26.0, 14.0 - weave_u * 8.0, weave_u * 8.0)
+			p["clavicle_l"] = Vector3(6.0, -14.0, -16.0)
+			p["shoulder_l"] = Vector3(84.0, 28.0, 24.0)
+			p["elbow_l"] = Vector3(136.0, 0.0, 0.0)
+			p["wrist_l"] = Vector3(-4.0, 18.0, 0.0)
+			p["clavicle_r"] = Vector3(6.0, 14.0, 16.0)
+			p["shoulder_r"] = Vector3(82.0, -28.0, -24.0)
+			p["elbow_r"] = Vector3(136.0, 0.0, 0.0)
+			p["wrist_r"] = Vector3(-4.0, -18.0, 0.0)
+			p["hip_l"] = Vector3(86.0, 16.0, -16.0)
+			p["knee_l"] = Vector3(-118.0, 0.0, 0.0)
+			p["ankle_l"] = Vector3(36.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(76.0, -16.0, 16.0)
+			p["knee_r"] = Vector3(-112.0, 0.0, 0.0)
+			p["ankle_r"] = Vector3(38.0, 0.0, 0.0)
 
 		CombatEnums.DodgeManeuver.STEP_BACK:
-			p["pelvis_pos"] = Vector3(0.04, 0.85, 0.14)
-			p["pelvis"] = Vector3(0.0, -26.0, 0.0)
-			p["waist"] = Vector3(10.0, -12.0, 0.0)
-			p["chest"] = Vector3(14.0, -10.0, 0.0)
-			p["neck"] = Vector3(-8.0, 22.0, 0.0)
-			p["head"] = Vector3(-8.0, 22.0, 0.0)
-			p["shoulder_l"] = Vector3(54.0, 8.0, 10.0)
-			p["elbow_l"] = Vector3(86.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(44.0, -14.0, -16.0)
-			p["elbow_r"] = Vector3(116.0, 0.0, 0.0)
-			p["hip_l"] = Vector3(30.0, 8.0, -6.0)
-			p["knee_l"] = Vector3(-22.0, 0.0, 0.0)
-			p["ankle_l"] = Vector3(-6.0, 0.0, 0.0)
-			p["hip_r"] = Vector3(-26.0, -10.0, 10.0)
-			p["knee_r"] = Vector3(-42.0, 0.0, 0.0)
-			p["ankle_r"] = Vector3(52.0, 0.0, 0.0)
+			# Pull-back bajo y ágil de boxeador: hunde la base y saca el mentón atrás con guardia lista
+			p["pelvis_pos"] = Vector3(0.05, 0.72, 0.18)
+			p["pelvis"] = Vector3(4.0, -28.0, 0.0)
+			p["waist"] = Vector3(14.0, -14.0, 0.0)
+			p["chest"] = Vector3(18.0, -12.0, 0.0)
+			p["neck"] = Vector3(-12.0, 24.0, 0.0)
+			p["head"] = Vector3(-12.0, 24.0, 0.0)
+			p["shoulder_l"] = Vector3(58.0, 12.0, 12.0)
+			p["elbow_l"] = Vector3(92.0, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(54.0, -18.0, -20.0)
+			p["elbow_r"] = Vector3(124.0, 0.0, 0.0)
+			p["hip_l"] = Vector3(42.0, 10.0, -8.0)
+			p["knee_l"] = Vector3(-46.0, 0.0, 0.0)
+			p["ankle_l"] = Vector3(4.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(-18.0, -12.0, 12.0)
+			p["knee_r"] = Vector3(-62.0, 0.0, 0.0)
+			p["ankle_r"] = Vector3(54.0, 0.0, 0.0)
 
 		CombatEnums.DodgeManeuver.PARRY:
-			p["pelvis_pos"] = Vector3(-0.04, 0.84, 0.04)
+			p["pelvis_pos"] = Vector3(-0.04, 0.80, 0.04)
 			p["pelvis"] = Vector3(0.0, -34.0, 0.0)
 			p["waist"] = Vector3(-6.0, -16.0, -6.0)
 			p["chest"] = Vector3(-8.0, -18.0, -8.0)
@@ -2049,33 +2069,38 @@ func _pose_boxing_evasion(maneuver: CombatEnums.DodgeManeuver) -> Dictionary:
 			p["clavicle_r"] = Vector3(0.0, -10.0, 10.0)
 			p["shoulder_r"] = Vector3(68.0, -20.0, -24.0)
 			p["elbow_r"] = Vector3(120.0, 0.0, 0.0)
-			p["hip_l"] = Vector3(28.0, 10.0, -8.0)
-			p["knee_l"] = Vector3(-40.0, 0.0, 0.0)
-			p["ankle_l"] = Vector3(12.0, 0.0, 0.0)
-			p["hip_r"] = Vector3(-18.0, -10.0, 10.0)
-			p["knee_r"] = Vector3(-34.0, 0.0, 0.0)
+			p["hip_l"] = Vector3(34.0, 10.0, -8.0)
+			p["knee_l"] = Vector3(-48.0, 0.0, 0.0)
+			p["ankle_l"] = Vector3(14.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(-14.0, -10.0, 10.0)
+			p["knee_r"] = Vector3(-42.0, 0.0, 0.0)
 			p["ankle_r"] = Vector3(44.0, 0.0, 0.0)
 
-	# Curva elástica de esquive (entrada ágil -> pico atlético -> retorno fluido a guardia sin quedarse congelado)
+	# Si lleva arma, conservar agarre natural del brazo derecho durante el slip/duck
+	if _has_weapon:
+		p["shoulder_r"] = Vector3(48.0, -16.0, 8.0)
+		p["elbow_r"] = Vector3(96.0, 0.0, 0.0)
+		p["wrist_r"] = Vector3(-6.0, -8.0, 0.0)
+
+	# Curva elástica explosiva de boxeador (entrada relámpago -> aguante limpio en el pico -> retorno ágil)
 	if _combat_state == CombatEnums.CombatState.DODGING:
-		var u: float = clampf(_dodge_elapsed / maxf(0.18, _dodge_duration), 0.0, 1.0)
 		var env: float = 1.0
-		if u < 0.28:
-			env = smoothstep(0.0, 1.0, u / 0.28)
-		elif u > 0.66:
-			env = 1.0 - smoothstep(0.0, 1.0, (u - 0.66) / 0.34) * 0.45
+		if u < 0.20:
+			env = smoothstep(0.0, 1.0, u / 0.20)
+		elif u > 0.72:
+			env = 1.0 - smoothstep(0.0, 1.0, (u - 0.72) / 0.28) * 0.42
 		return _blend_poses(stance, p, env)
 	return p
 
 
-## Paso explosivo 360° en posición de combate (`[Shift]` un solo toque):
-## Mantiene guardia alta (con puños o arma) y la mirada clavada al frente mientras el juego de pies
-## impulsa el cuerpo hacia delante, atrás, izquierda, derecha o cualquier diagonal.
+## Paso explosivo 360° de boxeador en posición de combate (`[Shift]` un solo toque):
+## Se agacha profundamente pasando por debajo de la línea de golpes y ejecuta un SLIP real de cabeza y hombros
+## en la dirección del desplazamiento, manteniendo guardia Peek-a-Boo alta y mirada clavada en el objetivo.
 func _pose_combat_step_dash(dir_2d: Vector2, progress: float) -> Dictionary:
 	var stance: Dictionary = _pose_real_boxer_stance(0.0)
 	var p: Dictionary = _pose_real_boxer_stance(0.0)
 	var u: float = clampf(progress, 0.0, 1.0)
-	var burst: float = sin(clampf(u / 0.32, 0.0, 1.0) * PI * 0.5) * (1.0 - smoothstep(0.68, 1.0, u) * 0.48)
+	var burst: float = sin(clampf(u / 0.24, 0.0, 1.0) * PI * 0.5) * (1.0 - smoothstep(0.70, 1.0, u) * 0.46)
 	var stride: float = sin(u * PI)
 
 	var dx: float = clampf(dir_2d.x, -1.0, 1.0) # -1 izquierda, +1 derecha
@@ -2084,75 +2109,78 @@ func _pose_combat_step_dash(dir_2d: Vector2, progress: float) -> Dictionary:
 	var back: float = maxf(0.0, -dy)
 	var right: float = maxf(0.0, dx)
 	var left: float = maxf(0.0, -dx)
+	var side_amt: float = absf(dx)
 
-	# Centro de gravedad bajo y ágil desplazándose hacia la dirección del esquive
-	var drop_y: float = 0.092 * burst + (fwd * 0.024 + (left + right) * 0.018) * burst
-	var shift_x: float = dx * 0.145 * burst
-	var shift_z: float = (-fwd * 0.13 + back * 0.14) * burst
+	# Agachada profunda y real de boxeador (baja 22–31 cm: pelvis a ~0.56–0.65 m pasando debajo de golpes altos)
+	var drop_y: float = (0.21 + fwd * 0.10 + side_amt * 0.075 - back * 0.03) * burst
+	# En paso frontal puro añade un micro-slip natural Peek-a-Boo hacia la derecha para salir de la línea central del jab
+	var slip_bias_x: float = dx if side_amt > 0.15 else (0.55 * fwd)
+	var shift_x: float = slip_bias_x * 0.23 * burst
+	var shift_z: float = (-fwd * 0.16 + back * 0.18) * burst
 	p["pelvis_pos"] = Vector3(shift_x, 0.865 - drop_y, shift_z)
 
-	# Pelvis, cintura y pecho: inclinación atlética en la dirección del paso manteniendo hombros cuadrados hacia el rival
-	var pelvis_yaw: float = -24.0 - dx * 12.0 * burst + fwd * 4.0 * burst
-	var pelvis_roll: float = -dx * 9.0 * burst
-	p["pelvis"] = Vector3(fwd * -6.0 * burst + back * 5.0 * burst, pelvis_yaw, pelvis_roll)
+	# Pelvis, cintura y pecho: auténtico SLIP de boxeo (quiebre lateral profundo + torsión de hombro contrario)
+	var pelvis_yaw: float = -24.0 - slip_bias_x * 16.0 * burst + fwd * 6.0 * burst
+	var pelvis_roll: float = -slip_bias_x * 12.0 * burst
+	p["pelvis"] = Vector3((-10.0 * fwd - 6.0 * side_amt + 5.0 * back) * burst, pelvis_yaw, pelvis_roll)
 
-	var waist_pitch: float = -9.0 - fwd * 14.0 * burst + back * 14.0 * burst - (left + right) * 5.0 * burst
-	var chest_pitch: float = -10.0 - fwd * 11.0 * burst + back * 15.0 * burst - (left + right) * 4.0 * burst
-	var side_lean_roll: float = -dx * 13.0 * burst
-	var side_counter_yaw: float = dx * 10.0 * burst
-	p["waist"] = Vector3(waist_pitch, -8.0 + side_counter_yaw * 0.7, side_lean_roll)
-	p["chest"] = Vector3(chest_pitch, -10.0 + side_counter_yaw, side_lean_roll * 0.9)
+	var waist_pitch: float = -12.0 - fwd * 22.0 * burst - side_amt * 14.0 * burst + back * 16.0 * burst
+	var chest_pitch: float = -12.0 - fwd * 18.0 * burst - side_amt * 12.0 * burst + back * 18.0 * burst
+	var side_lean_roll: float = -slip_bias_x * 26.0 * burst
+	var side_counter_yaw: float = slip_bias_x * 24.0 * burst
+	p["waist"] = Vector3(waist_pitch, -8.0 + side_counter_yaw * 0.82, side_lean_roll)
+	p["chest"] = Vector3(chest_pitch, -10.0 + side_counter_yaw, side_lean_roll * 0.96)
 
-	# Mentón metido y mirada fija hacia el objetivo (compensa la inclinación lateral y frontal)
-	var head_pitch_comp: float = -4.0 + fwd * 10.0 * burst - back * 10.0 * burst
-	p["neck"] = Vector3(head_pitch_comp * 0.55, 18.0 - side_counter_yaw * 0.65, -side_lean_roll * 0.62)
-	p["head"] = Vector3(head_pitch_comp, 20.0 - side_counter_yaw * 0.75, -side_lean_roll * 0.55)
+	# Mentón metido detrás de los guantes, ojos clavados al frente hacia el rival (compensa agachada y slip)
+	var head_pitch_comp: float = 4.0 + fwd * 20.0 * burst + side_amt * 10.0 * burst - back * 12.0 * burst
+	p["neck"] = Vector3(head_pitch_comp * 0.62, 16.0 - side_counter_yaw * 0.72, -side_lean_roll * 0.68)
+	p["head"] = Vector3(head_pitch_comp, 18.0 - side_counter_yaw * 0.80, -side_lean_roll * 0.65)
 
-	# Guardia cerrada activa durante TODO el desplazamiento (puños o arma en mano derecha)
+	# Guardia cerrada Peek-a-Boo pegada a los pómulos durante todo el slip-dash (o guardia compacta con arma)
 	if _has_weapon:
-		p["clavicle_l"] = Vector3(3.0, -10.0, -13.0)
-		p["shoulder_l"] = Vector3(68.0 - back * 6.0 * burst, 22.0, 18.0)
-		p["elbow_l"] = Vector3(114.0 - back * 18.0 * burst, 0.0, 0.0)
-		p["wrist_l"] = Vector3(-6.0, 14.0, 0.0)
-		p["clavicle_r"] = Vector3(2.0, 8.0, 8.0)
-		p["shoulder_r"] = Vector3(48.0 + fwd * 6.0 * burst - back * 4.0 * burst, -16.0, 8.0)
-		p["elbow_r"] = Vector3(94.0 + fwd * 8.0 * burst, 0.0, 0.0)
+		p["clavicle_l"] = Vector3(5.0, -12.0, -15.0)
+		p["shoulder_l"] = Vector3(78.0 - back * 6.0 * burst, 26.0, 22.0)
+		p["elbow_l"] = Vector3(130.0 - back * 16.0 * burst, 0.0, 0.0)
+		p["wrist_l"] = Vector3(-4.0, 16.0, 0.0)
+		p["clavicle_r"] = Vector3(2.0, 10.0, 8.0)
+		p["shoulder_r"] = Vector3(50.0 + fwd * 8.0 * burst - back * 4.0 * burst, -16.0, 8.0)
+		p["elbow_r"] = Vector3(98.0 + fwd * 10.0 * burst, 0.0, 0.0)
 		p["wrist_r"] = Vector3(-6.0, -8.0, 0.0)
 	else:
-		p["clavicle_l"] = Vector3(4.0, -12.0, -14.0)
-		p["shoulder_l"] = Vector3(70.0 + fwd * 6.0 * burst - back * 10.0 * burst, 24.0 - back * 8.0 * burst, 20.0)
-		p["elbow_l"] = Vector3(122.0 + fwd * 6.0 * burst - back * 24.0 * burst, 0.0, 0.0)
-		p["wrist_l"] = Vector3(-6.0, 14.0, 0.0)
-		p["clavicle_r"] = Vector3(4.0, 12.0, 14.0)
-		p["shoulder_r"] = Vector3(68.0 + fwd * 6.0 * burst - back * 4.0 * burst, -24.0, -22.0)
-		p["elbow_r"] = Vector3(126.0 + fwd * 4.0 * burst, 0.0, 0.0)
-		p["wrist_r"] = Vector3(-6.0, -14.0, 0.0)
+		p["clavicle_l"] = Vector3(6.0, -14.0 - slip_bias_x * 8.0 * burst, -16.0)
+		p["shoulder_l"] = Vector3(80.0 + fwd * 6.0 * burst - back * 8.0 * burst, 28.0 - back * 6.0 * burst, 24.0)
+		p["elbow_l"] = Vector3(134.0 + fwd * 4.0 * burst - back * 20.0 * burst, 0.0, 0.0)
+		p["wrist_l"] = Vector3(-4.0, 18.0, 0.0)
+		p["clavicle_r"] = Vector3(6.0, 14.0 - slip_bias_x * 8.0 * burst, 16.0)
+		p["shoulder_r"] = Vector3(78.0 + fwd * 6.0 * burst - back * 4.0 * burst, -28.0, -24.0)
+		p["elbow_r"] = Vector3(136.0 + fwd * 4.0 * burst, 0.0, 0.0)
+		p["wrist_r"] = Vector3(-4.0, -18.0, 0.0)
 
-	# Juego de pies explosivo en 360° (combinación continua de adelante, atrás y desplazamientos laterales)
-	var hip_l_x: float = 24.0 + fwd * 22.0 * stride + back * 8.0 * stride + left * 14.0 * stride - right * 6.0 * stride
-	var hip_l_z: float = -10.0 - left * 18.0 * stride - right * 8.0 * stride
-	var knee_l_x: float = -34.0 - fwd * 24.0 * stride - back * 8.0 * stride - left * 18.0 * stride - right * 10.0 * stride
-	var ankle_l_x: float = 10.0 + fwd * 8.0 * stride - back * 12.0 * stride + left * 10.0 * stride
+	# Piernas profundamente flexionadas impulsando el paso rasante en 360°
+	var hip_l_x: float = 52.0 + fwd * 30.0 * burst + back * 8.0 * stride + left * 20.0 * stride - right * 4.0 * stride
+	var hip_l_z: float = -12.0 - left * 20.0 * stride - right * 8.0 * stride
+	var knee_l_x: float = -66.0 - fwd * 36.0 * burst - back * 14.0 * burst - left * 24.0 * burst - right * 14.0 * burst
+	var ankle_l_x: float = 24.0 + fwd * 14.0 * burst - back * 10.0 * stride + left * 10.0 * stride
 
-	var hip_r_x: float = -18.0 - fwd * 18.0 * stride - back * 16.0 * stride + right * 20.0 * stride - left * 6.0 * stride
-	var hip_r_z: float = 11.0 + right * 18.0 * stride + left * 8.0 * stride
-	var knee_r_x: float = -30.0 - fwd * 6.0 * stride - back * 26.0 * stride - right * 22.0 * stride - left * 10.0 * stride
-	var ankle_r_x: float = 34.0 + fwd * 14.0 * stride + back * 14.0 * stride + right * 10.0 * stride
+	var hip_r_x: float = 18.0 + fwd * 22.0 * burst - back * 18.0 * stride + right * 28.0 * stride + left * 8.0 * stride
+	var hip_r_z: float = 13.0 + right * 20.0 * stride + left * 8.0 * stride
+	var knee_r_x: float = -60.0 - fwd * 26.0 * burst - back * 30.0 * burst - right * 28.0 * burst - left * 14.0 * burst
+	var ankle_r_x: float = 38.0 + fwd * 14.0 * burst + back * 14.0 * stride + right * 10.0 * stride
 
-	p["hip_l"] = Vector3(hip_l_x, 12.0 + left * 8.0 * stride, hip_l_z)
+	p["hip_l"] = Vector3(hip_l_x, 14.0 + left * 8.0 * stride, hip_l_z)
 	p["knee_l"] = Vector3(knee_l_x, 0.0, 0.0)
 	p["ankle_l"] = Vector3(ankle_l_x, 0.0, -hip_l_z * 0.35)
-	p["hip_r"] = Vector3(hip_r_x, -12.0 - right * 8.0 * stride, hip_r_z)
+	p["hip_r"] = Vector3(hip_r_x, -14.0 - right * 8.0 * stride, hip_r_z)
 	p["knee_r"] = Vector3(knee_r_x, 0.0, 0.0)
 	p["ankle_r"] = Vector3(ankle_r_x, 0.0, -hip_r_z * 0.35)
 
 	_apply_vital_condition_overlay(p)
-	return _blend_poses(stance, p, clampf(burst * 1.15, 0.0, 1.0))
+	return _blend_poses(stance, p, clampf(burst * 1.18, 0.0, 1.0))
 
 
 ## Modo Plantado de Boxeo (`[ ESPACIO ]` mantenido + `WASD`):
 ## Los pies quedan anclados estáticamente en el suelo mientras cadera, rodillas, cintura, pecho y cabeza
-## se inclinan de forma continua en 360° (A: Slip Izq, D: Slip Der, W: Duck/Bob&Weave, S: Pull-Back, diagonales: Roll).
+## ejecutan profundos Duck/Bob&Weave y Slips de boxeador en 360°.
 func _pose_planted_head_movement(lean: Vector2) -> Dictionary:
 	var p: Dictionary = _pose_real_boxer_stance(0.0)
 	var lx: float = clampf(lean.x, -1.0, 1.0) # -1 Izquierda (A), +1 Derecha (D)
@@ -2162,51 +2190,51 @@ func _pose_planted_head_movement(lean: Vector2) -> Dictionary:
 	var pull_amt: float = clampf(ly, 0.0, 1.0)
 	var side_amt: float = absf(lx)
 
-	# Altura y desplazamiento de pelvis anclada (sin despegar los pies del suelo)
-	var drop_y: float = duck_amt * 0.27 + side_amt * 0.065 + pull_amt * 0.025
-	var shift_x: float = lx * 0.23
-	var shift_z: float = -duck_amt * 0.08 + pull_amt * 0.17
+	# Agachada profunda en Duck (baja hasta 0.44m) y caída marcada de cadera en Slips laterales
+	var drop_y: float = duck_amt * 0.40 + side_amt * 0.19 + pull_amt * 0.08
+	var shift_x: float = lx * 0.27
+	var shift_z: float = -duck_amt * 0.11 + pull_amt * 0.19
 
 	p["pelvis_pos"] = Vector3(shift_x, 0.85 - drop_y, shift_z)
-	p["pelvis"] = Vector3(0.0, -24.0 - lx * 14.0, -lx * 10.0)
+	p["pelvis"] = Vector3(-duck_amt * 10.0 - side_amt * 6.0, -24.0 - lx * 18.0, -lx * 13.0)
 
-	# Encorvado y torsión orgánica de cintura y pecho según la dirección del esquive
-	var waist_x: float = -8.0 - duck_amt * 22.0 + pull_amt * 19.0 - side_amt * 7.0
-	var chest_x: float = -9.0 - duck_amt * 18.0 + pull_amt * 23.0 - side_amt * 7.0
-	var waist_z: float = -lx * 24.0
-	var chest_z: float = -lx * 26.0
-	var waist_y: float = -8.0 + lx * 18.0
-	var chest_y: float = -10.0 + lx * 22.0
+	# Encorvado y torsión de boxeador real (quiebre profundo de cintura + rotación del hombro contrario)
+	var waist_x: float = -10.0 - duck_amt * 30.0 + pull_amt * 20.0 - side_amt * 14.0
+	var chest_x: float = -10.0 - duck_amt * 24.0 + pull_amt * 24.0 - side_amt * 12.0
+	var waist_z: float = -lx * 30.0
+	var chest_z: float = -lx * 32.0
+	var waist_y: float = -8.0 + lx * 24.0
+	var chest_y: float = -10.0 + lx * 28.0
 
 	p["waist"] = Vector3(waist_x, waist_y, waist_z)
 	p["chest"] = Vector3(chest_x, chest_y, chest_z)
 
-	# Cuello y cabeza protegidos (mentón metido tras los guantes manteniendo mirada fija al rival)
-	p["neck"] = Vector3(-4.0 + duck_amt * 14.0 - pull_amt * 10.0, 14.0 - lx * 14.0, lx * 14.0)
-	p["head"] = Vector3(-8.0 + duck_amt * 16.0 - pull_amt * 10.0, 16.0 - lx * 14.0, lx * 15.0)
+	# Mentón metido y ojos fijos al rival mirando por encima de los guantes
+	p["neck"] = Vector3(-2.0 + duck_amt * 24.0 + side_amt * 10.0 - pull_amt * 12.0, 14.0 - lx * 18.0, lx * 20.0)
+	p["head"] = Vector3(-4.0 + duck_amt * 26.0 + side_amt * 12.0 - pull_amt * 12.0, 16.0 - lx * 18.0, lx * 20.0)
 
 	# Guardia cerrada tipo Peek-a-Boo / Shell cubriendo rostro, sienes y costillas mientras esquivas
-	p["clavicle_l"] = Vector3(5.0, 20.0 - lx * 5.0, -15.0)
-	p["shoulder_l"] = Vector3(76.0 + duck_amt * 8.0 - pull_amt * 6.0, 28.0, 24.0)
-	p["elbow_l"] = Vector3(130.0 + duck_amt * 4.0 - pull_amt * 8.0, 0.0, 0.0)
-	p["wrist_l"] = Vector3(0.0, 18.0, 0.0)
-	p["clavicle_r"] = Vector3(5.0, -20.0 - lx * 5.0, 15.0)
-	p["shoulder_r"] = Vector3(76.0 + duck_amt * 8.0 - pull_amt * 6.0, -28.0, -24.0)
-	p["elbow_r"] = Vector3(130.0 + duck_amt * 4.0 - pull_amt * 8.0, 0.0, 0.0)
-	p["wrist_r"] = Vector3(0.0, -18.0, 0.0)
+	p["clavicle_l"] = Vector3(6.0, 20.0 - lx * 8.0, -16.0)
+	p["shoulder_l"] = Vector3(80.0 + duck_amt * 8.0 - pull_amt * 6.0, 28.0, 24.0)
+	p["elbow_l"] = Vector3(134.0 + duck_amt * 4.0 - pull_amt * 10.0, 0.0, 0.0)
+	p["wrist_l"] = Vector3(-4.0, 18.0, 0.0)
+	p["clavicle_r"] = Vector3(6.0, -20.0 - lx * 8.0, 16.0)
+	p["shoulder_r"] = Vector3(80.0 + duck_amt * 8.0 - pull_amt * 6.0, -28.0, -24.0)
+	p["elbow_r"] = Vector3(134.0 + duck_amt * 4.0 - pull_amt * 10.0, 0.0, 0.0)
+	p["wrist_r"] = Vector3(-4.0, -18.0, 0.0)
 
-	# Piernas firmemente plantadas absorbiendo el peso en la rodilla del lado hacia el que te inclinas
+	# Piernas firmemente plantadas con flexión profunda absorbiendo el peso en las rodillas
 	var load_l: float = clampf(-lx, 0.0, 1.0)
 	var load_r: float = clampf(lx, 0.0, 1.0)
-	var hip_l_x: float = 28.0 + duck_amt * 44.0 + load_l * 16.0 + pull_amt * 6.0
-	var knee_l_x: float = -36.0 - duck_amt * 62.0 - load_l * 24.0 + pull_amt * 10.0
-	var hip_r_x: float = -14.0 + duck_amt * 54.0 + load_r * 22.0 - pull_amt * 14.0
-	var knee_r_x: float = -30.0 - duck_amt * 60.0 - load_r * 28.0 - pull_amt * 18.0
+	var hip_l_x: float = 34.0 + duck_amt * 54.0 + load_l * 28.0 + load_r * 14.0 + pull_amt * 10.0
+	var knee_l_x: float = -42.0 - duck_amt * 76.0 - load_l * 40.0 - load_r * 22.0 + pull_amt * 4.0
+	var hip_r_x: float = -8.0 + duck_amt * 78.0 + load_r * 46.0 + load_l * 22.0 - pull_amt * 10.0
+	var knee_r_x: float = -36.0 - duck_amt * 76.0 - load_r * 46.0 - load_l * 26.0 - pull_amt * 20.0
 
-	p["hip_l"] = Vector3(hip_l_x, 14.0, -10.0 - load_l * 6.0)
+	p["hip_l"] = Vector3(hip_l_x, 14.0, -12.0 - load_l * 6.0)
 	p["knee_l"] = Vector3(knee_l_x, 0.0, 0.0)
 	p["ankle_l"] = Vector3(-(hip_l_x + knee_l_x) * 0.85, 0.0, 0.0)
-	p["hip_r"] = Vector3(hip_r_x, -12.0, 12.0 + load_r * 6.0)
+	p["hip_r"] = Vector3(hip_r_x, -12.0, 14.0 + load_r * 6.0)
 	p["knee_r"] = Vector3(knee_r_x, 0.0, 0.0)
 	p["ankle_r"] = Vector3(-(hip_r_x + knee_r_x) * 0.85, 0.0, 0.0)
 

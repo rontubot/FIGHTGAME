@@ -667,7 +667,35 @@ func _update_camera_shake(delta: float) -> void:
 			_camera_pitch = clampf(_camera_pitch + pitch_drift, deg_to_rad(min_pitch_deg), deg_to_rad(max_pitch_deg))
 			camera_pivot.rotation.x = _camera_pitch
 
-	var target_pos: Vector3 = _camera_base_offset + sway_offset
+	# Sensación física real de agachada y SLIP de boxeador en la cámara (baja altura + inclinación lateral al esquivar)
+	var dodge_cam_offset: Vector3 = Vector3.ZERO
+	var dodge_cam_roll_deg: float = 0.0
+	if _combat_dash_timer > 0.0:
+		var dash_u: float = clampf(1.0 - (_combat_dash_timer / maxf(0.05, _combat_dash_duration_active)), 0.0, 1.0)
+		var dash_env: float = sin(dash_u * PI)
+		var slip_x: float = _combat_dash_local_dir.x if absf(_combat_dash_local_dir.x) > 0.15 else (0.45 * maxf(0.0, _combat_dash_local_dir.y))
+		dodge_cam_offset = Vector3(slip_x * 0.14 * dash_env, -(0.24 + maxf(0.0, _combat_dash_local_dir.y) * 0.08) * dash_env, 0.0)
+		dodge_cam_roll_deg = -slip_x * 4.4 * dash_env
+	elif dodge_component != null:
+		if dodge_component.is_planted_stance:
+			var pl: Vector2 = dodge_component.planted_lean
+			var p_duck: float = clampf(-pl.y, 0.0, 1.0)
+			dodge_cam_offset = Vector3(pl.x * 0.16, -(p_duck * 0.38 + absf(pl.x) * 0.16), 0.0)
+			dodge_cam_roll_deg = -pl.x * 4.8
+		elif dodge_component.current_stance == CombatEnums.Stance.CROUCHED or (combat_component != null and combat_component.current_state == CombatEnums.CombatState.DODGING):
+			match dodge_component.active_maneuver:
+				CombatEnums.DodgeManeuver.DUCK:
+					dodge_cam_offset = Vector3(0.0, -0.38, 0.0)
+				CombatEnums.DodgeManeuver.SLIP_LEFT:
+					dodge_cam_offset = Vector3(-0.16, -0.20, 0.0)
+					dodge_cam_roll_deg = 4.6
+				CombatEnums.DodgeManeuver.SLIP_RIGHT:
+					dodge_cam_offset = Vector3(0.16, -0.20, 0.0)
+					dodge_cam_roll_deg = -4.6
+				CombatEnums.DodgeManeuver.STEP_BACK:
+					dodge_cam_offset = Vector3(0.0, -0.11, 0.08)
+
+	var target_pos: Vector3 = _camera_base_offset + sway_offset + dodge_cam_offset
 	if _camera_shake > 0.001:
 		camera_pivot.position = target_pos + Vector3(
 			randf_range(-_camera_shake, _camera_shake),
@@ -676,15 +704,16 @@ func _update_camera_shake(delta: float) -> void:
 		)
 		_camera_shake = move_toward(_camera_shake, 0.0, 0.75 * delta)
 	else:
-		camera_pivot.position = camera_pivot.position.lerp(target_pos, clampf(12.0 * delta, 0.0, 1.0))
+		camera_pivot.position = camera_pivot.position.lerp(target_pos, clampf(14.0 * delta, 0.0, 1.0))
 
 	if camera_3d != null:
-		# Inclinación lateral (Dutch roll) de vértigo + pulso de FOV sincronizado con cada latido cardíaco
-		var target_roll: float = 0.0
+		# Inclinación lateral (Dutch roll) de vértigo + banco de slip de boxeador + pulso de FOV sincronizado con cada latido cardíaco
+		var target_roll_deg: float = dodge_cam_roll_deg
 		if sev > 0.08:
 			var roll_deg: float = (sin(_wounded_sway_time * 1.75) * 4.8 + cos(_wounded_sway_time * 3.3) * 1.9 + hb * 1.8 * signf(sin(_wounded_sway_time * 1.3))) * sev
-			target_roll = deg_to_rad(clampf(roll_deg, -7.8, 7.8))
-		camera_3d.rotation.z = lerp_angle(camera_3d.rotation.z, target_roll, clampf(8.5 * delta, 0.0, 1.0))
+			target_roll_deg += clampf(roll_deg, -7.8, 7.8)
+		var target_roll: float = deg_to_rad(clampf(target_roll_deg, -10.5, 10.5))
+		camera_3d.rotation.z = lerp_angle(camera_3d.rotation.z, target_roll, clampf(10.5 * delta, 0.0, 1.0))
 
 		if _fov_tween == null or not _fov_tween.is_valid():
 			var target_fov: float = _base_camera_fov - sev * 2.2 - hb * sev * 3.4

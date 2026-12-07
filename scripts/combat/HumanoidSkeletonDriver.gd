@@ -254,7 +254,7 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 			var tr_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_toe_bone_r).origin
 			target_corr_y = maxf(target_corr_y, _toe_rest_y_char - tr_char.y)
 
-		target_corr_y = clampf(target_corr_y, -0.34, 0.28)
+		target_corr_y = clampf(target_corr_y, -0.46, 0.36)
 		var ground_alpha: float = 1.0 - exp(-22.0 * dt)
 		_ground_offset_y = lerpf(_ground_offset_y, target_corr_y, ground_alpha)
 	else:
