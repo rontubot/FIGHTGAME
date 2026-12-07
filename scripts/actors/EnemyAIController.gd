@@ -78,6 +78,8 @@ var _adapt_guard_pressure: float = 0.0
 var _adapt_counter_spam: float = 0.0
 var _boss_kick_cooldown: float = 0.0
 var _ko_strike_cooldown: float = 1.8
+var _finisher_prompt: FloatingDefensePrompt3D = null
+var _finisher_prompt_mode: int = 0 # 0=oculto, 1=remate KO [F], 2=sigilo [F]
 
 const BOSS_LOW_BALANCE_THRESHOLD: float = 0.38
 const THREAT_LINES: Array[String] = [
@@ -121,6 +123,14 @@ func _ready() -> void:
 		CombatDirector.player_target.threat_perception.primary_threat_changed.connect(
 			func(_new_threat: Node3D, _info: Dictionary) -> void: _refresh_debug_label()
 		)
+
+	if status_label != null:
+		status_label.visible = false
+	if not is_boss:
+		_finisher_prompt = FloatingDefensePrompt3D.new()
+		_finisher_prompt.name = "FinisherPrompt3D"
+		add_child(_finisher_prompt)
+		_finisher_prompt.bind_owner(self)
 
 	if start_active:
 		activate_combat()
@@ -1587,19 +1597,57 @@ func _on_enemy_state_changed(_old_state: CombatEnums.CombatState, new_state: Com
 
 
 func _refresh_debug_label() -> void:
-	if combat_component == null or status_label == null:
+	if status_label != null:
+		status_label.visible = false
+	if combat_component == null or _finisher_prompt == null:
+		return
+
+	# Los Jefes NUNCA tienen ejecución [F]
+	if is_boss:
+		if _finisher_prompt_mode != 0:
+			_finisher_prompt_mode = 0
+			_finisher_prompt.hide_prompt()
 		return
 
 	if not combat_component.is_alive():
-		status_label.visible = false
+		if _finisher_prompt_mode == 1:
+			_finisher_prompt_mode = 0
+			_finisher_prompt.show_executed_flash(self, "", Color(1.0, 0.82, 0.24, 1.0), 0.36)
+		elif _finisher_prompt_mode != 0:
+			_finisher_prompt_mode = 0
+			_finisher_prompt.hide_prompt()
 		return
 
-	# Pantalla ultra-limpia: solo mostrar la tecla mínima [F] cuando un NPC común queda abierto a Remate KO.
-	# Los Jefes NUNCA tienen ejecución [F].
-	if not is_boss and combat_component.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
-		status_label.visible = true
-		status_label.modulate = Color(1.0, 0.84, 0.22, 0.96)
-		status_label.text = "[ F ]"
+	if combat_component.current_state == CombatEnums.CombatState.TAKEDOWN_VICTIM:
+		if _finisher_prompt_mode != 0:
+			var flash_col: Color = Color(0.38, 0.96, 0.65, 1.0) if _finisher_prompt_mode == 2 else Color(1.0, 0.82, 0.24, 1.0)
+			_finisher_prompt_mode = 0
+			_finisher_prompt.show_executed_flash(self, "", flash_col, 0.38)
 		return
 
-	status_label.visible = false
+	# Indicador 3D de Finalización [F] con exactamente la misma línea gráfica Noir que [E]
+	if combat_component.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+		if _finisher_prompt_mode != 1:
+			_finisher_prompt_mode = 1
+			var dur: float = maxf(1.2, combat_component.structure_broken_duration)
+			_finisher_prompt.show_finisher_prompt(self, "F", Color(1.0, 0.82, 0.24, 1.0), dur)
+		return
+
+	if _finisher_prompt_mode != 0 and not _finisher_prompt.is_showing_result_flash():
+		_finisher_prompt_mode = 0
+		_finisher_prompt.hide_prompt()
+
+
+## Muestra u oculta el indicador flotante 3D de Noqueo Sigiloso [F] con la misma línea gráfica Noir que [E].
+func set_stealth_finisher_prompt(enabled: bool) -> void:
+	if is_boss or _finisher_prompt == null or combat_component == null or not combat_component.is_alive():
+		return
+	if combat_component.current_state in [CombatEnums.CombatState.STRUCTURE_BROKEN, CombatEnums.CombatState.TAKEDOWN_VICTIM]:
+		return
+	if enabled:
+		if _finisher_prompt_mode != 2:
+			_finisher_prompt_mode = 2
+			_finisher_prompt.show_finisher_prompt(self, "F", Color(0.38, 0.96, 0.65, 1.0), 0.0)
+	elif _finisher_prompt_mode == 2:
+		_finisher_prompt_mode = 0
+		_finisher_prompt.hide_prompt()

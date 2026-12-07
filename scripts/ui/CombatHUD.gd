@@ -29,6 +29,7 @@ var _weapon_badge: Label = null
 var _weapon_pill: PanelContainer = null
 var _key_prompt_pill: PanelContainer = null
 var _key_prompt_label: Label = null
+var _stealth_prompt_enemy: EnemyAIController = null
 var _f3_pill: PanelContainer = null
 var _hp_trail_value: float = 100.0
 var _hp_target_value: float = 100.0
@@ -297,11 +298,24 @@ func _update_contextual_key_prompt(delta: float) -> void:
 	_interact_poll_timer = 0.14
 
 	if _player.combat_component == null or not _player.combat_component.is_alive():
+		if _stealth_prompt_enemy != null and is_instance_valid(_stealth_prompt_enemy):
+			_stealth_prompt_enemy.set_stealth_finisher_prompt(false)
+		_stealth_prompt_enemy = null
 		_key_prompt_pill.visible = false
 		return
 
+	# Sincronizar el indicador flotante 3D [F] de Noqueo Sigiloso (misma línea gráfica Noir que [E])
+	var stealth_cand: Node3D = _player.combat_component.find_stealth_takedown_candidate()
+	var stealth_ai: EnemyAIController = stealth_cand as EnemyAIController if stealth_cand is EnemyAIController else null
+	if _stealth_prompt_enemy != stealth_ai:
+		if _stealth_prompt_enemy != null and is_instance_valid(_stealth_prompt_enemy):
+			_stealth_prompt_enemy.set_stealth_finisher_prompt(false)
+		_stealth_prompt_enemy = stealth_ai
+	if _stealth_prompt_enemy != null and is_instance_valid(_stealth_prompt_enemy):
+		_stealth_prompt_enemy.set_stealth_finisher_prompt(true)
+
 	# Solo mostrar el botón mínimo accionable en ese instante ([F] o [E]), sin texto largo
-	if _stealth_key_ready:
+	if _stealth_key_ready or _stealth_prompt_enemy != null:
 		_set_key_prompt("F", Color(0.38, 0.96, 0.65, 1.0))
 		return
 
@@ -450,13 +464,13 @@ func _build_cinematic_top_left_hud() -> void:
 	_key_prompt_pill.anchor_top = 1.0
 	_key_prompt_pill.anchor_right = 0.5
 	_key_prompt_pill.anchor_bottom = 1.0
-	_key_prompt_pill.offset_left = -22.0
-	_key_prompt_pill.offset_top = -76.0
-	_key_prompt_pill.offset_right = 22.0
-	_key_prompt_pill.offset_bottom = -32.0
+	_key_prompt_pill.offset_left = -19.0
+	_key_prompt_pill.offset_top = -74.0
+	_key_prompt_pill.offset_right = 19.0
+	_key_prompt_pill.offset_bottom = -36.0
 	var kp_sb: StyleBoxFlat = StyleBoxFlat.new()
-	kp_sb.bg_color = Color(0.025, 0.036, 0.050, 0.84)
-	kp_sb.border_color = Color(0.82, 0.90, 0.96, 0.85)
+	kp_sb.bg_color = Color(0.025, 0.036, 0.052, 0.88)
+	kp_sb.border_color = Color(0.82, 0.90, 0.96, 0.92)
 	kp_sb.border_width_left = 2
 	kp_sb.border_width_top = 2
 	kp_sb.border_width_right = 2
@@ -472,7 +486,7 @@ func _build_cinematic_top_left_hud() -> void:
 	_key_prompt_label.text = "E"
 	_key_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_key_prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_key_prompt_label.add_theme_font_size_override("font_size", 18)
+	_key_prompt_label.add_theme_font_size_override("font_size", 20)
 	_key_prompt_pill.add_child(_key_prompt_label)
 
 	# Micro-recordatorio discreto en esquina inferior derecha

@@ -15,6 +15,7 @@ var _owner_body: Node3D = null
 var _tracked_attacker: Node3D = null
 var _active: bool = false
 var _is_result_flash: bool = false
+var _is_persistent: bool = false
 var _remaining: float = 0.0
 var _total_duration: float = 0.50
 var _pulse_time: float = 0.0
@@ -38,6 +39,7 @@ func show_counter_opportunity(attacker: Node3D, plan: Dictionary, window_duratio
 	_tracked_attacker = attacker
 	_active = true
 	_is_result_flash = false
+	_is_persistent = false
 	_total_duration = maxf(0.14, window_duration)
 	_remaining = _total_duration
 	_pulse_time = 0.0
@@ -75,10 +77,45 @@ func show_counter_opportunity(attacker: Node3D, plan: Dictionary, window_duratio
 	_update_world_position()
 
 
+## Muestra el botón de finalización / remate [F] con la MISMA línea gráfica exacta que [E]
+## (cápsula Noir vidrio ahumado 38x38, borde brillante, pulso vivo y barrita fina de tiempo).
+func show_finisher_prompt(target_body: Node3D, key_char: String = "F", accent: Color = Color(1.0, 0.82, 0.24, 1.0), window_duration: float = 0.0) -> void:
+	_tracked_attacker = target_body
+	_active = true
+	_is_result_flash = false
+	_is_persistent = (window_duration <= 0.0)
+	_total_duration = maxf(0.20, window_duration) if not _is_persistent else 1.0
+	_remaining = _total_duration
+	_pulse_time = 0.0
+	visible = true
+
+	if _key_panel != null:
+		_key_panel.custom_minimum_size = Vector2(38.0, 38.0)
+	if _key_label != null:
+		_key_label.text = key_char
+		_key_label.add_theme_font_size_override("font_size", 20)
+		_key_label.modulate = Color(0.98, 0.99, 1.0, 1.0)
+	if _key_style != null:
+		_key_style.border_color = accent
+		_key_style.bg_color = Color(0.025, 0.036, 0.052, 0.88)
+	if _timer_bar != null:
+		_timer_bar.visible = not _is_persistent
+		_timer_bar.max_value = 100.0
+		_timer_bar.value = 100.0
+	if _timer_fill != null:
+		_timer_fill.bg_color = accent
+	if _sprite != null:
+		_sprite.modulate = Color(1.0, 1.0, 1.0, 1.0)
+
+	scale = Vector3.ONE
+	_update_world_position()
+
+
 func show_executed_flash(attacker: Node3D, _label_text: String, accent: Color, duration: float = 0.36) -> void:
 	_tracked_attacker = attacker
 	_active = true
 	_is_result_flash = true
+	_is_persistent = false
 	_total_duration = clampf(duration, 0.22, 0.42)
 	_remaining = _total_duration
 	visible = true
@@ -124,6 +161,7 @@ func show_failure_flash(_reason_text: String, duration: float = 0.34) -> void:
 func hide_prompt() -> void:
 	_active = false
 	_is_result_flash = false
+	_is_persistent = false
 	_tracked_attacker = null
 	visible = false
 
@@ -132,21 +170,22 @@ func _process(delta: float) -> void:
 	if not _active:
 		return
 
-	_remaining -= delta
 	_pulse_time += delta
-	if _remaining <= 0.0:
-		hide_prompt()
-		return
+	if not _is_persistent:
+		_remaining -= delta
+		if _remaining <= 0.0:
+			hide_prompt()
+			return
 
 	_update_world_position()
-	var ratio: float = clampf(_remaining / maxf(0.05, _total_duration), 0.0, 1.0)
+	var ratio: float = 1.0 if _is_persistent else clampf(_remaining / maxf(0.05, _total_duration), 0.0, 1.0)
 	if _is_result_flash:
 		if _sprite != null:
 			_sprite.modulate.a = clampf(ratio * 1.4, 0.0, 1.0)
 	else:
-		if _timer_bar != null:
+		if _timer_bar != null and _timer_bar.visible:
 			_timer_bar.value = ratio * 100.0
-		var urgency: float = 1.0 - ratio
+		var urgency: float = 0.35 if _is_persistent else (1.0 - ratio)
 		var pulse: float = 1.0 + sin(_pulse_time * (14.0 + urgency * 14.0)) * (0.045 + urgency * 0.04)
 		scale = Vector3.ONE * pulse
 
