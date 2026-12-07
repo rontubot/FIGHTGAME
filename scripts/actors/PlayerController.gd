@@ -714,8 +714,8 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 	SoundManager.set_wounded_audio_intensity(_injury_intensity)
 
 	if _injury_intensity > 0.08:
-		# Ritmo cardíaco acelerado realista (84 BPM herido -> 144 BPM crítico) sincronizado con audio + cámara + shader
-		var bpm: float = lerpf(84.0, 144.0, _injury_intensity)
+		# Ritmo cardíaco humano natural (76 BPM herido -> 132 BPM crítico), con cadencia fisiológica S1-S2 limpia
+		var bpm: float = lerpf(76.0, 132.0, _injury_intensity)
 		var beat_period: float = 60.0 / bpm
 		_cardiac_phase += delta / beat_period
 		if _cardiac_phase >= 1.0:
@@ -723,16 +723,17 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 			_cardiac_lub_fired = false
 			_cardiac_dub_fired = false
 
+		var s2_phase: float = lerpf(0.28, 0.33, _injury_intensity)
 		if not _cardiac_lub_fired and _cardiac_phase >= 0.0:
 			_cardiac_lub_fired = true
 			_heartbeat_pulse = 1.0
-			var lub_db: float = lerpf(-7.5, 4.2, _injury_intensity)
-			SoundManager.play_sfx(&"heartbeat_lub", lub_db, lerpf(0.95, 1.08, _injury_intensity), 180)
-		elif not _cardiac_dub_fired and _cardiac_phase >= 0.24:
+			var lub_db: float = lerpf(-9.5, 0.5, _injury_intensity)
+			SoundManager.play_sfx(&"heartbeat_lub", lub_db, 1.0, 180)
+		elif not _cardiac_dub_fired and _cardiac_phase >= s2_phase:
 			_cardiac_dub_fired = true
 			_heartbeat_pulse = maxf(_heartbeat_pulse, 0.78)
-			var dub_db: float = lerpf(-9.0, 2.6, _injury_intensity)
-			SoundManager.play_sfx(&"heartbeat_dub", dub_db, lerpf(0.96, 1.10, _injury_intensity), 140)
+			var dub_db: float = lerpf(-11.5, -1.8, _injury_intensity)
+			SoundManager.play_sfx(&"heartbeat_dub", dub_db, 1.0, 140)
 
 		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, lerpf(3.4, 5.2, _injury_intensity) * delta)
 	else:

@@ -24,6 +24,7 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 DataLoader="*res://scripts/autoload/DataLoader.gd"
 CombatDirector="*res://scripts/autoload/CombatDirector.gd"
 SoundManager="*res://scripts/autoload/SoundManager.gd"
+SceneTransitionLoader="*res://scripts/autoload/SceneTransitionLoader.gd"
 
 [debug]
 

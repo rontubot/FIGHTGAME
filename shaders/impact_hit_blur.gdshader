@@ -59,24 +59,26 @@ void fragment() {
 			acc = mix(acc, vec3(r_ch, acc.g, b_ch), 0.64);
 		}
 
-		// Desaturación dramática por pérdida de sangre + titileo fuerte de exposición al ritmo del corazón
+		// Desaturación progresiva a blanco y negro (estilo noir) por pérdida de sangre + pulso cardíaco
 		float luma = dot(acc, vec3(0.299, 0.587, 0.114));
-		float desat = clamp(injury_severity * 0.52 + heartbeat_pulse * injury_severity * 0.22, 0.0, 0.68);
-		acc = mix(acc, vec3(luma), desat);
+		float noir_luma = mix(luma, smoothstep(0.05, 0.95, luma), clamp(injury_severity * 0.52, 0.0, 0.52));
+		float desat = clamp(injury_severity * 0.88 + heartbeat_pulse * injury_severity * 0.24, 0.0, 0.95);
+		acc = mix(acc, vec3(noir_luma), desat);
 
 		// Titileo intenso / micro-desmayo sincronizado con latidos y estrés crítico
 		float micro_flicker = (0.5 + 0.5 * sin(time_sec * 27.0 + sin(time_sec * 9.3) * 2.4)) * injury_severity * injury_severity;
 		float blackout_dip = clamp(heartbeat_pulse * injury_severity * 0.34 + micro_flicker * 0.18, 0.0, 0.48);
 		acc *= (1.0 - blackout_dip * (0.35 + dist * 1.15));
 
-		// Túnel sanguíneo y viñeta roja palpitante que se cierra con cada latido
+		// Túnel sanguíneo y viñeta roja palpitante que contrasta sobre el blanco y negro
 		float vig_inner = mix(0.26, 0.11, clamp(injury_severity * 0.65 + heartbeat_pulse * 0.35, 0.0, 1.0));
 		float vig = smoothstep(vig_inner, 0.82, dist) * clamp(vignette_strength + injury_severity * (0.28 + heartbeat_pulse * 0.55), 0.0, 1.0);
 		vec3 red_hit = mix(tint_color.rgb, vec3(0.18, 0.01, 0.01), blackout_dip * 0.65);
 		vec3 final_rgb = mix(acc, mix(acc * 0.26, red_hit, 0.78), vig * 0.90);
 		final_rgb += tint_color.rgb * (vignette_strength * 0.12 + heartbeat_pulse * injury_severity * 0.15);
 
-		float alpha = clamp(max(max(total_blur * 1.18, vig * 0.96), injury_severity * 0.42), 0.0, 0.97);
+		float injury_alpha = clamp(injury_severity * 1.18, 0.0, 0.96);
+		float alpha = clamp(max(max(total_blur * 1.18, vig * 0.96), injury_alpha), 0.0, 0.97);
 		COLOR = vec4(final_rgb, alpha);
 	}
 }

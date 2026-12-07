@@ -149,7 +149,12 @@ func _on_retry_pressed() -> void:
 	Engine.time_scale = 1.0
 	if CombatDirector != null:
 		CombatDirector.reset_encounter()
-	get_tree().reload_current_scene()
+	var cur_path: String = get_tree().current_scene.scene_file_path if get_tree().current_scene != null else ""
+	if SceneTransitionLoader != null and not cur_path.is_empty():
+		var title_t: String = _stage_mgr.stage_config.stage_name if (_stage_mgr != null and _stage_mgr.stage_config != null) else "REINICIANDO STAGE"
+		SceneTransitionLoader.load_scene(cur_path, title_t, "Recargando escenario y combatientes...", Color(0.32, 0.85, 0.96, 1.0), true)
+	else:
+		get_tree().reload_current_scene()
 
 
 func _on_next_stage_pressed() -> void:
@@ -159,7 +164,10 @@ func _on_next_stage_pressed() -> void:
 	Engine.time_scale = 1.0
 	if CombatDirector != null:
 		CombatDirector.reset_encounter()
-	get_tree().change_scene_to_file(_next_stage_scene)
+	if SceneTransitionLoader != null:
+		SceneTransitionLoader.load_scene(_next_stage_scene, "SIGUIENTE OPERACIÓN", "Cargando nuevo escenario y efectos...", Color(0.24, 0.94, 0.54, 1.0), true)
+	else:
+		get_tree().change_scene_to_file(_next_stage_scene)
 
 
 func _on_main_menu_pressed() -> void:
@@ -169,7 +177,10 @@ func _on_main_menu_pressed() -> void:
 	if CombatDirector != null:
 		CombatDirector.reset_encounter()
 	if ResourceLoader.exists(main_menu_scene_path):
-		get_tree().change_scene_to_file(main_menu_scene_path)
+		if SceneTransitionLoader != null:
+			SceneTransitionLoader.load_scene(main_menu_scene_path, "MENÚ PRINCIPAL", "Volviendo a selección de escenarios...", Color(0.55, 0.82, 0.92, 1.0), false)
+		else:
+			get_tree().change_scene_to_file(main_menu_scene_path)
 
 
 func _build_overlay() -> void:

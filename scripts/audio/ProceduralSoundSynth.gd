@@ -51,9 +51,9 @@ static func synthesize(sound_id: StringName) -> AudioStreamWAV:
 		&"breath_exhausted":
 			return _synth_breath_exhausted()
 		&"heartbeat_lub":
-			return _synth_heartbeat(0.20, 62.0, 32.0, 1.0)
+			return _synth_heartbeat(0.175, 52.0, 86.0, 0.92, true)
 		&"heartbeat_dub":
-			return _synth_heartbeat(0.16, 78.0, 42.0, 0.82)
+			return _synth_heartbeat(0.135, 66.0, 108.0, 0.70, false)
 		&"ear_ring":
 			return _synth_ear_ring()
 		&"exert_light":
@@ -623,31 +623,90 @@ static func _synth_hallway_hum() -> AudioStreamWAV:
 	return _build_wav(out, true)
 
 
-## Latido cardíaco visceral profundo (sub-bajo físico "LUB" / "DUB" que retumba en el pecho).
-static func _synth_heartbeat(duration: float, freq_start: float, freq_end: float, gain: float) -> AudioStreamWAV:
+## Latido cardíaco acústico orgánico realista (fonocardiograma S1 "LUB" / S2 "DUB"):
+## Sin barridos electrónicos ni clipping: filtro pasa-bajos de 3 polos sobre pulso sanguíneo + resonancia torácica suave.
+static func _synth_heartbeat(
+	duration: float,
+	body_hz: float,
+	valve_hz: float,
+	gain: float,
+	is_s1: bool
+) -> AudioStreamWAV:
 	var n: int = int(SAMPLE_RATE * duration)
 	var out: PackedFloat32Array = PackedFloat32Array()
 	out.resize(n)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = int(freq_start * 1337.0)
-	var phase: float = 0.0
-	var phase_sub: float = 0.0
-	var lp: float = 0.0
+	rng.seed = 71021 if is_s1 else 71089
+
+	# Coeficientes de filtro pasa-bajos 3-polos (cálido y amortiguado como pecho humano) + filtro DC (~28 Hz)
+	var lp_cutoff: float = 92.0 if is_s1 else 118.0
+	var alpha_lp: float = clampf((TAU * lp_cutoff) / (TAU * lp_cutoff + float(SAMPLE_RATE)), 0.005, 0.25)
+	var alpha_hp: float = clampf((TAU * 28.0) / (TAU * 28.0 + float(SAMPLE_RATE)), 0.001, 0.10)
+
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp_state: float = 0.0
+	var out_lp1: float = 0.0
+	var out_lp2: float = 0.0
+	var alpha_smooth: float = clampf((TAU * (125.0 if is_s1 else 155.0)) / (TAU * (125.0 if is_s1 else 155.0) + float(SAMPLE_RATE)), 0.01, 0.35)
+
+	var peak_u: float = 0.24 if is_s1 else 0.21
+	var width_rise: float = 0.12 if is_s1 else 0.10
+	var width_fall: float = 0.26 if is_s1 else 0.23
+	var valve_peak_u: float = 0.19 if is_s1 else 0.17
+	var max_abs: float = 0.0001
+
 	for i: int in range(n):
 		var sec: float = float(i) / float(SAMPLE_RATE)
 		var u: float = float(i) / float(max(1, n - 1))
-		var atk: float = smoothstep(0.0, 0.09, u)
-		var dec: float = exp(-sec * 18.5)
-		var env: float = atk * dec
-		var f: float = lerpf(freq_start, freq_end, 1.0 - exp(-sec * 24.0))
-		phase += TAU * f / float(SAMPLE_RATE)
-		phase_sub += TAU * (f * 0.56) / float(SAMPLE_RATE)
-		var thump: float = (sin(phase) * 0.78 + sin(phase_sub) * 0.52) * env
-		# Resonancia sorda de válvula / cavidad torácica
+
+		# Envolvente gaussiana asimétrica suave (cero clics ni ataques sintéticos)
+		var du: float = u - peak_u
+		var sigma: float = width_rise if du < 0.0 else width_fall
+		var body_env: float = exp(-0.5 * (du / sigma) * (du / sigma))
+		var fade_ends: float = smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.84, u)
+		body_env *= fade_ends
+
+		# Pulso orgánico de cierre valvular (más breve y amortiguado)
+		var dv: float = u - valve_peak_u
+		var valve_env: float = exp(-0.5 * (dv / 0.095) * (dv / 0.095)) * fade_ends
+
+		# Ruido sanguíneo/tisular fuertemente filtrado en 3 polos (sonido sordo real del músculo cardíaco)
 		var w: float = rng.randf_range(-1.0, 1.0)
-		lp += 0.045 * (w - lp)
-		var chest_air: float = lp * exp(-sec * 26.0) * 0.45
-		out[i] = (thump + chest_air) * gain * 1.18
+		lp1 += alpha_lp * (w - lp1)
+		lp2 += alpha_lp * (lp1 - lp2)
+		lp3 += alpha_lp * (lp2 - lp3)
+		var blood_thud: float = lp3 * 9.5 * body_env
+
+		# Modulación orgánica sutil para que jamás suene como onda senoidal pura
+		var organic_mod: float = 1.0 + clampf(lp2 * 2.2, -0.22, 0.22)
+		var chest_body: float = sin(TAU * body_hz * sec + 0.35) * body_env * 0.42 * organic_mod
+		var valve_body: float = sin(TAU * valve_hz * sec + 1.10) * valve_env * (0.24 if is_s1 else 0.30) * organic_mod
+
+		# En S1, un leve segundo eco muscular ~28ms después reproduce el "L-U-B" real del ventrículo
+		var s1_echo: float = 0.0
+		if is_s1:
+			var de: float = u - 0.44
+			var echo_env: float = exp(-0.5 * (de / 0.14) * (de / 0.14)) * fade_ends
+			s1_echo = (sin(TAU * (body_hz * 0.86) * sec) * 0.16 + lp3 * 3.8) * echo_env
+
+		var raw: float = blood_thud + chest_body + valve_body + s1_echo
+
+		# Filtro pasa-bajos final de 2 polos + bloqueo sub-28Hz para calidez natural tipo cine/estetoscopio
+		out_lp1 += alpha_smooth * (raw - out_lp1)
+		out_lp2 += alpha_smooth * (out_lp1 - out_lp2)
+		hp_state += alpha_hp * (out_lp2 - hp_state)
+		var clean: float = out_lp2 - hp_state
+
+		out[i] = clean
+		max_abs = maxf(max_abs, absf(clean))
+
+	# Normalización limpia dentro del rango lineal (< 0.72 para evitar distorsión/saturación de tanh)
+	var target_peak: float = clampf(0.68 * gain, 0.15, 0.74)
+	var norm: float = target_peak / max_abs
+	for i: int in range(n):
+		out[i] *= norm
 	return _build_wav(out, false)
 
 

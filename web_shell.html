@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="es">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>$GODOT_PROJECT_NAME</title>
+		<style>
+			html, body {
+				margin: 0;
+				padding: 0;
+				width: 100%;
+				height: 100%;
+				background: #06080d;
+				color: #e8eef5;
+				overflow: hidden;
+				touch-action: none;
+				font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+			}
+			#canvas {
+				display: block;
+				width: 100%;
+				height: 100%;
+				outline: none;
+			}
+			#status {
+				position: fixed;
+				inset: 0;
+				background: radial-gradient(circle at 50% 38%, #101724 0%, #06080d 72%);
+				display: flex;
+				flex-direction: column;
+				justify-content: center;
+				align-items: center;
+				z-index: 9999;
+				transition: opacity 0.45s ease;
+			}
+			#status.fade-out {
+				opacity: 0;
+				pointer-events: none;
+			}
+			.top-bar {
+				position: fixed;
+				top: 0;
+				left: 0;
+				right: 0;
+				height: 3px;
+				background: linear-gradient(90deg, #18e07c, #38b6ff, #ff9d3b);
+				opacity: 0.9;
+			}
+			.loader-card {
+				width: min(460px, 86vw);
+				padding: 32px 30px 28px;
+				border-radius: 10px;
+				background: rgba(12, 17, 26, 0.86);
+				border: 1px solid rgba(110, 148, 178, 0.24);
+				box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+				text-align: center;
+			}
+			.spinner {
+				width: 34px;
+				height: 34px;
+				margin: 0 auto 18px;
+				border-radius: 50%;
+				border: 3px solid rgba(24, 224, 124, 0.16);
+				border-top-color: #26f088;
+				animation: spin 0.85s linear infinite;
+			}
+			@keyframes spin {
+				to { transform: rotate(360deg); }
+			}
+			.kicker {
+				font-size: 11px;
+				letter-spacing: 2.6px;
+				text-transform: uppercase;
+				color: rgba(140, 186, 176, 0.78);
+				margin-bottom: 6px;
+			}
+			.title {
+				font-size: 24px;
+				font-weight: 700;
+				letter-spacing: 1.5px;
+				color: #f3f7fb;
+				margin: 0 0 18px;
+			}
+			.progress-track {
+				width: 100%;
+				height: 8px;
+				border-radius: 999px;
+				background: rgba(255, 255, 255, 0.08);
+				overflow: hidden;
+				margin-bottom: 12px;
+			}
+			.progress-fill {
+				width: 4%;
+				height: 100%;
+				border-radius: 999px;
+				background: linear-gradient(90deg, #18d474, #4ce8b4);
+				transition: width 0.18s ease-out;
+			}
+			.progress-fill.indeterminate {
+				width: 38% !important;
+				animation: slide 1.15s ease-in-out infinite;
+			}
+			@keyframes slide {
+				0% { transform: translateX(-110%); }
+				100% { transform: translateX(280%); }
+			}
+			.status-line {
+				display: flex;
+				justify-content: space-between;
+				font-size: 13px;
+				color: #b7c8d9;
+				margin-bottom: 14px;
+			}
+			.tip {
+				font-size: 12px;
+				color: rgba(160, 182, 202, 0.72);
+				line-height: 1.45;
+				border-top: 1px solid rgba(255, 255, 255, 0.07);
+				padding-top: 12px;
+			}
+			#status-notice {
+				display: none;
+				margin-top: 14px;
+				padding: 12px;
+				border-radius: 6px;
+				background: rgba(130, 28, 36, 0.85);
+				border: 1px solid rgba(255, 110, 110, 0.45);
+				color: #ffecec;
+				font-size: 13px;
+				line-height: 1.4;
+			}
+		</style>
+		$GODOT_HEAD_INCLUDE
+	</head>
+	<body>
+		<canvas id="canvas">Tu navegador no soporta WebGL2 / Canvas.</canvas>
+		<noscript>Activa JavaScript para jugar.</noscript>
+
+		<div id="status">
+			<div class="top-bar"></div>
+			<div class="loader-card">
+				<div class="spinner" id="loader-spinner"></div>
+				<div class="kicker">TACTICAL 3D BRAWLER ENGINE</div>
+				<h1 class="title">PROJECT ALLEYWAY</h1>
+				<div class="progress-track">
+					<div class="progress-fill" id="progress-fill"></div>
+				</div>
+				<div class="status-line">
+					<span id="status-phase">Conectando con el servidor...</span>
+					<span id="status-pct">0%</span>
+				</div>
+				<div class="tip" id="status-tip">
+					Cargando motor 3D, mapas, animaciones y audio. La primera carga puede tardar unos segundos según tu conexión.
+				</div>
+				<div id="status-notice"></div>
+			</div>
+		</div>
+
+		<script src="$GODOT_URL"></script>
+		<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const progressFill = document.getElementById('progress-fill');
+	const statusPhase = document.getElementById('status-phase');
+	const statusPct = document.getElementById('status-pct');
+	const statusNotice = document.getElementById('status-notice');
+	const spinner = document.getElementById('loader-spinner');
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		spinner.style.display = 'none';
+		progressFill.classList.remove('indeterminate');
+		statusPhase.textContent = 'Error al iniciar el juego';
+		statusNotice.style.display = 'block';
+		statusNotice.textContent = (err instanceof Error) ? err.message : String(err || 'Error desconocido.');
+	}
+
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length !== 0) {
+		displayFailureNotice('Tu navegador no soporta funciones requeridas para WebGL2: ' + missing.join(', '));
+		return;
+	}
+
+	engine.startGame({
+		'onProgress': function (current, total) {
+			if (current > 0 && total > 0) {
+				const pct = Math.min(100, Math.round((current / total) * 100));
+				const curMB = (current / (1024 * 1024)).toFixed(1);
+				const totMB = (total / (1024 * 1024)).toFixed(1);
+				if (pct >= 100) {
+					progressFill.classList.add('indeterminate');
+					statusPhase.textContent = 'Inicializando motor WebGL2 y shaders...';
+					statusPct.textContent = '100%';
+				} else {
+					progressFill.classList.remove('indeterminate');
+					progressFill.style.width = Math.max(4, pct) + '%';
+					statusPhase.textContent = 'Descargando datos (' + curMB + ' / ' + totMB + ' MB)...';
+					statusPct.textContent = pct + '%';
+				}
+			} else {
+				progressFill.classList.add('indeterminate');
+				statusPhase.textContent = 'Preparando motor WebAssembly...';
+				statusPct.textContent = '...';
+			}
+		},
+	}).then(() => {
+		progressFill.classList.remove('indeterminate');
+		progressFill.style.width = '100%';
+		statusPhase.textContent = '¡Listo!';
+		statusPct.textContent = '100%';
+		statusOverlay.classList.add('fade-out');
+		setTimeout(() => { statusOverlay.remove(); }, 460);
+	}, displayFailureNotice);
+}());
+		</script>
+	</body>
+</html>

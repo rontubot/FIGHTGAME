@@ -417,9 +417,14 @@ func _on_play_pressed() -> void:
 		return
 	get_tree().paused = false
 	Engine.time_scale = 1.0
-	if OS.has_feature("web"):
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	get_tree().change_scene_to_file(scene_path)
+	var title_txt: String = str(stage.get("title", "Escenario"))
+	var sub_txt: String = str(stage.get("subtitle", "Cargando mapa y combatientes..."))
+	if SceneTransitionLoader != null:
+		SceneTransitionLoader.load_scene(scene_path, title_txt, sub_txt, _target_accent, true)
+	else:
+		if OS.has_feature("web"):
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		get_tree().change_scene_to_file(scene_path)
 
 
 func _add_control_chip(grid: GridContainer, key_txt: String, desc_txt: String) -> void:

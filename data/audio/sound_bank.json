@@ -245,6 +245,18 @@
 			"pitch_max": 1.12,
 			"max_distance": 10.0
 		},
+		"heartbeat_lub": {
+			"file": "",
+			"volume_db": -1.5,
+			"pitch_min": 0.99,
+			"pitch_max": 1.01
+		},
+		"heartbeat_dub": {
+			"file": "",
+			"volume_db": -2.5,
+			"pitch_min": 0.99,
+			"pitch_max": 1.01
+		},
 		"exert_light": {
 			"files": [
 				"res://audio/vocals/exert_light_01.wav",
