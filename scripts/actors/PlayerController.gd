@@ -861,12 +861,12 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 		if not _cardiac_lub_fired and _cardiac_phase >= 0.0:
 			_cardiac_lub_fired = true
 			_heartbeat_pulse = 0.86
-			var lub_db: float = lerpf(-7.5, 1.5, _injury_intensity)
+			var lub_db: float = lerpf(-8.0, -0.8, _injury_intensity)
 			SoundManager.play_sfx(&"heartbeat_lub", lub_db, 1.0, 150)
 		elif not _cardiac_dub_fired and _cardiac_phase >= s2_phase:
 			_cardiac_dub_fired = true
 			_heartbeat_pulse = 1.0
-			var dub_db: float = lerpf(-6.5, 2.2, _injury_intensity)
+			var dub_db: float = lerpf(-7.0, 0.0, _injury_intensity)
 			SoundManager.play_sfx(&"heartbeat_dub", dub_db, 1.0, 120)
 
 		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, lerpf(3.4, 5.2, _injury_intensity) * delta)
@@ -879,38 +879,39 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 
 func _update_protagonist_breathing(delta: float) -> void:
 	if combat_component == null or not combat_component.is_alive():
+		SoundManager.stop_breath(0.18)
 		return
+
+	var stam_fat: float = combat_component.get_stamina_fatigue_factor()
+	var sev: float = _injury_intensity
+	var effort: float = maxf(sev, stam_fat)
+
+	# Si está sano y con buen aire (sin esprintar), mantener silencio limpio sin ruido de fondo innecesario
+	if effort < 0.24 and not is_sprinting:
+		if SoundManager.is_breath_playing() and effort < 0.12:
+			SoundManager.stop_breath(0.35)
+		_breath_timer = minf(_breath_timer, 0.6)
+		return
+
+	# Jamás encimar dos grabaciones de respiración: esperar a que termine la toma humana actual antes de contar la pausa
+	if SoundManager.is_breath_playing():
+		return
+
 	_breath_timer -= delta
 	if _breath_timer > 0.0:
 		return
 
-	var st_ratio: float = combat_component.get_stamina_ratio()
-	var stam_fat: float = combat_component.get_stamina_fatigue_factor()
-	var dmg_status: CombatEnums.DamageStatus = combat_component.get_damage_status()
-	var sev: float = _injury_intensity
-
-	if sev >= 0.22 or (sev >= 0.10 and st_ratio < 0.45) or stam_fat >= 0.58:
-		# Jadeo exhausto, rasposo y agitado que refleja claramente falta de aire o heridas graves
-		var effort: float = maxf(sev, stam_fat)
-		var exhaust_vol: float = lerpf(-0.5, 4.4, effort)
-		var tremor_pitch: float = _voice_pitch_mult * randf_range(0.92, 1.05)
-		if effort >= 0.42 or randf() < 0.65:
-			SoundManager.play_sfx(&"breath_exhausted", exhaust_vol, tremor_pitch, 580)
-		else:
-			SoundManager.play_sfx(&"breath_heavy", exhaust_vol - 0.5, tremor_pitch, 520)
-		var rest_calm_slow: float = 1.24 if combat_component.is_resting_recovery_active() else 1.0
-		_breath_timer = lerpf(1.30, 0.76, effort) * rest_calm_slow * randf_range(0.92, 1.10)
-		return
-
-	var is_exerted: bool = st_ratio < 0.62 or is_sprinting or dmg_status >= CombatEnums.DamageStatus.BRUISED
-	if is_exerted:
-		var fatigue: float = clampf(1.0 - st_ratio, 0.0, 1.0)
-		var vol_boost: float = lerpf(-2.0, 3.8, maxf(fatigue, sev))
-		SoundManager.play_sfx(&"breath_heavy", vol_boost, _voice_pitch_mult, 550)
-		_breath_timer = lerpf(1.60, 0.88, maxf(fatigue, sev))
+	var rest_calm_slow: float = 1.35 if combat_component.is_resting_recovery_active() else 1.0
+	if sev >= 0.26 or stam_fat >= 0.56:
+		# Grabación humana real de jadeo cansado (suave, íntima y debajo de los latidos, jamás ruido sintético fuerte)
+		var exhaust_vol: float = lerpf(-3.0, 1.2, effort)
+		var pitch_m: float = _voice_pitch_mult * randf_range(0.96, 1.03)
+		SoundManager.play_breath(&"breath_exhausted", exhaust_vol, pitch_m)
+		_breath_timer = lerpf(1.35, 0.50, effort) * rest_calm_slow
 	else:
-		SoundManager.play_sfx(&"breath_calm", -1.0, _voice_pitch_mult, 1200)
-		_breath_timer = randf_range(3.2, 4.8)
+		var heavy_vol: float = lerpf(-3.5, 0.5, maxf(effort, 0.25 if is_sprinting else 0.0))
+		SoundManager.play_breath(&"breath_heavy", heavy_vol, _voice_pitch_mult * randf_range(0.95, 1.02))
+		_breath_timer = lerpf(2.20, 1.05, effort) * rest_calm_slow
 
 
 func _update_camera_shake(delta: float) -> void:

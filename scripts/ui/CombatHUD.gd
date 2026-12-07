@@ -277,8 +277,8 @@ func _on_player_hit_received_blur(_attacker: Node3D, attack_data: AttackData, hp
 	var chrom: float = clampf(0.005 + strength * 0.016, 0.005, 0.028)
 	var vig: float = clampf(0.32 + strength * 0.56, 0.30, 0.94)
 	trigger_impact_vision_blur(strength, chrom, vig)
-	if is_heavy or injury_sev >= 0.45:
-		SoundManager.play_sfx(&"ear_ring", lerpf(-9.0, -2.5, injury_sev), randf_range(0.96, 1.05), 1400)
+	if is_heavy and injury_sev >= 0.35:
+		SoundManager.play_sfx(&"ear_ring", lerpf(-8.0, -3.0, injury_sev), randf_range(0.96, 1.04), 2200)
 
 
 func _on_player_wall_slam_blur(_victim: Node3D, _wall_node: Node, _hp_bonus: float, _st_bonus: float) -> void:

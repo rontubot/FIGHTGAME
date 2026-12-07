@@ -17,6 +17,8 @@ var _last_play_msec: Dictionary = {}
 
 var _pool_2d: Array[AudioStreamPlayer] = []
 var _pool_3d: Array[AudioStreamPlayer3D] = []
+var _breath_player: AudioStreamPlayer = null
+var _breath_fade_tween: Tween = null
 var _audio_3d_root: Node3D = null
 
 ## Capas de atmósfera (Callejón lluvioso / Pasillo Daredevil)
@@ -149,6 +151,7 @@ func stop_alley_ambience() -> void:
 		_neon_hum_player.stop()
 	if _car_player != null and _car_player.playing:
 		_car_player.stop()
+	stop_breath(0.0)
 
 
 func trigger_neon_flicker_buzz(world_pos: Vector3) -> void:
@@ -170,7 +173,46 @@ func set_wounded_audio_intensity(severity: float) -> void:
 		_alley_amb_player.volume_db = _amb_base_db + duck_db
 
 
-## Reproduce un efecto 2D (respiraciones íntimas del protagonista o impactos globales).
+## Canal monofónico dedicado para la respiración del protagonista:
+## garantiza que JAMÁS se solapen dos audios de respiración encima uno del otro.
+func is_breath_playing() -> bool:
+	return _breath_player != null and _breath_player.playing
+
+
+func play_breath(sound_id: StringName, volume_offset_db: float = 0.0, pitch_scale_mult: float = 1.0) -> bool:
+	if _breath_player == null or _breath_player.playing:
+		return false
+	var stream: AudioStream = _pick_stream(sound_id)
+	if stream == null:
+		return false
+	if _breath_fade_tween != null and _breath_fade_tween.is_valid():
+		_breath_fade_tween.kill()
+	_breath_player.stream = stream
+	_breath_player.volume_db = _get_meta_float(sound_id, "volume_db", -18.5) + volume_offset_db
+	var pmin: float = _get_meta_float(sound_id, "pitch_min", 0.96)
+	var pmax: float = _get_meta_float(sound_id, "pitch_max", 1.06)
+	_breath_player.pitch_scale = clampf(randf_range(pmin, pmax) * pitch_scale_mult, 0.72, 1.35)
+	_breath_player.play()
+	return true
+
+
+func stop_breath(fade_sec: float = 0.25) -> void:
+	if _breath_player == null or not _breath_player.playing:
+		return
+	if _breath_fade_tween != null and _breath_fade_tween.is_valid():
+		_breath_fade_tween.kill()
+	if fade_sec <= 0.02:
+		_breath_player.stop()
+		return
+	_breath_fade_tween = create_tween()
+	_breath_fade_tween.tween_property(_breath_player, "volume_db", -42.0, fade_sec)
+	_breath_fade_tween.tween_callback(func() -> void:
+		if _breath_player != null and _breath_player.playing:
+			_breath_player.stop()
+	)
+
+
+## Reproduce un efecto 2D (impactos globales o latidos del protagonista).
 func play_sfx(
 	sound_id: StringName,
 	volume_offset_db: float = 0.0,
@@ -297,6 +339,10 @@ func _build_pools() -> void:
 	_car_player.unit_size = 8.0
 	_car_player.attenuation_filter_cutoff_hz = 3600.0
 	_audio_3d_root.add_child(_car_player)
+
+	_breath_player = AudioStreamPlayer.new()
+	_breath_player.name = "ProtagonistBreathPlayer"
+	add_child(_breath_player)
 
 	for i: int in range(POOL_2D_SIZE):
 		var p2: AudioStreamPlayer = AudioStreamPlayer.new()
