@@ -35,9 +35,9 @@ signal moveset_changed(new_moveset: MovesetResource)
 
 @export_group("Combat Tuning")
 @export var soft_lock_cone_degrees: float = 115.0
-## Combate plantado y preciso: pequeño paso de ajuste sin deslizarse grandes distancias.
-@export var magnetic_lunge_speed: float = 7.4
-@export var max_lunge_step: float = 0.96
+## Alcance real de boxeo con paso explosivo hacia el blanco (rectos largos y hooks amplios).
+@export var magnetic_lunge_speed: float = 11.8
+@export var max_lunge_step: float = 1.75
 @export var takedown_range: float = 2.5
 @export var takedown_duration: float = 0.55
 @export var knockdown_duration: float = 2.65
@@ -2060,7 +2060,7 @@ func _build_situational_knockout_attack(base_attack: AttackData, target: Node3D,
 		ko_atk.startup_time = clampf(maxf(ko_atk.startup_time * 1.65, 0.42), 0.42, 0.50)
 		ko_atk.recovery_time = clampf(maxf(ko_atk.recovery_time * 1.25, 0.36), 0.36, 0.44)
 		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.075)
-		ko_atk.magnet_range = minf(ko_atk.magnet_range, 1.95)
+		ko_atk.magnet_range = maxf(ko_atk.magnet_range, 3.4)
 		if env_has_hazard:
 			ko_atk.set_meta(&"ko_redirect_dir", env_redirect_dir)
 
@@ -2354,9 +2354,9 @@ func _build_player_low_kick(is_heavy: bool, force_left: bool = false) -> AttackD
 	atk.attack_height = CombatEnums.AttackHeight.LOW
 	atk.cancellable_to_defense = not is_heavy
 	atk.impact_window = 0.38
-	atk.range_distance = 1.85
-	atk.hit_radius = 0.80
-	atk.magnet_range = 3.8
+	atk.range_distance = 2.35
+	atk.hit_radius = 0.88
+	atk.magnet_range = 4.9
 	atk.set_meta(&"ground_strike_lunge_dist", 1.04)
 
 	if is_heavy:
@@ -2558,8 +2558,8 @@ func _build_grounded_situational_attack(attack_id: StringName) -> AttackData:
 	atk.animation_state = attack_id
 	atk.cancellable_to_defense = true
 	atk.impact_window = 0.34
-	atk.range_distance = 1.65
-	atk.magnet_range = 2.65
+	atk.range_distance = 2.15
+	atk.magnet_range = 3.85
 	atk.set_meta(&"is_low_ground_strike", true)
 
 	match attack_id:
@@ -3283,25 +3283,37 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 		prepared_attack.set_meta(&"strike_aim_pitch_deg", _active_strike_aim_pitch_deg)
 
 	var is_stationary_ko: bool = bool(prepared_attack.get_meta(&"stationary_ko_strike", false))
+	var anim_l: String = String(prepared_attack.animation_state).to_lower()
+	var is_straight_strike: bool = anim_l.contains("jab") or anim_l.contains("cross") or anim_l.contains("superman") or anim_l.contains("thrust")
+	var is_hook_strike: bool = anim_l.contains("hook") or anim_l.contains("overhand") or anim_l.contains("haymaker") or anim_l.contains("backfist")
+	var strike_reach_mult: float = 1.28 if is_straight_strike else (1.20 if is_hook_strike else 1.12)
+	var lunge_dur: float = clampf(maxf(prepared_attack.startup_time, 0.14), 0.14, 0.22)
 	if soft_lock_target != null:
 		_face_target_instantly(soft_lock_target)
-		# Golpe de Nocaut Quieto (mal encadenado / en frío): pies plantados en su sitio sin acercamiento magnético
-		if not is_stationary_ko:
-			# Acercamiento real a distancia física realista sin solaparse ni atravesar el cuerpo del rival
-			var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
-			var target_c: CombatComponent = _get_combat_component(soft_lock_target)
-			var target_stunned: bool = target_c != null and target_c.current_state in [
-				CombatEnums.CombatState.STUNNED,
-				CombatEnums.CombatState.STRUCTURE_BROKEN,
-				CombatEnums.CombatState.WALL_SLAMMED,
-			]
-			var desired_dist: float = (1.08 if target_stunned else 1.18) if is_wep else (0.84 if target_stunned else 0.94)
-			if prepared_attack.has_meta(&"ground_strike_lunge_dist"):
-				desired_dist = float(prepared_attack.get_meta(&"ground_strike_lunge_dist", desired_dist))
-			_perform_magnetic_lunge(soft_lock_target, desired_dist, minf(0.18, prepared_attack.startup_time))
-	elif input_dir_world.length_squared() > 0.01 and visual_root != null:
-		var flat_dir: Vector3 = Vector3(input_dir_world.x, 0.0, input_dir_world.z).normalized()
-		_face_direction_smoothly(flat_dir, 0.075)
+		var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
+		var target_c: CombatComponent = _get_combat_component(soft_lock_target)
+		var target_stunned: bool = target_c != null and target_c.current_state in [
+			CombatEnums.CombatState.STUNNED,
+			CombatEnums.CombatState.STRUCTURE_BROKEN,
+			CombatEnums.CombatState.WALL_SLAMMED,
+		]
+		var desired_dist: float = (1.12 if target_stunned else 1.22) if is_wep else (0.84 if target_stunned else 0.96)
+		if prepared_attack.has_meta(&"ground_strike_lunge_dist"):
+			desired_dist = float(prepared_attack.get_meta(&"ground_strike_lunge_dist", desired_dist))
+		var eff_reach_mult: float = 0.68 if is_stationary_ko else strike_reach_mult
+		_perform_magnetic_lunge(soft_lock_target, desired_dist, lunge_dur, eff_reach_mult)
+	else:
+		var free_dir: Vector3 = Vector3.ZERO
+		if input_dir_world.length_squared() > 0.01 and visual_root != null:
+			free_dir = Vector3(input_dir_world.x, 0.0, input_dir_world.z).normalized()
+			_face_direction_smoothly(free_dir, 0.075)
+		else:
+			free_dir = _get_forward_dir()
+		# Paso atlético real hacia adelante incluso al golpear al aire (rectos largos y hooks con empuje de pies)
+		var free_step: float = 0.48 if is_straight_strike else (0.40 if is_hook_strike else 0.30)
+		if is_stationary_ko:
+			free_step = 0.28
+		_perform_free_strike_step(free_dir, free_step, lunge_dur)
 
 	_set_state(CombatEnums.CombatState.STARTUP)
 	var limb_slow: float = get_limb_startup_multiplier(prepared_attack.hitbox_socket)
@@ -3463,7 +3475,10 @@ func _poll_physical_strike_contact() -> void:
 			y_bias = -0.26
 		elif active_attack.attack_height == CombatEnums.AttackHeight.HIGH:
 			y_bias = 0.06
-	var tip_len: float = 0.48 if is_wep else (0.24 if (is_low_ground or is_low_kick) else 0.17)
+	var anim_low: String = String(active_attack.animation_state).to_lower()
+	var is_straight_reach: bool = anim_low.contains("jab") or anim_low.contains("cross") or anim_low.contains("superman")
+	var is_hook_reach: bool = anim_low.contains("hook") or anim_low.contains("overhand") or anim_low.contains("haymaker") or anim_low.contains("backfist")
+	var tip_len: float = 0.62 if is_wep else (0.32 if (is_low_ground or is_low_kick) else (0.34 if is_straight_reach else (0.30 if is_hook_reach else 0.26)))
 	var strike_dir_3d: Vector3 = fwd
 	var on_elevation_diff: bool = false
 	var target_is_stunned: bool = false
@@ -3487,7 +3502,7 @@ func _poll_physical_strike_contact() -> void:
 		strike_dir_3d = (fwd * cos(p_rad) + Vector3(0.0, sin(p_rad), 0.0)).normalized()
 
 	if target_is_stunned and not is_wep and not is_low_ground:
-		tip_len = maxf(tip_len, 0.22)
+		tip_len = maxf(tip_len, 0.36)
 
 	var tip_offset: Vector3 = strike_dir_3d * tip_len + Vector3(0.0, y_bias, 0.0)
 	var cur_pos: Vector3 = raw_socket_pos + tip_offset
@@ -3503,7 +3518,7 @@ func _poll_physical_strike_contact() -> void:
 
 	if _strike_query_sphere == null:
 		_strike_query_sphere = SphereShape3D.new()
-	_strike_query_sphere.radius = 0.26 if (is_wep or is_low_ground) else (0.23 if (on_elevation_diff or target_is_stunned) else 0.185)
+	_strike_query_sphere.radius = 0.30 if is_wep else (0.27 if (is_low_ground or is_low_kick) else (0.26 if (on_elevation_diff or target_is_stunned or is_hook_reach) else 0.24))
 
 	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
 	var q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
@@ -3815,13 +3830,13 @@ func _set_engine_time_scale(value: float) -> void:
 	Engine.time_scale = clampf(value, 0.15, 1.0)
 
 
-func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: float) -> void:
+func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: float, reach_mult: float = 1.0) -> void:
 	if owner_body == null or target == null or not is_instance_valid(target):
 		return
 	var offset: Vector3 = target.global_position - owner_body.global_position
 	offset.y = 0.0
 	var current_dist: float = offset.length()
-	if current_dist < 0.01 or current_dist > 5.5:
+	if current_dist < 0.01 or current_dist > 6.2:
 		return
 
 	# Distancia física mínima garantizada (> 2 radios de cápsula = 0.76m) para jamás atravesar al rival ni al golpear por abajo
@@ -3839,14 +3854,15 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 
 	if current_dist < safe_dist - 0.08 and not target_is_stunned:
 		# Si ya está pegado de más al rival: micro-reacomodo suave hacia atrás a la distancia realista de golpeo
-		var back_step: float = minf(safe_dist - current_dist, 0.26)
+		var back_step: float = minf(safe_dist - current_dist, 0.24)
 		dest = owner_body.global_position - dir * back_step
 	elif current_dist > safe_dist:
-		var leg_lunge_scale: float = lerpf(0.62, 1.0, clampf(get_body_part_ratio(CombatEnums.BodyPart.LEGS) / 0.75, 0.0, 1.0))
-		var stam_lunge_scale: float = lerpf(1.0, 0.52, get_stamina_fatigue_factor())
-		var stun_reach_bonus: float = 1.28 if target_is_stunned else 1.0
-		var raw_step: float = minf(current_dist - safe_dist, magnetic_lunge_speed * stam_lunge_scale * stun_reach_bonus * maxf(0.09, duration))
-		var move_dist: float = minf(raw_step, max_lunge_step * stun_reach_bonus * leg_lunge_scale * stam_lunge_scale)
+		var leg_lunge_scale: float = lerpf(0.68, 1.0, clampf(get_body_part_ratio(CombatEnums.BodyPart.LEGS) / 0.75, 0.0, 1.0))
+		var stam_lunge_scale: float = lerpf(1.0, 0.62, get_stamina_fatigue_factor())
+		var stun_reach_bonus: float = 1.22 if target_is_stunned else 1.0
+		var eff_mult: float = clampf(reach_mult, 0.45, 1.45) * stun_reach_bonus
+		var raw_step: float = minf(current_dist - safe_dist, magnetic_lunge_speed * stam_lunge_scale * eff_mult * maxf(0.14, duration))
+		var move_dist: float = minf(raw_step, max_lunge_step * eff_mult * leg_lunge_scale * stam_lunge_scale)
 		if move_dist < 0.04:
 			return
 		dest = owner_body.global_position + dir * move_dist
@@ -3895,6 +3911,36 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 		_magnet_tween.kill()
 	_magnet_tween = create_tween()
 	_magnet_tween.tween_property(owner_body, "global_position", dest, maxf(0.08, duration)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+## Paso atlético frontal al lanzar golpes sin objetivo fijado (rectos largos, hooks amplios y voleas).
+func _perform_free_strike_step(step_dir_world: Vector3, step_dist: float, duration: float) -> void:
+	if owner_body == null or step_dist < 0.04:
+		return
+	var dir: Vector3 = Vector3(step_dir_world.x, 0.0, step_dir_world.z)
+	if dir.length_squared() < 0.001:
+		return
+	dir = dir.normalized()
+	var leg_scale: float = lerpf(0.68, 1.0, clampf(get_body_part_ratio(CombatEnums.BodyPart.LEGS) / 0.75, 0.0, 1.0))
+	var stam_scale: float = lerpf(1.0, 0.62, get_stamina_fatigue_factor())
+	var dist: float = step_dist * leg_scale * stam_scale
+	var dest: Vector3 = owner_body.global_position + dir * dist
+
+	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
+	var ray_from: Vector3 = owner_body.global_position + Vector3(0.0, 0.9, 0.0)
+	var ray_to: Vector3 = dest + Vector3(0.0, 0.9, 0.0)
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_from, ray_to, 1)
+	query.exclude = [owner_body.get_rid()]
+	var hit: Dictionary = space.intersect_ray(query)
+	if not hit.is_empty():
+		var hit_pos: Vector3 = hit["position"] as Vector3
+		dest = Vector3(hit_pos.x, owner_body.global_position.y, hit_pos.z) - dir * 0.45
+	if owner_body.global_position.distance_to(dest) < 0.04:
+		return
+	if _magnet_tween != null and _magnet_tween.is_valid():
+		_magnet_tween.kill()
+	_magnet_tween = create_tween()
+	_magnet_tween.tween_property(owner_body, "global_position", dest, maxf(0.09, duration)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
 func _apply_wall_slam_bonus(hp_bonus: float, structure_bonus: float, hard_slam: bool = true) -> void:
