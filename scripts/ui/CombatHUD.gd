@@ -247,11 +247,11 @@ func _update_impact_blur_overlay(delta: float) -> void:
 	if injury_sev <= 0.001 and _low_hp_pulse_weight < 0.006:
 		_low_hp_pulse_weight = 0.0
 
-	# Sincronización 1:1 con el latido cardíaco del protagonista (titileo fuerte, visión borrosa y túnel sanguíneo)
+	# Sincronización 1:1 con el latido cardíaco del protagonista (tensión palpable sin cegar el centro del combate)
 	var beat_drive: float = clampf(hb_pulse * _low_hp_pulse_weight, 0.0, 1.0)
-	var eff_blur: float = clampf(maxf(_blur_intensity, _low_hp_pulse_weight * 0.24 + beat_drive * 0.34), 0.0, 1.0)
-	var eff_chrom: float = clampf(maxf(_blur_chromatic, _low_hp_pulse_weight * 0.004 + beat_drive * 0.011), 0.0, 0.032)
-	var eff_vig: float = clampf(maxf(_blur_vignette, _low_hp_pulse_weight * 0.48 + beat_drive * 0.42), 0.0, 0.96)
+	var eff_blur: float = clampf(maxf(_blur_intensity, _low_hp_pulse_weight * 0.14 + beat_drive * 0.20), 0.0, 0.85)
+	var eff_chrom: float = clampf(maxf(_blur_chromatic, _low_hp_pulse_weight * 0.0025 + beat_drive * 0.007), 0.0, 0.024)
+	var eff_vig: float = clampf(maxf(_blur_vignette, _low_hp_pulse_weight * 0.34 + beat_drive * 0.28), 0.0, 0.80)
 
 	var has_active_fx: bool = eff_blur > 0.003 or eff_vig > 0.003 or _low_hp_pulse_weight > 0.003
 	if _impact_blur_rect != null:
