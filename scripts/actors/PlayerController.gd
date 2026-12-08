@@ -710,31 +710,32 @@ func _update_mouse_aim_targeting() -> void:
 			target_scale = clampf((best_enemy as FighterBase).stats.visual_scale, 0.75, 1.45)
 		var rel_h: float = (aim_world_y - best_enemy.global_position.y) / (1.72 * target_scale)
 
-		# Umbrales ergonómicos con histéresis suave entre Cabeza (HIGH), Cuerpo (MID) y Piernas (LOW)
+		# Umbrales ergonómicos precisos con histéresis:
+		# - Cabeza / Arriba (HIGH): rectos y cruzados a la cabeza (>= 0.58)
+		# - Cuerpo / Medio (MID): ganchos al cuerpo y uppercuts (0.28 .. 0.58)
+		# - Piernas (LOW): patadas bajas ÚNICAMENTE al apuntar deliberadamente a las piernas del NPC (< 0.28)
 		match _aim_selected_height:
 			CombatEnums.AttackHeight.HIGH:
-				if rel_h < 0.34:
+				if rel_h < 0.27:
 					_aim_selected_height = CombatEnums.AttackHeight.LOW
-				elif rel_h < 0.68:
+				elif rel_h < 0.54:
 					_aim_selected_height = CombatEnums.AttackHeight.MID
 			CombatEnums.AttackHeight.MID:
-				if rel_h >= 0.74:
+				if rel_h >= 0.59:
 					_aim_selected_height = CombatEnums.AttackHeight.HIGH
-				elif rel_h < 0.35:
+				elif rel_h < 0.28:
 					_aim_selected_height = CombatEnums.AttackHeight.LOW
 			_:
-				if rel_h >= 0.74:
+				if rel_h >= 0.59:
 					_aim_selected_height = CombatEnums.AttackHeight.HIGH
-				elif rel_h >= 0.41:
+				elif rel_h >= 0.33:
 					_aim_selected_height = CombatEnums.AttackHeight.MID
 	else:
-		# Sin rival en mira: derivar altura desde la inclinación vertical (pitch) del mouse
-		if _camera_pitch >= -0.07:
+		# Sin NPC en mira: jamás lanzar patadas al aire; solo puños arriba (HIGH) o al cuerpo (MID)
+		if _camera_pitch >= -0.22:
 			_aim_selected_height = CombatEnums.AttackHeight.HIGH
-		elif _camera_pitch >= -0.26:
-			_aim_selected_height = CombatEnums.AttackHeight.MID
 		else:
-			_aim_selected_height = CombatEnums.AttackHeight.LOW
+			_aim_selected_height = CombatEnums.AttackHeight.MID
 
 
 func transition_camera_spring(target_length: float, duration: float = 0.75, target_pitch_deg: float = -11.0) -> void:

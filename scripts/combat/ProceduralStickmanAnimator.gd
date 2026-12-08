@@ -2181,14 +2181,14 @@ func _pose_real_boxer_stance(move_ratio: float) -> Dictionary:
 		"chest": Vector3(-8.5 - aggr * 5.5 + breath * 1.8, -10.0 - weight_shift * 3.0, -weave_roll * 0.72 - lat_norm * 5.0 - yaw_bank * 0.25),
 		"neck": Vector3(6.5 + aggr * 3.2 - breath * 1.4, 21.0 + yaw_bank * 0.65 - weight_shift * 2.5, weave_roll * 0.52),
 		"head": Vector3(5.8 - aggr * 3.8 - breath * 1.4, 25.0 + yaw_bank * 0.95 + weight_shift * 3.0, -weave_roll * 0.35 + yaw_bank * 0.25),
-		"clavicle_l": Vector3(2.0, -6.0 - aggr * 4.0 + wave_b * 2.8, -11.0 - aggr * 4.0 - breath * 1.8),
-		"shoulder_l": Vector3(58.0 + aggr * 8.0 + wave_a * 3.8 + wave_b * 2.2, 16.0 + wave_b * 2.5, 14.0),
-		"elbow_l": Vector3(96.0 + aggr * 12.0 - wave_a * 4.4, 0.0, 0.0),
-		"wrist_l": Vector3(-6.0 + wave_a * 4.0, 14.0 + wave_b * 6.0, 0.0),
-		"clavicle_r": Vector3(2.0, 6.0 + aggr * 3.0 - wave_a * 2.2, 11.0 + aggr * 4.0 + breath * 1.8),
-		"shoulder_r": Vector3(50.0 + aggr * 11.0 - wave_b * 3.0, -16.0 - wave_a * 2.2, -18.0),
-		"elbow_r": Vector3(119.0 + aggr * 6.0 + wave_b * 3.5, 0.0, 0.0),
-		"wrist_r": Vector3(-5.0 - wave_b * 4.0, -14.0 - wave_a * 5.0, 0.0),
+		"clavicle_l": Vector3(2.0, -6.0 - aggr * 4.0 + wave_b * 2.8, -10.0 - aggr * 3.0 - breath * 1.8),
+		"shoulder_l": Vector3(60.0 + aggr * 8.0 + wave_a * 3.8 + wave_b * 2.2, -10.0 + wave_b * 2.5, 14.0),
+		"elbow_l": Vector3(102.0 + aggr * 10.0 - wave_a * 4.4, 0.0, 0.0),
+		"wrist_l": Vector3(-6.0 + wave_a * 4.0, -14.0 + wave_b * 6.0, 0.0),
+		"clavicle_r": Vector3(2.0, 8.0 + aggr * 3.0 - wave_a * 2.2, 10.0 + aggr * 3.0 + breath * 1.8),
+		"shoulder_r": Vector3(56.0 + aggr * 10.0 - wave_b * 3.0, 16.0 - wave_a * 2.2, -18.0),
+		"elbow_r": Vector3(124.0 + aggr * 6.0 + wave_b * 3.5, 0.0, 0.0),
+		"wrist_r": Vector3(-5.0 - wave_b * 4.0, 14.0 - wave_a * 5.0, 0.0),
 		"hip_l": Vector3(24.0 + weight_shift * 4.5, 14.0, -9.0),
 		"knee_l": Vector3(-30.0 - aggr * 7.0 - maxf(0.0, -weight_shift) * 6.0, 0.0, 0.0),
 		"ankle_l": Vector3(6.0, 0.0, 0.0),
@@ -2436,22 +2436,27 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 			return blended_w
 
 		CombatEnums.CombatState.ACTIVE:
-			# Cadena cinética real desfasada (más explosiva en Combo KO; más pesada y floja al golpear sin estamina):
+			# Cadena cinética explosiva de boxeo profesional (Suelo/Talón -> Cadera -> Torso -> Hombro -> Puño -> Pronación):
+			# Curva látigo (ease-out cúbica) para que el puño explote al 100% justo en la ventana de impacto (~45%)
 			var punch_fat: float = clampf((0.55 - _stamina_ratio) / 0.55, 0.0, 1.0)
-			var snap_boost: float = (0.84 if _active_attack_is_combo_ko else 1.0) * lerpf(1.0, 1.24, punch_fat)
-			var t_legs: float = smoothstep(0.0, minf(0.95, 0.36 * snap_boost), t)
-			var t_torso: float = smoothstep(0.06 * snap_boost, minf(0.96, 0.50 * snap_boost), t)
-			var t_arm: float = smoothstep(0.12 * snap_boost, minf(0.98, 0.70 * snap_boost), t)
-			var t_wrist: float = smoothstep(0.28 * snap_boost, minf(0.99, 0.86 * snap_boost), t)
-			var mid_arc: float = sin(clampf(t / 0.78, 0.0, 1.0) * PI)
-			var follow_u: float = smoothstep(0.70, 1.0, t)
+			var snap_boost: float = (0.82 if _active_attack_is_combo_ko else 1.0) * lerpf(1.0, 1.26, punch_fat)
+			var u_legs: float = clampf(t / maxf(0.10, 0.28 * snap_boost), 0.0, 1.0)
+			var u_torso: float = clampf((t - 0.03 * snap_boost) / maxf(0.10, 0.34 * snap_boost), 0.0, 1.0)
+			var u_arm: float = clampf((t - 0.08 * snap_boost) / maxf(0.10, 0.40 * snap_boost), 0.0, 1.0)
+			var u_wrist: float = clampf((t - 0.20 * snap_boost) / maxf(0.10, 0.38 * snap_boost), 0.0, 1.0)
+			var t_legs: float = 1.0 - pow(1.0 - u_legs, 2.8)
+			var t_torso: float = 1.0 - pow(1.0 - u_torso, 3.0)
+			var t_arm: float = 1.0 - pow(1.0 - u_arm, 3.4)
+			var t_wrist: float = 1.0 - pow(1.0 - u_wrist, 2.6)
+			var mid_arc: float = sin(clampf(t / 0.62, 0.0, 1.0) * PI)
+			var follow_u: float = smoothstep(0.56, 1.0, t)
 
 			var res: Dictionary = {}
 			var start_p: Vector3 = launch.get("pelvis_pos", Vector3(0.0, 0.88, 0.0)) as Vector3
 			var end_p: Vector3 = apex_pose.get("pelvis_pos", Vector3(0.0, 0.88, 0.0)) as Vector3
-			# Si el golpe conectó, asienta un poco más el peso en vez de seguir flotando hacia adelante
-			var contact_pull: float = _strike_contact_recoil * 0.03
-			res["pelvis_pos"] = start_p.lerp(end_p, t_legs) + Vector3(mom_lat * 0.045, -follow_u * 0.014, -mom_fwd * 0.035 + contact_pull)
+			# Al conectar, el peso se clava en el suelo transmitiendo masa real al impacto
+			var contact_pull: float = _strike_contact_recoil * 0.038
+			res["pelvis_pos"] = start_p.lerp(end_p, t_legs) + Vector3(mom_lat * 0.042, -follow_u * 0.016, -mom_fwd * 0.038 + contact_pull)
 
 			for k: String in ["pelvis", "hip_l", "knee_l", "ankle_l", "hip_r", "knee_r", "ankle_r"]:
 				res[k] = (launch.get(k, Vector3.ZERO) as Vector3).lerp(apex_pose.get(k, Vector3.ZERO) as Vector3, t_legs)
@@ -2464,12 +2469,10 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 
 			# ARCOS CURVOS ANATÓMICOS REALES (rompen la interpolación en línea recta)
 			if is_knee:
-				# Rodillazo ascendente: tira manos/hombros hacia atrás-abajo mientras clava la rodilla hacia arriba
 				res["hip_r"] = (res["hip_r"] as Vector3) + Vector3(mid_arc * 18.0, 0.0, 0.0)
 				res["knee_r"] = (res["knee_r"] as Vector3) + Vector3(-mid_arc * 16.0, 0.0, 0.0)
 				res["pelvis"] = (res["pelvis"] as Vector3) + Vector3(mid_arc * 8.0, 0.0, 0.0)
 			elif is_kick:
-				# Patada / pisotón real: primero sube la rodilla flexionada en cámara, luego descarga la tibia/bota
 				var k_key: String = "knee_r" if is_right_strike else "knee_l"
 				var h_key: String = "hip_r" if is_right_strike else "hip_l"
 				var chamber_w: float = sin(clampf(t / 0.52, 0.0, 1.0) * PI)
@@ -2478,7 +2481,6 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 				var apex_k: Vector3 = apex_pose.get(k_key, Vector3(-8.0, 0.0, 0.0)) as Vector3
 				res[k_key] = start_k.lerp(apex_k, snap_ext) + Vector3(-chamber_w * (26.0 if anim_s.contains("stomp") else 42.0), 0.0, 0.0)
 				res[h_key] = (res[h_key] as Vector3) + Vector3(chamber_w * 10.0, 0.0, 0.0)
-				# Contrapeso vivo del brazo del mismo lado que patea
 				var swing_sh: String = "shoulder_r" if is_right_strike else "shoulder_l"
 				var sgn_k: float = 1.0 if is_right_strike else -1.0
 				res[swing_sh] = (res[swing_sh] as Vector3) + Vector3(-mid_arc * 16.0, 0.0, sgn_k * mid_arc * 14.0)
@@ -2490,7 +2492,6 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 				var off_el_k: String = "elbow_l" if is_right_strike else "elbow_r"
 
 				if is_weapon_anim:
-					# Arcos curvos reales de manejo experto de bastón/tubo (tajo amplio, revés, barrido bajo, vertical y ascendente)
 					if anim_s.contains("slash") or anim_s.contains("spin_smash") or anim_s.contains("swing"):
 						res["shoulder_r"] = (res["shoulder_r"] as Vector3) + Vector3(mid_arc * 10.0, -mid_arc * 16.0, mid_arc * 24.0)
 						res["wrist_r"] = (res["wrist_r"] as Vector3) + Vector3(-mid_arc * 18.0, mid_arc * 22.0, 0.0)
@@ -2507,56 +2508,53 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 						res["shoulder_r"] = (res["shoulder_r"] as Vector3) + Vector3(-mid_arc * 20.0, mid_arc * 12.0, mid_arc * 14.0)
 						res["wrist_r"] = (res["wrist_r"] as Vector3) + Vector3(mid_arc * 18.0, -mid_arc * 20.0, 0.0)
 					else:
-						# Estocada / golpe corto de empuñadura: latigazo recto con giro de pecho
 						res["chest"] = (res["chest"] as Vector3) + Vector3(-follow_u * 3.0, follow_u * 6.0, 0.0)
 				elif is_ground_pound:
-					# Descarga martillo vertical hacia abajo sobre el rival en la lona (levanta el codo en el arco antes de estrellar abajo)
 					res[sh_k] = (res[sh_k] as Vector3) + Vector3(mid_arc * 16.0, -sgn * mid_arc * 10.0, sgn * mid_arc * 14.0)
 					res[el_k] = (res[el_k] as Vector3) + Vector3(mid_arc * 18.0, 0.0, 0.0)
 					res["waist"] = (res["waist"] as Vector3) + Vector3(-follow_u * 6.0, sgn * follow_u * 4.0, 0.0)
 				elif is_spin_backfist:
-					# Revés Giratorio: latigazo centrífugo de cadera y hombro descargando el dorso del puño en arco amplio
 					res["pelvis"] = (res["pelvis"] as Vector3) + Vector3(0.0, -mid_arc * 68.0, 0.0)
 					res["waist"] = (res["waist"] as Vector3) + Vector3(-mid_arc * 6.0, -mid_arc * 44.0, -mid_arc * 10.0)
 					res["chest"] = (res["chest"] as Vector3) + Vector3(-mid_arc * 4.0, -mid_arc * 36.0, -mid_arc * 8.0)
 					res[sh_k] = (res[sh_k] as Vector3) + Vector3(mid_arc * 14.0, mid_arc * 24.0, -mid_arc * 30.0)
 					res[el_k] = (res[el_k] as Vector3) + Vector3(-mid_arc * 18.0, 0.0, 0.0)
 				elif is_superman:
-					# Superman Punch explosivo: impulso aéreo con patada trasera de contrapeso y disparo recto del brazo
 					res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, mid_arc * 0.14, -mid_arc * 0.10)
 					res["hip_r"] = (res["hip_r"] as Vector3) + Vector3(-mid_arc * 34.0, 0.0, 0.0)
 					res["knee_r"] = (res["knee_r"] as Vector3) + Vector3(-mid_arc * 26.0, 0.0, 0.0)
 					res["hip_l"] = (res["hip_l"] as Vector3) + Vector3(mid_arc * 18.0, 0.0, 0.0)
 					res["chest"] = (res["chest"] as Vector3) + Vector3(-mid_arc * 10.0, mid_arc * 12.0, 0.0)
 				elif is_hook:
-					# Gancho circular real: abre el codo por el exterior antes de cruzar en arco cerrado
-					res[sh_k] = (res[sh_k] as Vector3) + Vector3(-mid_arc * 6.0, -sgn * mid_arc * 18.0, sgn * mid_arc * 22.0)
-					res[el_k] = (res[el_k] as Vector3) + Vector3(mid_arc * 12.0, 0.0, 0.0)
+					# Cruzado / Gancho profesional: el codo se eleva paralelo al piso trazando un arco circular tenso de 90°
+					var is_body_h: bool = anim_s.contains("body")
+					res[sh_k] = (res[sh_k] as Vector3) + Vector3((-4.0 if is_body_h else 4.0) * mid_arc, -sgn * mid_arc * 18.0, sgn * mid_arc * (18.0 if is_body_h else 26.0))
+					res[el_k] = (res[el_k] as Vector3) + Vector3(mid_arc * 6.0, 0.0, 0.0)
 				elif is_upper:
-					# Uppercut / Gazelle KO ascendente: hunde hombro al arrancar y explota hacia arriba
-					res[sh_k] = (res[sh_k] as Vector3) + Vector3(-mid_arc * 18.0, sgn * mid_arc * 8.0, sgn * mid_arc * 8.0)
-					res[el_k] = (res[el_k] as Vector3) + Vector3(mid_arc * 16.0, 0.0, 0.0)
+					# Uppercut profesional: el hombro cae ligeramente antes de disparar verticalmente desde las piernas
+					res[sh_k] = (res[sh_k] as Vector3) + Vector3(-mid_arc * 20.0, sgn * mid_arc * 8.0, sgn * mid_arc * 6.0)
+					res[el_k] = (res[el_k] as Vector3) + Vector3(mid_arc * 12.0, 0.0, 0.0)
 					if anim_s.contains("gazelle"):
-						res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, mid_arc * 0.10, -mid_arc * 0.08)
+						res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, mid_arc * 0.11, -mid_arc * 0.09)
 				elif is_overhand:
-					# Overhand en parábola alta por encima de la guardia rival
-					res[sh_k] = (res[sh_k] as Vector3) + Vector3(mid_arc * 18.0, -sgn * mid_arc * 14.0, sgn * mid_arc * 24.0)
+					# Volea Overhand profesional: cabeza sale de la línea central y puño cae en parábola letal sobre la guardia
+					res[sh_k] = (res[sh_k] as Vector3) + Vector3(mid_arc * 22.0, -sgn * mid_arc * 12.0, sgn * mid_arc * 26.0)
 				else:
-					# Jab / Cross recto: latigazo limpio con ligera rotación de pecho + follow-through vivo
-					res["chest"] = (res["chest"] as Vector3) + Vector3(-follow_u * 2.5, sgn * follow_u * 4.5, 0.0)
+					# Recto (Jab / Cross): trayectoria láser con extensión de hombro protegiendo el mentón y remate de pecho
+					res["chest"] = (res["chest"] as Vector3) + Vector3(-follow_u * 3.2, sgn * follow_u * 6.5, 0.0)
 
-				# Si el golpe ya conectó con un cuerpo/guardia, el codo se comprime sutilmente en vez de atravesar el vacío
+				# Al conectar con carne/guardia: compresión física real de choque (el puño transmite masa sólida)
 				if _strike_connected_this_swing:
-					res[el_k] = (res[el_k] as Vector3) + Vector3(12.0 * _strike_contact_recoil, 0.0, 0.0)
+					res[el_k] = (res[el_k] as Vector3) + Vector3(14.0 * _strike_contact_recoil, 0.0, 0.0)
+					res["chest"] = (res["chest"] as Vector3) + Vector3(3.5 * _strike_contact_recoil, -sgn * 4.5 * _strike_contact_recoil, 0.0)
 				else:
-					# Sin contacto: leve extensión de follow-through natural en el último tramo (nunca congelado)
-					res[sh_k] = (res[sh_k] as Vector3) + Vector3(follow_u * 4.0, sgn * follow_u * 5.0, 0.0)
+					res[sh_k] = (res[sh_k] as Vector3) + Vector3(follow_u * 3.5, sgn * follow_u * 4.5, 0.0)
 
-				# Mano libre se recoge activamente protegiendo la mejilla durante el golpe (boxeo real)
-				res[off_sh_k] = (res[off_sh_k] as Vector3) + Vector3(mid_arc * 5.0, -sgn * mid_arc * 5.0, -sgn * mid_arc * 4.0)
+				# Mano que NO golpea pegada estrictamente a la mandíbula/sien (+Y mete brazo derecho, -Y mete izquierdo)
+				res[off_sh_k] = (res[off_sh_k] as Vector3) + Vector3(mid_arc * 6.0, -sgn * mid_arc * 8.0, sgn * mid_arc * 6.0)
 				res[off_el_k] = (res[off_el_k] as Vector3) + Vector3(mid_arc * 8.0, 0.0, 0.0)
 
-				# Si ataca cansado / sin estamina: brazos más pesados y caídos (golpe visiblemente más suave y sin chispa)
+				# Si ataca cansado / sin estamina: brazos más pesados y caídos
 				if punch_fat > 0.20:
 					var droop: float = (punch_fat - 0.20) / 0.80
 					res[sh_k] = (res[sh_k] as Vector3) + Vector3(-droop * 14.0, 0.0, 0.0)
@@ -2567,12 +2565,12 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 			return res
 
 		_:
-			# RECOVERY: en Raw KO o con poca estamina, la recuperación de brazos y cuerpo es visiblemente más pesada
+			# RECOVERY: retracción elástica disciplinada de boxeador (el puño vuelve rápido a la mejilla antes que la cadera)
 			var rec_fat: float = clampf((0.55 - _stamina_ratio) / 0.55, 0.0, 1.0)
-			var raw_lag: float = (0.16 if _active_attack_is_raw_ko else 0.0) + rec_fat * 0.16
-			var t_arm_ret: float = smoothstep(raw_lag, minf(0.98, 0.68 + raw_lag), t)
-			var t_torso_ret: float = smoothstep(0.10 + raw_lag * 0.5, 0.94, t)
-			var t_legs_ret: float = smoothstep(0.18, 1.0, t)
+			var raw_lag: float = (0.14 if _active_attack_is_raw_ko else 0.0) + rec_fat * 0.14
+			var t_arm_ret: float = smoothstep(raw_lag, minf(0.92, 0.54 + raw_lag), t)
+			var t_torso_ret: float = smoothstep(0.08 + raw_lag * 0.5, 0.86, t)
+			var t_legs_ret: float = smoothstep(0.14, 0.96, t)
 			var rec: Dictionary = _blend_poses(launch, return_base_pose, t_legs_ret)
 			for k: String in ["waist", "chest", "neck", "head", "clavicle_l", "clavicle_r"]:
 				rec[k] = (launch.get(k, Vector3.ZERO) as Vector3).lerp(return_base_pose.get(k, Vector3.ZERO) as Vector3, t_torso_ret)
@@ -3862,226 +3860,309 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["knee_r"] = Vector3(-18.0, 0.0, 0.0)
 			return p
 		&"boxing_jab_l", &"light_jab_l":
+			# JAB PROFESIONAL: cero telegrafía, paso explosivo al frente, hombro izquierdo sube cubriendo el mentón,
+			# brazo totalmente recto con pronación en sacacorchos y mano derecha pegada a la mandíbula.
 			if is_windup:
-				p["pelvis_pos"] = Vector3(0.0, 0.88, 0.02)
-				p["waist"] = Vector3(-6.0, -12.0, 2.0)
-				p["chest"] = Vector3(-8.0, -14.0, 4.0)
-				p["clavicle_l"] = Vector3(0.0, 6.0, -8.0)
-				p["shoulder_l"] = Vector3(58.0, 12.0, 12.0)
+				p["pelvis_pos"] = Vector3(0.0, 0.86, 0.01)
+				p["pelvis"] = Vector3(0.0, -26.0, 0.0)
+				p["waist"] = Vector3(-9.0, -10.0, 2.0)
+				p["chest"] = Vector3(-10.0, -12.0, 3.0)
+				p["clavicle_l"] = Vector3(3.0, 4.0, -10.0)
+				p["shoulder_l"] = Vector3(62.0, -10.0, 12.0)
 				p["elbow_l"] = Vector3(114.0, 0.0, 0.0)
+				p["clavicle_r"] = Vector3(2.0, 10.0, 6.0)
+				p["shoulder_r"] = Vector3(64.0, 24.0, -18.0)
+				p["elbow_r"] = Vector3(132.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.04, 0.87, -0.11)
-				p["pelvis"] = Vector3(0.0, -30.0, 0.0)
-				p["waist"] = Vector3(-8.0, -14.0, -4.0)
-				p["chest"] = Vector3(-10.0, -18.0, -6.0)
-				p["neck"] = Vector3(4.0, 24.0, 4.0)
-				p["head"] = Vector3(6.0, 28.0, 4.0)
-				p["clavicle_l"] = Vector3(0.0, -26.0, -14.0)
-				p["shoulder_l"] = Vector3(92.0, -4.0, 8.0)
-				p["elbow_l"] = Vector3(4.0, 0.0, 0.0)
-				p["wrist_l"] = Vector3(0.0, -82.0, 0.0) # Pronación real del puño en el impacto
-				p["shoulder_r"] = Vector3(64.0, -22.0, -22.0)
-				p["elbow_r"] = Vector3(126.0, 0.0, 0.0)
-				p["hip_l"] = Vector3(32.0, 8.0, -6.0)
-				p["knee_l"] = Vector3(-34.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.045, 0.845, -0.17)
+				p["pelvis"] = Vector3(0.0, -34.0, -3.0)
+				p["waist"] = Vector3(-10.0, -18.0, -5.0)
+				p["chest"] = Vector3(-12.0, -24.0, -7.0)
+				p["neck"] = Vector3(2.0, 34.0, 5.0)
+				p["head"] = Vector3(-2.0, 38.0, 5.0) # Mentón clavado detrás del hombro izquierdo
+				p["clavicle_l"] = Vector3(4.0, -30.0, -14.0)
+				p["shoulder_l"] = Vector3(95.0, -6.0, 4.0)
+				p["elbow_l"] = Vector3(2.0, 0.0, 0.0)
+				p["wrist_l"] = Vector3(6.0, -94.0, 0.0) # Pronación en sacacorchos al impacto
+				p["clavicle_r"] = Vector3(2.0, 14.0, 6.0)
+				p["shoulder_r"] = Vector3(66.0, 26.0, -18.0) # Mano derecha pegada a la sien/mandíbula
+				p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(36.0, 8.0, -6.0)
+				p["knee_l"] = Vector3(-38.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(4.0, 0.0, 0.0)
-				p["hip_r"] = Vector3(-22.0, -8.0, 8.0)
-				p["ankle_r"] = Vector3(38.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(-26.0, -6.0, 8.0)
+				p["knee_r"] = Vector3(-16.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(44.0, 0.0, 0.0)
 			return p
 
 		&"boxing_cross_r", &"boxing_counter_pull_cross_r", &"boxing_counter_step_in_cross_r", &"light_cross_r":
+			# RECTO DERECHO (POWER CROSS): pivote explosivo de talón trasero ("aplastar el cigarrillo"),
+			# transferencia total de cadera y hombros (~90°), hombro derecho cubre el mentón y puño gira en sacacorchos.
 			if is_windup:
-				p["pelvis_pos"] = Vector3(0.09, 0.85, 0.04)
-				p["pelvis"] = Vector3(0.0, -38.0, -5.0)
-				p["waist"] = Vector3(-11.0, -18.0, -14.0)
-				p["chest"] = Vector3(-10.0, -20.0, -13.0)
-				p["clavicle_r"] = Vector3(0.0, -16.0, 10.0)
-				p["shoulder_r"] = Vector3(32.0, -24.0, -18.0)
-				p["elbow_r"] = Vector3(122.0, 0.0, 0.0)
-			else:
-				p["pelvis_pos"] = Vector3(-0.09, 0.84, -0.15)
-				p["pelvis"] = Vector3(0.0, 28.0, 5.0)
-				p["waist"] = Vector3(-14.0, 24.0, 13.0)
-				p["chest"] = Vector3(-14.0, 28.0, 14.0)
-				p["neck"] = Vector3(8.0, -30.0, -8.0)
-				p["head"] = Vector3(10.0, -30.0, -8.0)
-				p["clavicle_r"] = Vector3(0.0, 30.0, 14.0)
-				p["shoulder_r"] = Vector3(95.0, 6.0, -8.0)
-				p["elbow_r"] = Vector3(4.0, 0.0, 0.0)
-				p["wrist_r"] = Vector3(0.0, 85.0, 0.0) # Pronación del Cross
-				p["shoulder_l"] = Vector3(60.0, 22.0, 22.0)
+				p["pelvis_pos"] = Vector3(0.085, 0.835, 0.035)
+				p["pelvis"] = Vector3(0.0, -42.0, -5.0)
+				p["waist"] = Vector3(-12.0, -20.0, -14.0)
+				p["chest"] = Vector3(-11.0, -24.0, -13.0)
+				p["neck"] = Vector3(4.0, 38.0, 6.0)
+				p["head"] = Vector3(2.0, 42.0, 6.0)
+				p["clavicle_r"] = Vector3(2.0, -18.0, 10.0)
+				p["shoulder_r"] = Vector3(42.0, 16.0, -16.0)
+				p["elbow_r"] = Vector3(126.0, 0.0, 0.0)
+				p["clavicle_l"] = Vector3(2.0, -12.0, -8.0)
+				p["shoulder_l"] = Vector3(64.0, -18.0, 16.0)
 				p["elbow_l"] = Vector3(126.0, 0.0, 0.0)
-				p["hip_l"] = Vector3(38.0, 6.0, -6.0)
-				p["knee_l"] = Vector3(-44.0, 0.0, 0.0)
+			else:
+				p["pelvis_pos"] = Vector3(-0.095, 0.815, -0.20)
+				p["pelvis"] = Vector3(0.0, 36.0, 6.0)
+				p["waist"] = Vector3(-14.0, 26.0, 14.0)
+				p["chest"] = Vector3(-15.0, 32.0, 15.0)
+				p["neck"] = Vector3(4.0, -40.0, -8.0)
+				p["head"] = Vector3(-2.0, -46.0, -8.0) # Mirada fija al blanco con mentón cubierto
+				p["clavicle_r"] = Vector3(5.0, 34.0, 14.0)
+				p["shoulder_r"] = Vector3(96.0, 8.0, -5.0)
+				p["elbow_r"] = Vector3(2.0, 0.0, 0.0)
+				p["wrist_r"] = Vector3(6.0, 96.0, 0.0) # Pronación total en impacto
+				p["clavicle_l"] = Vector3(0.0, 16.0, -8.0) # Hombro izq. tira atrás creando torque real
+				p["shoulder_l"] = Vector3(62.0, -24.0, 18.0) # Puño izq. pegado a la mandíbula
+				p["elbow_l"] = Vector3(134.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(42.0, 6.0, -6.0)
+				p["knee_l"] = Vector3(-46.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(4.0, 0.0, 0.0)
-				p["hip_r"] = Vector3(-28.0, 24.0, 6.0)
+				p["hip_r"] = Vector3(-32.0, 32.0, 8.0) # Pivote interno real de pierna trasera
 				p["knee_r"] = Vector3(-22.0, 0.0, 0.0)
-				p["ankle_r"] = Vector3(46.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(56.0, 0.0, 0.0) # Talón trasero elevado sobre la bola del pie
 			return p
 
 		&"boxing_hook_l", &"boxing_counter_check_hook_l", &"counter_hook_l":
+			# CRUZADO IZQUIERDO (LEAD HOOK): pivote explosivo del pie adelantado, codo elevado horizontal a 90°
+			# formando una barra sólida con el antebrazo, látigo de cadera de ~100° y mano derecha pegada a la sien.
 			if is_windup:
-				p["pelvis_pos"] = Vector3(-0.10, 0.84, 0.02)
-				p["pelvis"] = Vector3(0.0, 18.0, 5.0)
-				p["waist"] = Vector3(-11.0, 18.0, 15.0)
-				p["chest"] = Vector3(-10.0, 18.0, 14.0)
-				p["shoulder_l"] = Vector3(68.0, 32.0, -54.0)
-				p["elbow_l"] = Vector3(88.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.09, 0.825, 0.01)
+				p["pelvis"] = Vector3(0.0, 22.0, 6.0)
+				p["waist"] = Vector3(-12.0, 20.0, 15.0)
+				p["chest"] = Vector3(-11.0, 22.0, 14.0)
+				p["neck"] = Vector3(4.0, -28.0, -6.0)
+				p["head"] = Vector3(2.0, -32.0, -6.0)
+				p["clavicle_l"] = Vector3(2.0, 14.0, -8.0)
+				p["shoulder_l"] = Vector3(82.0, 24.0, -66.0)
+				p["elbow_l"] = Vector3(90.0, 0.0, 0.0)
+				p["shoulder_r"] = Vector3(66.0, 26.0, -18.0)
+				p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(0.09, 0.85, -0.09)
-				p["pelvis"] = Vector3(0.0, -40.0, -5.0)
-				p["waist"] = Vector3(-12.0, -26.0, -13.0)
-				p["chest"] = Vector3(-12.0, -30.0, -14.0)
-				p["neck"] = Vector3(6.0, 38.0, 8.0)
-				p["head"] = Vector3(8.0, 40.0, 8.0)
-				p["clavicle_l"] = Vector3(0.0, -22.0, -10.0)
-				p["shoulder_l"] = Vector3(88.0, -46.0, -26.0)
-				p["elbow_l"] = Vector3(84.0, 0.0, 0.0)
-				p["wrist_l"] = Vector3(0.0, -35.0, 0.0)
-				p["shoulder_r"] = Vector3(64.0, -22.0, -22.0)
-				p["elbow_r"] = Vector3(126.0, 0.0, 0.0)
-				p["hip_l"] = Vector3(28.0, -22.0, -6.0)
+				p["pelvis_pos"] = Vector3(0.095, 0.835, -0.11)
+				p["pelvis"] = Vector3(0.0, -44.0, -6.0)
+				p["waist"] = Vector3(-12.0, -28.0, -14.0)
+				p["chest"] = Vector3(-12.0, -32.0, -15.0)
+				p["neck"] = Vector3(4.0, 44.0, 8.0)
+				p["head"] = Vector3(2.0, 48.0, 8.0)
+				p["clavicle_l"] = Vector3(4.0, -26.0, -10.0)
+				p["shoulder_l"] = Vector3(90.0, -54.0, -38.0) # Arco horizontal compacto atravesando la mandíbula
+				p["elbow_l"] = Vector3(90.0, 0.0, 0.0) # Codo bloqueado a 90° reales
+				p["wrist_l"] = Vector3(4.0, -45.0, 0.0)
+				p["clavicle_r"] = Vector3(2.0, 12.0, 8.0)
+				p["shoulder_r"] = Vector3(66.0, 26.0, -18.0) # Guardia derecha pegada a la mejilla
+				p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(30.0, -30.0, -8.0) # Pivote explosivo de pie delantero
 				p["knee_l"] = Vector3(-38.0, 0.0, 0.0)
-				p["ankle_l"] = Vector3(8.0, 0.0, 0.0)
+				p["ankle_l"] = Vector3(18.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(-16.0, -10.0, 10.0)
+				p["knee_r"] = Vector3(-28.0, 0.0, 0.0)
+			return p
+
+		&"boxing_hook_r":
+			# CRUZADO DERECHO (REAR HOOK A LA MANDÍBULA): pivote explosivo de talón trasero, giro total de cadera/torso,
+			# codo derecho elevado paralelo al suelo a 90° barriendo la mandíbula y mano izquierda pegada a la sien.
+			if is_windup:
+				p["pelvis_pos"] = Vector3(0.09, 0.825, 0.025)
+				p["pelvis"] = Vector3(0.0, -40.0, -6.0)
+				p["waist"] = Vector3(-12.0, -20.0, -15.0)
+				p["chest"] = Vector3(-11.0, -22.0, -14.0)
+				p["neck"] = Vector3(4.0, 34.0, 6.0)
+				p["head"] = Vector3(2.0, 38.0, 6.0)
+				p["clavicle_r"] = Vector3(2.0, -14.0, 8.0)
+				p["shoulder_r"] = Vector3(80.0, -24.0, 66.0)
+				p["elbow_r"] = Vector3(90.0, 0.0, 0.0)
+				p["shoulder_l"] = Vector3(66.0, -24.0, 18.0)
+				p["elbow_l"] = Vector3(134.0, 0.0, 0.0)
+			else:
+				p["pelvis_pos"] = Vector3(-0.095, 0.830, -0.13)
+				p["pelvis"] = Vector3(0.0, 40.0, 6.0)
+				p["waist"] = Vector3(-12.0, 28.0, 14.0)
+				p["chest"] = Vector3(-12.0, 32.0, 15.0)
+				p["neck"] = Vector3(4.0, -44.0, -8.0)
+				p["head"] = Vector3(2.0, -48.0, -8.0)
+				p["clavicle_r"] = Vector3(4.0, 28.0, 10.0)
+				p["shoulder_r"] = Vector3(90.0, 54.0, 38.0)
+				p["elbow_r"] = Vector3(90.0, 0.0, 0.0)
+				p["wrist_r"] = Vector3(4.0, 45.0, 0.0)
+				p["clavicle_l"] = Vector3(2.0, -12.0, -8.0)
+				p["shoulder_l"] = Vector3(66.0, -26.0, 18.0)
+				p["elbow_l"] = Vector3(134.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(36.0, 8.0, -6.0)
+				p["knee_l"] = Vector3(-42.0, 0.0, 0.0)
+				p["ankle_l"] = Vector3(6.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(-28.0, 32.0, 8.0)
+				p["knee_r"] = Vector3(-20.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(54.0, 0.0, 0.0)
 			return p
 
 		&"boxing_body_hook_r":
 			if is_windup:
-				p["pelvis_pos"] = Vector3(0.08, 0.77, 0.02)
-				p["pelvis"] = Vector3(0.0, -34.0, 0.0)
-				p["waist"] = Vector3(-12.0, -14.0, -12.0)
-				p["chest"] = Vector3(-10.0, -14.0, -10.0)
-				p["shoulder_r"] = Vector3(30.0, -26.0, 38.0)
-				p["elbow_r"] = Vector3(92.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(0.08, 0.74, 0.02)
+				p["pelvis"] = Vector3(0.0, -36.0, 0.0)
+				p["waist"] = Vector3(-14.0, -16.0, -14.0)
+				p["chest"] = Vector3(-12.0, -16.0, -12.0)
+				p["shoulder_r"] = Vector3(34.0, -22.0, 40.0)
+				p["elbow_r"] = Vector3(94.0, 0.0, 0.0)
+				p["shoulder_l"] = Vector3(66.0, -24.0, 18.0)
+				p["elbow_l"] = Vector3(132.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.04, 0.79, -0.12)
-				p["pelvis"] = Vector3(0.0, 28.0, 0.0)
-				p["waist"] = Vector3(-14.0, 22.0, 8.0)
-				p["chest"] = Vector3(-12.0, 22.0, 8.0)
-				p["neck"] = Vector3(8.0, -30.0, -4.0)
-				p["head"] = Vector3(8.0, -32.0, -4.0)
-				p["shoulder_r"] = Vector3(64.0, 38.0, 14.0)
-				p["elbow_r"] = Vector3(84.0, 0.0, 0.0)
-				p["shoulder_l"] = Vector3(66.0, 22.0, 22.0)
-				p["elbow_l"] = Vector3(124.0, 0.0, 0.0)
-				p["hip_l"] = Vector3(46.0, 8.0, -8.0)
-				p["knee_l"] = Vector3(-58.0, 0.0, 0.0)
-				p["ankle_l"] = Vector3(12.0, 0.0, 0.0)
-			return p
-
-		&"boxing_body_hook_l", &"light_body_hook_l":
-			if is_windup:
-				p["pelvis_pos"] = Vector3(-0.08, 0.75, 0.02)
-				p["pelvis"] = Vector3(0.0, 14.0, 0.0)
-				p["waist"] = Vector3(-12.0, 14.0, 14.0)
-				p["chest"] = Vector3(-10.0, 14.0, 12.0)
-				p["shoulder_l"] = Vector3(22.0, 20.0, -36.0)
-				p["elbow_l"] = Vector3(96.0, 0.0, 0.0)
-			else:
-				p["pelvis_pos"] = Vector3(0.04, 0.81, -0.12)
-				p["pelvis"] = Vector3(0.0, -34.0, 0.0)
-				p["waist"] = Vector3(-12.0, -22.0, -8.0)
-				p["chest"] = Vector3(-12.0, -24.0, -8.0)
-				p["neck"] = Vector3(8.0, 34.0, 4.0)
-				p["head"] = Vector3(8.0, 34.0, 4.0)
-				p["shoulder_l"] = Vector3(68.0, -36.0, -14.0)
-				p["elbow_l"] = Vector3(88.0, 0.0, 0.0)
-				p["shoulder_r"] = Vector3(66.0, -22.0, -22.0)
-				p["elbow_r"] = Vector3(126.0, 0.0, 0.0)
-				p["hip_l"] = Vector3(44.0, -12.0, -8.0)
-				p["knee_l"] = Vector3(-52.0, 0.0, 0.0)
-				p["ankle_l"] = Vector3(8.0, 0.0, 0.0)
-			return p
-
-		&"boxing_overhand_r", &"heavy_haymaker_r":
-			if is_windup:
-				p["pelvis_pos"] = Vector3(0.08, 0.80, 0.06)
-				p["pelvis"] = Vector3(0.0, -44.0, 0.0)
-				p["waist"] = Vector3(-6.0, -20.0, -12.0)
-				p["chest"] = Vector3(-4.0, -22.0, -12.0)
-				p["clavicle_r"] = Vector3(0.0, -16.0, 12.0)
-				p["shoulder_r"] = Vector3(20.0, -34.0, 56.0)
-				p["elbow_r"] = Vector3(72.0, 0.0, 0.0)
-			else:
-				p["pelvis_pos"] = Vector3(-0.10, 0.81, -0.18)
-				p["pelvis"] = Vector3(0.0, 36.0, 0.0)
-				p["waist"] = Vector3(-16.0, 26.0, 14.0)
-				p["chest"] = Vector3(-18.0, 26.0, 14.0)
-				p["neck"] = Vector3(10.0, -36.0, -8.0)
-				p["head"] = Vector3(12.0, -38.0, -8.0)
-				p["clavicle_r"] = Vector3(0.0, 28.0, 14.0)
-				p["shoulder_r"] = Vector3(114.0, 28.0, 18.0)
-				p["elbow_r"] = Vector3(22.0, 0.0, 0.0)
-				p["wrist_r"] = Vector3(0.0, 95.0, 0.0)
-				p["shoulder_l"] = Vector3(54.0, 20.0, 24.0)
-				p["elbow_l"] = Vector3(126.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.06, 0.77, -0.15)
+				p["pelvis"] = Vector3(0.0, 34.0, 4.0)
+				p["waist"] = Vector3(-15.0, 26.0, 10.0)
+				p["chest"] = Vector3(-13.0, 26.0, 10.0)
+				p["neck"] = Vector3(6.0, -38.0, -5.0)
+				p["head"] = Vector3(4.0, -40.0, -5.0)
+				p["clavicle_r"] = Vector3(4.0, 24.0, 8.0)
+				p["shoulder_r"] = Vector3(68.0, 46.0, 16.0)
+				p["elbow_r"] = Vector3(88.0, 0.0, 0.0)
+				p["wrist_r"] = Vector3(4.0, 32.0, 0.0)
+				p["shoulder_l"] = Vector3(66.0, -24.0, 18.0)
+				p["elbow_l"] = Vector3(132.0, 0.0, 0.0)
 				p["hip_l"] = Vector3(48.0, 8.0, -8.0)
-				p["knee_l"] = Vector3(-56.0, 0.0, 0.0)
-				p["ankle_l"] = Vector3(8.0, 0.0, 0.0)
-				p["hip_r"] = Vector3(-34.0, 24.0, 8.0)
+				p["knee_l"] = Vector3(-60.0, 0.0, 0.0)
+				p["ankle_l"] = Vector3(12.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(-24.0, 28.0, 8.0)
 				p["ankle_r"] = Vector3(48.0, 0.0, 0.0)
 			return p
 
-		&"boxing_uppercut_r", &"boxing_counter_uppercut_r", &"counter_uppercut_r":
+		&"boxing_body_hook_l", &"light_body_hook_l":
+			# GANCHO AL HÍGADO (LIVER SHOT): cambio de nivel profundo entrando en 45° ascendente bajo el codo rival
 			if is_windup:
-				p["pelvis_pos"] = Vector3(0.06, 0.68, 0.04)
-				p["pelvis"] = Vector3(0.0, -30.0, 0.0)
-				p["waist"] = Vector3(-16.0, -14.0, -12.0)
-				p["chest"] = Vector3(-14.0, -14.0, -10.0)
-				p["shoulder_r"] = Vector3(-16.0, -12.0, 12.0)
-				p["elbow_r"] = Vector3(90.0, 0.0, 0.0)
-				p["hip_l"] = Vector3(58.0, 10.0, -10.0)
-				p["knee_l"] = Vector3(-80.0, 0.0, 0.0)
-				p["ankle_l"] = Vector3(22.0, 0.0, 0.0)
-				p["hip_r"] = Vector3(38.0, -10.0, 10.0)
-				p["knee_r"] = Vector3(-72.0, 0.0, 0.0)
-				p["ankle_r"] = Vector3(34.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.085, 0.72, 0.015)
+				p["pelvis"] = Vector3(0.0, 18.0, 4.0)
+				p["waist"] = Vector3(-14.0, 16.0, 16.0)
+				p["chest"] = Vector3(-12.0, 16.0, 14.0)
+				p["shoulder_l"] = Vector3(26.0, 20.0, -40.0)
+				p["elbow_l"] = Vector3(96.0, 0.0, 0.0)
+				p["shoulder_r"] = Vector3(66.0, 26.0, -18.0)
+				p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.04, 0.96, -0.14)
-				p["pelvis"] = Vector3(0.0, 22.0, 0.0)
-				p["waist"] = Vector3(6.0, 16.0, 8.0)
-				p["chest"] = Vector3(8.0, 18.0, 8.0)
-				p["neck"] = Vector3(-4.0, -24.0, -4.0)
-				p["head"] = Vector3(-6.0, -26.0, -4.0)
-				p["clavicle_r"] = Vector3(0.0, 22.0, 14.0)
-				p["shoulder_r"] = Vector3(118.0, 10.0, -14.0)
+				p["pelvis_pos"] = Vector3(0.055, 0.79, -0.15)
+				p["pelvis"] = Vector3(0.0, -40.0, -4.0)
+				p["waist"] = Vector3(-12.0, -26.0, -10.0)
+				p["chest"] = Vector3(-12.0, -28.0, -10.0)
+				p["neck"] = Vector3(6.0, 40.0, 5.0)
+				p["head"] = Vector3(4.0, 42.0, 5.0)
+				p["clavicle_l"] = Vector3(4.0, -24.0, -8.0)
+				p["shoulder_l"] = Vector3(72.0, -44.0, -18.0)
+				p["elbow_l"] = Vector3(90.0, 0.0, 0.0)
+				p["wrist_l"] = Vector3(4.0, -32.0, 0.0)
+				p["shoulder_r"] = Vector3(66.0, 26.0, -18.0)
+				p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(46.0, -18.0, -8.0)
+				p["knee_l"] = Vector3(-54.0, 0.0, 0.0)
+				p["ankle_l"] = Vector3(12.0, 0.0, 0.0)
+			return p
+
+		&"boxing_overhand_r", &"heavy_haymaker_r":
+			# VOLEA OVERHAND PROFESIONAL: cabeza sale de la línea central a la izquierda para esquivar jabs mientras el puño cae en arco mortal
+			if is_windup:
+				p["pelvis_pos"] = Vector3(0.08, 0.78, 0.06)
+				p["pelvis"] = Vector3(0.0, -46.0, -4.0)
+				p["waist"] = Vector3(-8.0, -22.0, -14.0)
+				p["chest"] = Vector3(-6.0, -24.0, -14.0)
+				p["clavicle_r"] = Vector3(2.0, -18.0, 12.0)
+				p["shoulder_r"] = Vector3(24.0, -32.0, 58.0)
 				p["elbow_r"] = Vector3(74.0, 0.0, 0.0)
-				p["wrist_r"] = Vector3(0.0, -75.0, 0.0) # Supinación en Uppercut (palma hacia el rostro)
-				p["shoulder_l"] = Vector3(58.0, 22.0, 22.0)
-				p["elbow_l"] = Vector3(124.0, 0.0, 0.0)
+				p["shoulder_l"] = Vector3(62.0, -24.0, 18.0)
+				p["elbow_l"] = Vector3(132.0, 0.0, 0.0)
+			else:
+				p["pelvis_pos"] = Vector3(-0.14, 0.79, -0.21)
+				p["pelvis"] = Vector3(0.0, 42.0, 6.0)
+				p["waist"] = Vector3(-18.0, 30.0, 18.0)
+				p["chest"] = Vector3(-18.0, 30.0, 18.0)
+				p["neck"] = Vector3(8.0, -42.0, -10.0)
+				p["head"] = Vector3(6.0, -46.0, -10.0)
+				p["clavicle_r"] = Vector3(6.0, 32.0, 14.0)
+				p["shoulder_r"] = Vector3(114.0, 34.0, 22.0)
+				p["elbow_r"] = Vector3(24.0, 0.0, 0.0)
+				p["wrist_r"] = Vector3(8.0, 96.0, 0.0)
+				p["clavicle_l"] = Vector3(0.0, 16.0, -8.0)
+				p["shoulder_l"] = Vector3(58.0, -24.0, 20.0)
+				p["elbow_l"] = Vector3(134.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(50.0, 8.0, -8.0)
+				p["knee_l"] = Vector3(-58.0, 0.0, 0.0)
+				p["ankle_l"] = Vector3(8.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(-36.0, 32.0, 8.0)
+				p["ankle_r"] = Vector3(56.0, 0.0, 0.0)
+			return p
+
+		&"boxing_uppercut_r", &"boxing_counter_uppercut_r", &"counter_uppercut_r":
+			# UPPERCUT DERECHO: resorte explosivo desde las piernas + giro de cadera, codo compacto a 80° y supinación letal
+			if is_windup:
+				p["pelvis_pos"] = Vector3(0.07, 0.66, 0.04)
+				p["pelvis"] = Vector3(0.0, -34.0, -4.0)
+				p["waist"] = Vector3(-18.0, -16.0, -14.0)
+				p["chest"] = Vector3(-16.0, -16.0, -12.0)
+				p["shoulder_r"] = Vector3(-18.0, 8.0, 10.0)
+				p["elbow_r"] = Vector3(92.0, 0.0, 0.0)
+				p["shoulder_l"] = Vector3(64.0, -24.0, 18.0)
+				p["elbow_l"] = Vector3(132.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(60.0, 10.0, -10.0)
+				p["knee_l"] = Vector3(-82.0, 0.0, 0.0)
+				p["ankle_l"] = Vector3(22.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(40.0, -10.0, 10.0)
+				p["knee_r"] = Vector3(-74.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(36.0, 0.0, 0.0)
+			else:
+				p["pelvis_pos"] = Vector3(-0.05, 0.97, -0.16)
+				p["pelvis"] = Vector3(0.0, 28.0, 4.0)
+				p["waist"] = Vector3(8.0, 20.0, 10.0)
+				p["chest"] = Vector3(10.0, 22.0, 10.0)
+				p["neck"] = Vector3(-4.0, -30.0, -5.0)
+				p["head"] = Vector3(-6.0, -34.0, -5.0)
+				p["clavicle_r"] = Vector3(6.0, 26.0, 14.0)
+				p["shoulder_r"] = Vector3(122.0, 14.0, -12.0)
+				p["elbow_r"] = Vector3(78.0, 0.0, 0.0)
+				p["wrist_r"] = Vector3(0.0, -84.0, 0.0) # Supinación completa (palma mirando al rostro)
+				p["shoulder_l"] = Vector3(64.0, -26.0, 18.0)
+				p["elbow_l"] = Vector3(134.0, 0.0, 0.0)
 				p["hip_l"] = Vector3(14.0, 6.0, -6.0)
 				p["knee_l"] = Vector3(-10.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(-4.0, 0.0, 0.0)
-				p["hip_r"] = Vector3(-18.0, 14.0, 6.0)
+				p["hip_r"] = Vector3(-20.0, 22.0, 6.0)
 				p["knee_r"] = Vector3(-8.0, 0.0, 0.0)
-				p["ankle_r"] = Vector3(26.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(36.0, 0.0, 0.0)
 			return p
 
 		&"boxing_uppercut_l":
 			if is_windup:
-				p["pelvis_pos"] = Vector3(-0.06, 0.69, 0.03)
-				p["pelvis"] = Vector3(0.0, 14.0, 0.0)
-				p["waist"] = Vector3(-14.0, 12.0, 12.0)
-				p["chest"] = Vector3(-14.0, 12.0, 10.0)
-				p["shoulder_l"] = Vector3(-14.0, 12.0, -12.0)
-				p["elbow_l"] = Vector3(90.0, 0.0, 0.0)
-				p["hip_l"] = Vector3(54.0, 10.0, -10.0)
-				p["knee_l"] = Vector3(-76.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.07, 0.67, 0.03)
+				p["pelvis"] = Vector3(0.0, 18.0, 4.0)
+				p["waist"] = Vector3(-16.0, 14.0, 14.0)
+				p["chest"] = Vector3(-16.0, 14.0, 12.0)
+				p["shoulder_l"] = Vector3(-16.0, -8.0, -10.0)
+				p["elbow_l"] = Vector3(92.0, 0.0, 0.0)
+				p["shoulder_r"] = Vector3(64.0, 26.0, -18.0)
+				p["elbow_r"] = Vector3(132.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(56.0, 10.0, -10.0)
+				p["knee_l"] = Vector3(-78.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(22.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(0.04, 0.96, -0.14)
-				p["pelvis"] = Vector3(0.0, -24.0, 0.0)
-				p["waist"] = Vector3(6.0, -18.0, -8.0)
-				p["chest"] = Vector3(8.0, -20.0, -8.0)
-				p["neck"] = Vector3(-4.0, 26.0, 4.0)
-				p["head"] = Vector3(-6.0, 28.0, 4.0)
-				p["clavicle_l"] = Vector3(0.0, -20.0, -14.0)
-				p["shoulder_l"] = Vector3(118.0, -10.0, 14.0)
-				p["elbow_l"] = Vector3(74.0, 0.0, 0.0)
-				p["wrist_l"] = Vector3(0.0, 75.0, 0.0)
-				p["shoulder_r"] = Vector3(60.0, -22.0, -22.0)
-				p["elbow_r"] = Vector3(126.0, 0.0, 0.0)
-				p["hip_l"] = Vector3(14.0, 6.0, -6.0)
+				p["pelvis_pos"] = Vector3(0.05, 0.97, -0.16)
+				p["pelvis"] = Vector3(0.0, -30.0, -4.0)
+				p["waist"] = Vector3(8.0, -22.0, -10.0)
+				p["chest"] = Vector3(10.0, -24.0, -10.0)
+				p["neck"] = Vector3(-4.0, 32.0, 5.0)
+				p["head"] = Vector3(-6.0, 36.0, 5.0)
+				p["clavicle_l"] = Vector3(6.0, -24.0, -14.0)
+				p["shoulder_l"] = Vector3(122.0, -14.0, 12.0)
+				p["elbow_l"] = Vector3(78.0, 0.0, 0.0)
+				p["wrist_l"] = Vector3(0.0, 84.0, 0.0)
+				p["shoulder_r"] = Vector3(66.0, 26.0, -18.0)
+				p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
+				p["hip_l"] = Vector3(14.0, -10.0, -6.0)
 				p["knee_l"] = Vector3(-10.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(-4.0, 0.0, 0.0)
 			return p
@@ -4631,13 +4712,19 @@ func _inject_punch_snap_impulse(attack_data: AttackData) -> void:
 	var is_right: bool = attack_data.hitbox_socket == &"hand_r" or attack_data.hitbox_socket == &"weapon_socket"
 	var limb_part: CombatEnums.BodyPart = CombatEnums.BodyPart.RIGHT_ARM if is_right else CombatEnums.BodyPart.LEFT_ARM
 	var limb_power: float = lerpf(0.45, 1.0, clampf(float(_part_integrity.get(limb_part, 1.0)) / 0.72, 0.0, 1.0))
-	var snap: float = (8.2 if attack_data.attack_type == CombatEnums.AttackType.HEAVY else 5.2) * limb_power
+	var snap: float = (9.6 if attack_data.attack_type == CombatEnums.AttackType.HEAVY else 6.8) * limb_power
 	var yaw_sign: float = 1.0 if is_right else -1.0
-	# Cadena cinética completa real: cadera -> cintura -> pecho -> clavícula -> hombro -> codo -> pronación
-	_add_joint_impulse(&"pelvis", Vector3(0.0, yaw_sign * snap * 0.48, yaw_sign * snap * 0.14))
-	_add_joint_impulse(&"waist", Vector3(-snap * 0.18, yaw_sign * snap * 0.72, yaw_sign * snap * 0.22))
-	_add_joint_impulse(&"chest", Vector3(-snap * 0.24, yaw_sign * snap * 0.95, yaw_sign * snap * 0.24))
-	_add_joint_impulse(&"clavicle_r" if is_right else &"clavicle_l", Vector3(0.0, yaw_sign * snap * 0.85, 0.0))
+	var anim_lo: String = String(attack_data.animation_state).to_lower()
+	var is_hook_snap: bool = anim_lo.contains("hook")
+	# Cadena cinética completa real: cadera -> cintura -> pecho -> clavícula -> hombro -> latigazo de codo -> pronación
+	_add_joint_impulse(&"pelvis", Vector3(0.0, yaw_sign * snap * (0.92 if is_hook_snap else 0.68), yaw_sign * snap * 0.18))
+	_add_joint_impulse(&"waist", Vector3(-snap * 0.22, yaw_sign * snap * (1.05 if is_hook_snap else 0.88), yaw_sign * snap * 0.28))
+	_add_joint_impulse(&"chest", Vector3(-snap * 0.28, yaw_sign * snap * (1.20 if is_hook_snap else 1.08), yaw_sign * snap * 0.30))
+	_add_joint_impulse(&"clavicle_r" if is_right else &"clavicle_l", Vector3(0.0, yaw_sign * snap * 1.05, 0.0))
+	_add_joint_impulse(&"shoulder_r" if is_right else &"shoulder_l", Vector3(snap * (0.55 if is_hook_snap else 1.15), yaw_sign * snap * (1.25 if is_hook_snap else 0.45), 0.0))
+	if not is_hook_snap and not anim_lo.contains("uppercut"):
+		_add_joint_impulse(&"elbow_r" if is_right else &"elbow_l", Vector3(-snap * 1.35, 0.0, 0.0))
+	_pelvis_pos_vel += Vector3(-yaw_sign * 0.14, -0.10, -0.34) * limb_power
 	_add_joint_impulse(&"shoulder_r" if is_right else &"shoulder_l", Vector3(snap * 1.05, 0.0, 0.0))
 	_add_joint_impulse(&"elbow_r" if is_right else &"elbow_l", Vector3(-snap * 0.85, 0.0, 0.0))
 	_add_joint_impulse(&"wrist_r" if is_right else &"wrist_l", Vector3(0.0, yaw_sign * snap * 0.9, 0.0))
@@ -4718,7 +4805,9 @@ func _integrate_spring_physics(target_pose: Dictionary, dt: float) -> void:
 	if _combat_state == CombatEnums.CombatState.VAULTING or is_parkour_airborne():
 		stiffness_scale = 1.75
 	elif _combat_state == CombatEnums.CombatState.ACTIVE or _combat_state == CombatEnums.CombatState.COUNTERING:
-		stiffness_scale = 1.24
+		stiffness_scale = 1.68
+	elif _combat_state == CombatEnums.CombatState.STARTUP:
+		stiffness_scale = 1.40
 	elif _combat_state == CombatEnums.CombatState.DODGING:
 		stiffness_scale = 1.15
 	elif _combat_state == CombatEnums.CombatState.DEAD:

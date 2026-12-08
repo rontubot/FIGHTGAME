@@ -1622,16 +1622,15 @@ func bind_situational_detector(detector: SituationalCombatDetector) -> void:
 
 
 func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: AttackData, aimed_height: int = -1) -> AttackData:
-	# 0. DETECCIÓN EXPERIMENTAL AUTOMÁTICA DE RIVAL EN EL SUELO / ARRODILLADO / SENTADO / AGACHADO:
-	# Si el objetivo está en la lona o su cabeza está baja, el personaje adapta automáticamente el golpe hacia abajo
-	# (Ground-and-Pound encima, Pisotón, Patada rasante, Uppercut bajo, Rodillazo o Gancho picado).
+	# 0. DETECCIÓN DE RIVAL CAÍDO EN LA LONA:
+	# Si el rival está tendido en el suelo, adapta el golpe al piso; si está de pie/encorvado, respeta estrictamente la mira (arriba = puños)
 	if target != null and is_instance_valid(target):
-		var grounded_atk: AttackData = _try_resolve_low_or_grounded_attack(is_heavy, target)
+		var grounded_atk: AttackData = _try_resolve_low_or_grounded_attack(is_heavy, target, aimed_height)
 		if grounded_atk != null:
 			return grounded_atk
 
-	# 1. APUNTADO CON MOUSE A LA ZONA BAJA (PIERNAS): ejecuta patadas bajas alternadas en combo fluido
-	if aimed_height == int(CombatEnums.AttackHeight.LOW):
+	# 1. APUNTADO DELIBERADO CON MOUSE A LAS PIERNAS DEL NPC (LOW): patadas bajas SOLO si hay NPC en mira
+	if aimed_height == int(CombatEnums.AttackHeight.LOW) and target != null and is_instance_valid(target):
 		if current_moveset != null and current_moveset.is_weapon_moveset:
 			# Con arma: alterna barrido bajo con el tubo y patada baja izquierda para fluidez marcial
 			if _last_anim_state != &"weapon_pipe_low_sweep_r":
@@ -1728,23 +1727,23 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 				score += 2.65
 			else:
 				score -= 1.35
-			# Bonos de encadenamiento orgánico real (Jab -> Cross, Cross -> Hook/Upper, Hook -> Upper/Cross)
+			# Bonos de encadenamiento orgánico real de boxeo profesional (Jab -> Cross -> Cruzado Izq -> Cruzado Der / Uppercut)
 			var last_s: String = String(_last_anim_state).to_lower()
-			if last_s.contains("jab") and (anim_s.contains("cross") or anim_s.contains("body_hook_r") or anim_s.contains("overhand")):
-				score += 1.05
-			elif last_s.contains("cross") and (anim_s.contains("hook_l") or anim_s.contains("body_hook_l") or anim_s.contains("uppercut_l")):
-				score += 1.05
-			elif (last_s.contains("hook_l") or last_s.contains("body_hook_l")) and (anim_s.contains("uppercut_r") or anim_s.contains("cross") or anim_s.contains("overhand")):
-				score += 1.05
+			if last_s.contains("jab") and (anim_s.contains("cross") or anim_s.contains("hook_r") or anim_s.contains("body_hook_r") or anim_s.contains("overhand")):
+				score += 1.20
+			elif (last_s.contains("cross") or last_s.contains("hook_r")) and (anim_s.contains("hook_l") or anim_s.contains("body_hook_l") or anim_s.contains("uppercut_l")):
+				score += 1.20
+			elif (last_s.contains("hook_l") or last_s.contains("body_hook_l")) and (anim_s.contains("cross") or anim_s.contains("hook_r") or anim_s.contains("uppercut_r") or anim_s.contains("overhand")):
+				score += 1.20
 			elif (last_s.contains("uppercut") or last_s.contains("body_hook_r")) and (anim_s.contains("hook_l") or anim_s.contains("jab") or anim_s.contains("cross")):
-				score += 0.90
+				score += 1.00
 		else:
-			# Apertura natural desde guardia (en distancia media/larga favorece jab/cross/hook sin spamear uppercut)
+			# Apertura natural desde guardia: arriba favorece rectos (jab/cross) y cruzados (hook)
 			if not is_crouched and range_band != CombatEnums.CombatRangeBand.INFIGHTING:
-				if anim_s.contains("jab") or anim_s.contains("cross") or anim_s.contains("overhand"):
-					score += 0.95
+				if anim_s.contains("jab") or anim_s.contains("cross") or anim_s.contains("hook_l") or anim_s.contains("hook_r") or anim_s.contains("overhand"):
+					score += 1.05
 				elif anim_s.contains("uppercut"):
-					score -= 0.75
+					score -= 0.85
 
 		# 2b. EVITACIÓN AUTOMÁTICA POR DOLOR DE BRAZO/COSTADO:
 		# Si le duele un brazo o costado (dolor moderado-crítico), la automatización de golpes ataca menos por ese lado
@@ -2442,14 +2441,19 @@ func _measure_target_vertical_posture(target: Node3D) -> Dictionary:
 	return result
 
 
-## Selecciona automáticamente el ataque situacional exacto para rivales caídos en la lona, arrodillados, sentados o agachados.
-func _try_resolve_low_or_grounded_attack(is_heavy: bool, target: Node3D) -> AttackData:
+## Selecciona automáticamente el ataque situacional exacto para rivales caídos en la lona o arrodillados.
+## Nunca sustituye puños altos por patadas/rodillazos cuando el rival solo está encorvado/herido de pie.
+func _try_resolve_low_or_grounded_attack(is_heavy: bool, target: Node3D, aimed_height: int = -1) -> AttackData:
 	if owner_body == null or target == null or not is_instance_valid(target):
 		return null
 	var posture: Dictionary = _measure_target_vertical_posture(target)
 	var is_on_floor: bool = bool(posture.get("is_on_floor", false))
+	var is_kd: bool = bool(posture.get("is_knocked_down", false))
 	var is_low: bool = bool(posture.get("is_low_posture", false))
 	if not is_on_floor and not is_low:
+		return null
+	# Si el rival NO está derribado en la lona y el jugador apunta arriba (HIGH), jamás interrumpir con patadas/rodillazos
+	if not is_on_floor and not is_kd and aimed_height == int(CombatEnums.AttackHeight.HIGH):
 		return null
 
 	var to_t: Vector3 = target.global_position - owner_body.global_position
@@ -2470,24 +2474,21 @@ func _try_resolve_low_or_grounded_attack(is_heavy: bool, target: Node3D) -> Atta
 					return sweep_atk
 			chosen_id = &"ground_weapon_smash_r"
 		elif is_heavy:
-			# Pesado -> Pisotón seco vertical al torso/cabeza o patada rasante si venimos de pisotón
-			if _last_attack_id == &"ground_stomp_r":
+			# Pesado -> Pisotón seco vertical al torso/cabeza o patada rasante si apunta a piernas
+			if _last_attack_id == &"ground_stomp_r" and aimed_height == int(CombatEnums.AttackHeight.LOW):
 				chosen_id = &"ground_soccer_kick_l"
 			else:
 				chosen_id = &"ground_stomp_r"
 		else:
-			# Ligero: si estamos cerca se le para/agacha encima golpeando hacia abajo (alternando Der/Izq);
-			# si estamos entrando a distancia media -> patada rasante o pisotón!
-			if dist > 1.28 and _last_attack_id != &"ground_soccer_kick_l":
-				chosen_id = &"ground_soccer_kick_l" if randf() < 0.62 else &"ground_stomp_r"
+			# Ligero: golpes descendentes al rostro/torso sobre el rival caído; patada rasante solo si apunta bajo
+			if aimed_height == int(CombatEnums.AttackHeight.LOW) and dist > 1.25 and _last_attack_id != &"ground_soccer_kick_l":
+				chosen_id = &"ground_soccer_kick_l"
 			elif _last_attack_id == &"ground_pound_r":
 				chosen_id = &"ground_pound_l"
-			elif _last_attack_id == &"ground_pound_l":
-				chosen_id = &"ground_stomp_r" if randf() < 0.35 else &"ground_pound_r"
 			else:
 				chosen_id = &"ground_pound_r"
 	else:
-		# RIVAL SENTADO / ARRODILLADO / AGACHADO / DOBLADO / LEVANTÁNDOSE:
+		# RIVAL ARRODILLADO / AGACHADO MUY BAJO: puños picados y uppercuts ascendentes (sin patadas inesperadas)
 		if is_wep:
 			if _last_attack_id == &"ground_weapon_smash_r" or is_heavy:
 				var rising_atk: AttackData = current_moveset.get_situational_attack("CROUCHED_HEAVY" if is_heavy else "CROUCHED_LIGHT") if current_moveset != null else null
@@ -2495,13 +2496,8 @@ func _try_resolve_low_or_grounded_attack(is_heavy: bool, target: Node3D) -> Atta
 					return rising_atk
 			chosen_id = &"ground_weapon_smash_r"
 		elif is_heavy:
-			# Pesado: a corta distancia mete Rodillazo brutal o Uppercut bajo ascendente al mentón!
-			if dist <= 1.18 and _last_attack_id != &"knee_strike_r" and randf() < 0.52:
-				chosen_id = &"knee_strike_r"
-			else:
-				chosen_id = &"low_rising_uppercut_r"
+			chosen_id = &"low_rising_uppercut_r"
 		else:
-			# Ligero: mezcla fluida de ganchos/rectos picados hacia abajo, uppercut bajo y rodillazo en infighting
 			if _last_attack_id == &"downward_cross_r":
 				chosen_id = &"downward_hook_l"
 			elif _last_attack_id == &"downward_hook_l":
