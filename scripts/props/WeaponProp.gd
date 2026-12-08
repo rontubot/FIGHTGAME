@@ -13,6 +13,7 @@ signal weapon_picked_up(weapon: WeaponProp, picker: Node3D)
 var is_picked_up: bool = false
 var is_reserved: bool = false
 var _visual_mesh: MeshInstance3D = null
+var _pipe_main_mat: StandardMaterial3D = null
 
 
 func reserve_pickup() -> bool:
@@ -38,18 +39,92 @@ func _ready() -> void:
 	for child: Node in get_children():
 		if child is MeshInstance3D:
 			_visual_mesh = child as MeshInstance3D
-			break
+		elif child is Label3D:
+			var lbl: Label3D = child as Label3D
+			lbl.modulate = Color(0.90, 0.72, 0.34, 0.92)
+	_build_detailed_pipe_visual()
+
+
+func _build_detailed_pipe_visual() -> void:
+	if _visual_mesh != null:
+		_visual_mesh.visible = false
+
+	var root: Node3D = Node3D.new()
+	root.name = "DetailedPipeVisual"
+	root.position = Vector3(0.0, 0.08, 0.0)
+	root.rotation_degrees = Vector3(0.0, 12.0, 0.0)
+	add_child(root)
+
+	_pipe_main_mat = StandardMaterial3D.new()
+	_pipe_main_mat.albedo_color = Color(0.18, 0.19, 0.21, 1.0)
+	_pipe_main_mat.metallic = 0.84
+	_pipe_main_mat.roughness = 0.42
+
+	var rust_mat: StandardMaterial3D = StandardMaterial3D.new()
+	rust_mat.albedo_color = Color(0.22, 0.11, 0.07, 1.0)
+	rust_mat.metallic = 0.56
+	rust_mat.roughness = 0.68
+
+	var tape_mat: StandardMaterial3D = StandardMaterial3D.new()
+	tape_mat.albedo_color = Color(0.06, 0.06, 0.065, 1.0)
+	tape_mat.roughness = 0.92
+
+	# Tubo principal de acero oscuro apoyado en el suelo
+	var shaft: MeshInstance3D = MeshInstance3D.new()
+	var sc: CylinderMesh = CylinderMesh.new()
+	sc.top_radius = 0.024
+	sc.bottom_radius = 0.024
+	sc.height = 0.94
+	sc.radial_segments = 14
+	sc.material = _pipe_main_mat
+	shaft.mesh = sc
+	shaft.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	root.add_child(shaft)
+
+	# Cinta negra gastada en la empuñadura
+	var grip: MeshInstance3D = MeshInstance3D.new()
+	var gc: CylinderMesh = CylinderMesh.new()
+	gc.top_radius = 0.028
+	gc.bottom_radius = 0.028
+	gc.height = 0.22
+	gc.radial_segments = 14
+	gc.material = tape_mat
+	grip.mesh = gc
+	grip.position = Vector3(0.0, 0.0, 0.30)
+	grip.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	root.add_child(grip)
+
+	# Collarín roscado oxidado y codo de hierro en el extremo de impacto
+	var collar: MeshInstance3D = MeshInstance3D.new()
+	var cc: CylinderMesh = CylinderMesh.new()
+	cc.top_radius = 0.032
+	cc.bottom_radius = 0.032
+	cc.height = 0.065
+	cc.radial_segments = 14
+	cc.material = rust_mat
+	collar.mesh = cc
+	collar.position = Vector3(0.0, 0.0, -0.44)
+	collar.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	root.add_child(collar)
+
+	var elbow: MeshInstance3D = MeshInstance3D.new()
+	var ec: CylinderMesh = CylinderMesh.new()
+	ec.top_radius = 0.027
+	ec.bottom_radius = 0.027
+	ec.height = 0.10
+	ec.radial_segments = 12
+	ec.material = rust_mat
+	elbow.mesh = ec
+	elbow.position = Vector3(0.042, 0.0, -0.47)
+	elbow.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	root.add_child(elbow)
 
 
 func set_interactive_highlight(enabled: bool) -> void:
-	if _visual_mesh == null:
-		return
-	var mat: Material = _visual_mesh.get_active_material(0)
-	if mat is StandardMaterial3D:
-		var std_mat: StandardMaterial3D = mat as StandardMaterial3D
-		std_mat.emission_enabled = enabled
-		std_mat.emission = highlight_color
-		std_mat.emission_energy_multiplier = 0.7 if enabled else 0.0
+	if _pipe_main_mat != null:
+		_pipe_main_mat.emission_enabled = enabled
+		_pipe_main_mat.emission = highlight_color
+		_pipe_main_mat.emission_energy_multiplier = 0.32 if enabled else 0.0
 
 
 func consume_pickup(picker: Node3D) -> Dictionary:

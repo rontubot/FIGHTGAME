@@ -95,17 +95,17 @@ func _build_ocean_and_pier_architecture() -> void:
 	doors_root.name = "InteractiveDoors"
 	add_child(doors_root)
 
-	# Materiales húmedos de puerto nocturno con Parallax y charcos reflectantes animados
-	var water_mat: StandardMaterial3D = _make_mat(Color(0.014, 0.032, 0.048, 1.0), 0.08, 0.22, 0.92)
-	var asphalt_mat: Material = _make_wet_asphalt_shader_mat(Color(0.085, 0.092, 0.105, 1.0), Color(0.024, 0.030, 0.040, 1.0), 0.56, 0.38)
-	var pier_concrete_mat: Material = _make_wet_asphalt_shader_mat(Color(0.14, 0.145, 0.155, 1.0), Color(0.045, 0.052, 0.062, 1.0), 0.44, 0.32)
-	var wood_crate_mat: StandardMaterial3D = _make_mat(Color(0.28, 0.20, 0.13, 1.0), 0.78, 0.0, 0.10)
-	var steel_dark_mat: StandardMaterial3D = _make_mat(Color(0.12, 0.14, 0.16, 1.0), 0.42, 0.78, 0.15)
-	var cont_red: StandardMaterial3D = _make_mat(Color(0.38, 0.11, 0.10, 1.0), 0.56, 0.48, 0.22)
-	var cont_blue: StandardMaterial3D = _make_mat(Color(0.10, 0.20, 0.34, 1.0), 0.54, 0.48, 0.22)
-	var cont_green: StandardMaterial3D = _make_mat(Color(0.12, 0.24, 0.16, 1.0), 0.58, 0.44, 0.20)
-	var cont_rust: StandardMaterial3D = _make_mat(Color(0.26, 0.18, 0.12, 1.0), 0.68, 0.38, 0.14)
-	var shed_mat: StandardMaterial3D = _make_mat(Color(0.16, 0.18, 0.20, 1.0), 0.62, 0.42, 0.18)
+	# Materiales húmedos oscuros y peligrosos de puerto nocturno: océano animado, acero corrugado oxidado y cajas gastadas
+	var water_mat: Material = _make_dark_ocean_mat()
+	var asphalt_mat: Material = _make_wet_asphalt_shader_mat(Color(0.065, 0.072, 0.084, 1.0), Color(0.018, 0.024, 0.034, 1.0), 0.58, 0.42)
+	var pier_concrete_mat: Material = _make_wet_asphalt_shader_mat(Color(0.105, 0.112, 0.122, 1.0), Color(0.032, 0.038, 0.048, 1.0), 0.46, 0.36)
+	var wood_crate_mat: Material = _make_gritty_dock_mat(1, Color(0.20, 0.14, 0.088, 1.0), Color(0.08, 0.055, 0.035, 1.0), 1.15, 0.72, 0.42, 0.76, 0.04)
+	var steel_dark_mat: Material = _make_gritty_dock_mat(2, Color(0.09, 0.105, 0.12, 1.0), Color(0.17, 0.085, 0.045, 1.0), 1.2, 0.70, 0.55, 0.42, 0.78)
+	var cont_red: Material = _make_gritty_dock_mat(0, Color(0.26, 0.075, 0.068, 1.0), Color(0.16, 0.075, 0.038, 1.0), 0.92, 0.74, 0.56, 0.54, 0.52)
+	var cont_blue: Material = _make_gritty_dock_mat(0, Color(0.07, 0.135, 0.23, 1.0), Color(0.15, 0.078, 0.04, 1.0), 0.92, 0.72, 0.56, 0.52, 0.52)
+	var cont_green: Material = _make_gritty_dock_mat(0, Color(0.08, 0.165, 0.11, 1.0), Color(0.16, 0.08, 0.04, 1.0), 0.92, 0.74, 0.54, 0.56, 0.48)
+	var cont_rust: Material = _make_gritty_dock_mat(0, Color(0.18, 0.115, 0.075, 1.0), Color(0.12, 0.055, 0.03, 1.0), 0.92, 0.84, 0.52, 0.66, 0.44)
+	var shed_mat: Material = _make_gritty_dock_mat(0, Color(0.12, 0.135, 0.15, 1.0), Color(0.15, 0.08, 0.045, 1.0), 1.05, 0.70, 0.52, 0.58, 0.48)
 
 	# 1. Océano nocturno reflectante bajo todo el puerto y el barco
 	var water_mi: MeshInstance3D = MeshInstance3D.new()
@@ -189,11 +189,16 @@ func _build_ocean_and_pier_architecture() -> void:
 	neon_lbl.rotation_degrees = Vector3(0.0, 90.0, 0.0)
 	root.add_child(neon_lbl)
 
-	# Contenedor central + pilas de carga en el muelle medio
+	# Contenedor central + pilas de carga en el muelle medio + bancos de niebla marina arrastrándose sobre el agua
 	_add_static_box(root, "Pier_CenterCont", Vector3(2.4, 1.35, -23.5), Vector3(2.3, 2.7, 5.6), cont_green, [&"env_wall"], 13.0, 34.0)
 	_add_static_box(root, "Pier_Crate_1", Vector3(-2.4, 0.46, -19.5), Vector3(1.4, 0.92, 1.4), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
 	_add_static_box(root, "Pier_Crate_2", Vector3(2.6, 0.46, -33.2), Vector3(1.5, 0.92, 1.3), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
 	_add_static_box(root, "Pier_Crate_3", Vector3(-2.6, 0.46, -34.8), Vector3(1.3, 0.92, 1.5), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
+
+	_spawn_harbor_fog_bank(root, "HarborFog_Yard", Vector3(0.0, 0.42, 1.0), Color(0.24, 0.34, 0.44, 0.12), 7.5)
+	_spawn_harbor_fog_bank(root, "HarborFog_Pier", Vector3(0.0, 0.48, -26.0), Color(0.22, 0.36, 0.48, 0.14), 8.5)
+	_spawn_harbor_fog_bank(root, "HarborFog_ShipDeck", Vector3(0.0, DECK_Y + 0.55, -60.0), Color(0.26, 0.34, 0.44, 0.13), 8.0)
+	_spawn_harbor_fog_bank(root, "HarborFog_Bridge", Vector3(0.0, BRIDGE_Y + 0.55, -94.0), Color(0.36, 0.24, 0.22, 0.13), 6.5)
 
 
 func _build_drug_deal_setpiece_and_van() -> void:
@@ -883,3 +888,67 @@ func _make_wet_asphalt_shader_mat(dry_col: Color, wet_col: Color, puddles: float
 	sm.set_shader_parameter(&"rain_speed", 2.75)
 	sm.set_shader_parameter(&"parallax_depth", 0.022 if not _is_low_perf else 0.012)
 	return sm
+
+
+func _make_gritty_dock_mat(mode: int, base_col: Color, wear_col: Color, uv_sc: float, grime: float, wet: float, rough: float, met: float) -> Material:
+	var sh: Shader = load("res://shaders/gritty_industrial_surface.gdshader") as Shader
+	if sh == null:
+		return _make_mat(base_col, rough, met, wet * 0.35)
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"surface_mode", mode)
+	sm.set_shader_parameter(&"base_color", base_col)
+	sm.set_shader_parameter(&"wear_color", wear_col)
+	sm.set_shader_parameter(&"uv_scale", uv_sc)
+	sm.set_shader_parameter(&"rust_grime", grime)
+	sm.set_shader_parameter(&"wetness", wet)
+	sm.set_shader_parameter(&"base_roughness", rough)
+	sm.set_shader_parameter(&"base_metallic", met)
+	sm.set_shader_parameter(&"parallax_depth", 0.018 if not _is_low_perf else 0.008)
+	return sm
+
+
+func _make_dark_ocean_mat() -> Material:
+	var sh: Shader = load("res://shaders/dark_ocean_water.gdshader") as Shader
+	if sh == null:
+		return _make_mat(Color(0.010, 0.022, 0.036, 1.0), 0.08, 0.22, 0.92)
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"deep_color", Color(0.005, 0.012, 0.022, 1.0))
+	sm.set_shader_parameter(&"crest_color", Color(0.018, 0.040, 0.062, 1.0))
+	sm.set_shader_parameter(&"wave_speed", 0.88)
+	return sm
+
+
+func _spawn_harbor_fog_bank(parent_node: Node3D, node_name: String, pos: Vector3, col: Color, spread_m: float) -> void:
+	var sh: Shader = load("res://shaders/atmosphere_fog_wisps.gdshader") as Shader
+	if sh == null:
+		return
+	var gp: GPUParticles3D = GPUParticles3D.new()
+	gp.name = node_name
+	gp.amount = 6 if _is_low_perf else 14
+	gp.lifetime = 5.6
+	gp.preprocess = 3.5
+	gp.position = pos
+	gp.visibility_aabb = AABB(Vector3(-spread_m - 2.0, -1.0, -spread_m - 2.0), Vector3(spread_m * 2.0 + 4.0, 5.0, spread_m * 2.0 + 4.0))
+
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"mist_color", col)
+	sm.set_shader_parameter(&"drift_speed", 0.16)
+
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(2.6 + spread_m * 0.40, 1.6 + spread_m * 0.24)
+	qm.material = sm
+	gp.draw_pass_1 = qm
+
+	var pm: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(spread_m * 0.55, 0.25, spread_m * 0.55)
+	pm.direction = Vector3(0.85, 0.08, 0.25).normalized()
+	pm.spread = 28.0
+	pm.initial_velocity_min = 0.22
+	pm.initial_velocity_max = 0.48
+	pm.gravity = Vector3.ZERO
+	gp.process_material = pm
+	parent_node.add_child(gp)

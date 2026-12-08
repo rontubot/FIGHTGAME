@@ -135,14 +135,16 @@ void fragment() {
 		cc = reflection_strength * 0.22 * h_c;
 		cc_rough = 0.36;
 	} else {
-		// Pared de yeso envejecido: manchas sutiles de humedad, sombreado vertical y tacto rugoso real
+		// Pared de yeso envejecido oscuro y opresivo: humedad filtrada, manchas oscuras y tacto rugoso real
 		float stain = noise2d(vec2(uv.x * 0.75, uv.y * 0.32));
-		float height_grad = smoothstep(0.0, 3.2, fract(world_pos.y / 3.6) * 3.6);
-		col = mix(base_color_b, base_color_a, 0.52 + (grime - 0.5) * 0.55);
-		col *= mix(0.82, 1.05, stain);
-		col *= mix(0.86, 1.04, height_grad);
-		rough = clamp(base_roughness + (micro - 0.5) * 0.14 - stain * 0.08, 0.56, 0.94);
-		spec = 0.38;
+		float mold = smoothstep(0.56, 0.88, noise2d(uv * 1.45 + vec2(3.4, 8.1)));
+		float height_grad = smoothstep(0.0, 3.0, fract(world_pos.y / 3.6) * 3.6);
+		col = mix(base_color_b, base_color_a, 0.46 + (grime - 0.5) * 0.55);
+		col *= mix(0.72, 1.04, stain);
+		col *= mix(1.0, 0.64, mold * 0.72);
+		col *= mix(0.74, 1.02, height_grad);
+		rough = clamp(base_roughness + (micro - 0.5) * 0.14 - stain * 0.10, 0.52, 0.95);
+		spec = 0.36;
 	}
 
 	ALBEDO = col;

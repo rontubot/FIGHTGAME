@@ -16,6 +16,9 @@ var _rain_particles: GPUParticles3D = null
 var _rain_bg_particles: GPUParticles3D = null
 var _rain_ground_mist: GPUParticles3D = null
 var _neon_light: OmniLight3D = null
+var _lightning_light: DirectionalLight3D = null
+var _next_lightning_time: float = 9.5
+var _lightning_flash: float = 0.0
 var _neon_label: Label3D = null
 var _time: float = 0.0
 var _neon_flicker_played: bool = false
@@ -75,6 +78,18 @@ func _process(delta: float) -> void:
 		else:
 			_neon_flicker_played = false
 		_neon_light.light_energy = maxf(2.6, 4.8 + hum + flicker)
+
+	# Relámpago lejano ocasional iluminando dramáticamente el callejón bajo tormenta
+	if _lightning_light != null:
+		if _time >= _next_lightning_time:
+			_lightning_flash = 1.0
+			_next_lightning_time = _time + randf_range(13.5, 24.0)
+		if _lightning_flash > 0.01:
+			_lightning_flash = move_toward(_lightning_flash, 0.0, delta * 3.4)
+			var pulse_l: float = _lightning_flash * (0.65 + 0.35 * absf(sin(_time * 42.0)))
+			_lightning_light.light_energy = pulse_l * 2.8
+		else:
+			_lightning_light.light_energy = 0.0
 
 
 func _prepare_splash_assets() -> void:
@@ -373,12 +388,12 @@ func _build_urban_wet_props() -> void:
 	props_root.name = "UrbanWetProps"
 	add_child(props_root)
 
-	var trash_can_mat: StandardMaterial3D = _make_wet_mat(Color(0.11, 0.13, 0.15, 1.0), 0.28, 0.45)
-	var trash_bag_mat: StandardMaterial3D = _make_wet_mat(Color(0.04, 0.045, 0.05, 1.0), 0.18, 0.12)
-	var dumpster_mat: StandardMaterial3D = _make_wet_mat(Color(0.10, 0.15, 0.12, 1.0), 0.34, 0.55)
-	var cardboard_mat: StandardMaterial3D = _make_wet_mat(Color(0.24, 0.18, 0.12, 1.0), 0.62, 0.02)
-	var wood_pallet_mat: StandardMaterial3D = _make_wet_mat(Color(0.20, 0.14, 0.09, 1.0), 0.46, 0.04)
-	var pipe_mat: StandardMaterial3D = _make_wet_mat(Color(0.13, 0.14, 0.15, 1.0), 0.26, 0.72)
+	var trash_can_mat: Material = _make_gritty_alley_mat(2, Color(0.09, 0.11, 0.125, 1.0), Color(0.16, 0.08, 0.045, 1.0), 1.4, 0.72, 0.65, 0.38, 0.62)
+	var trash_bag_mat: StandardMaterial3D = _make_wet_mat(Color(0.03, 0.035, 0.04, 1.0), 0.16, 0.14)
+	var dumpster_mat: Material = _make_gritty_alley_mat(0, Color(0.075, 0.125, 0.095, 1.0), Color(0.18, 0.085, 0.04, 1.0), 1.1, 0.76, 0.62, 0.44, 0.58)
+	var cardboard_mat: Material = _make_gritty_alley_mat(1, Color(0.17, 0.125, 0.082, 1.0), Color(0.07, 0.05, 0.035, 1.0), 1.3, 0.65, 0.55, 0.72, 0.02)
+	var wood_pallet_mat: Material = _make_gritty_alley_mat(1, Color(0.14, 0.095, 0.06, 1.0), Color(0.06, 0.04, 0.028, 1.0), 1.2, 0.72, 0.58, 0.62, 0.04)
+	var pipe_mat: Material = _make_gritty_alley_mat(2, Color(0.10, 0.11, 0.12, 1.0), Color(0.18, 0.085, 0.045, 1.0), 1.4, 0.68, 0.60, 0.34, 0.78)
 
 	# LADO IZQUIERDO: 2 botes de basura + bolsas negras mojadas
 	_add_cylinder(props_root, Vector3(-4.35, 0.46, 6.8), 0.32, 0.27, 0.92, trash_can_mat)
@@ -423,6 +438,75 @@ func _build_urban_wet_props() -> void:
 	for wz: float in [-9.0, -3.5, 4.5]:
 		_add_box(props_root, Vector3(-4.90, 5.2, wz), Vector3(0.18, 1.65, 1.15), dark_glass)
 		_add_box(props_root, Vector3(4.90, 5.2, wz - 1.0), Vector3(0.18, 1.65, 1.15), dark_glass)
+
+	# Rejillas de alcantarilla con columnas de vapor nocturno y neblina rasante en el callejón
+	var grate_mat: Material = _make_gritty_alley_mat(2, Color(0.07, 0.075, 0.08, 1.0), Color(0.14, 0.07, 0.04, 1.0), 2.0, 0.78, 0.75, 0.36, 0.80)
+	_add_box(props_root, Vector3(-2.6, 0.015, 1.2), Vector3(0.75, 0.03, 0.75), grate_mat)
+	_add_box(props_root, Vector3(2.2, 0.015, -10.5), Vector3(0.75, 0.03, 0.75), grate_mat)
+	_spawn_alley_mist(props_root, "SewerSteam_Near", Vector3(-2.6, 0.15, 1.2), Color(0.32, 0.62, 0.48, 0.14), 1.4, 0.48)
+	_spawn_alley_mist(props_root, "SewerSteam_Far", Vector3(2.2, 0.15, -10.5), Color(0.42, 0.56, 0.70, 0.15), 1.8, 0.52)
+	_spawn_alley_mist(props_root, "GroundAlleyFog", Vector3(0.0, 0.35, -3.5), Color(0.24, 0.36, 0.44, 0.11), 6.2, 0.18)
+
+	# Luz direccional de relámpago lejano ocasional (sin sombra para cero costo GPU)
+	_lightning_light = DirectionalLight3D.new()
+	_lightning_light.name = "DistantStormLightning"
+	_lightning_light.rotation_degrees = Vector3(-48.0, 26.0, 0.0)
+	_lightning_light.light_color = Color(0.70, 0.84, 1.0, 1.0)
+	_lightning_light.light_energy = 0.0
+	_lightning_light.shadow_enabled = false
+	props_root.add_child(_lightning_light)
+
+
+func _make_gritty_alley_mat(mode: int, base_col: Color, wear_col: Color, uv_sc: float, grime: float, wet: float, rough: float, met: float) -> Material:
+	var sh: Shader = load("res://shaders/gritty_industrial_surface.gdshader") as Shader
+	if sh == null:
+		return _make_wet_mat(base_col, rough, met)
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"surface_mode", mode)
+	sm.set_shader_parameter(&"base_color", base_col)
+	sm.set_shader_parameter(&"wear_color", wear_col)
+	sm.set_shader_parameter(&"uv_scale", uv_sc)
+	sm.set_shader_parameter(&"rust_grime", grime)
+	sm.set_shader_parameter(&"wetness", wet)
+	sm.set_shader_parameter(&"base_roughness", rough)
+	sm.set_shader_parameter(&"base_metallic", met)
+	sm.set_shader_parameter(&"parallax_depth", 0.018 if not _is_low_perf else 0.008)
+	return sm
+
+
+func _spawn_alley_mist(parent_node: Node3D, node_name: String, pos: Vector3, col: Color, spread_m: float, rise_speed: float) -> void:
+	var sh: Shader = load("res://shaders/atmosphere_fog_wisps.gdshader") as Shader
+	if sh == null:
+		return
+	var gp: GPUParticles3D = GPUParticles3D.new()
+	gp.name = node_name
+	gp.amount = 6 if _is_low_perf else 16
+	gp.lifetime = 4.4
+	gp.preprocess = 3.0
+	gp.position = pos
+	gp.visibility_aabb = AABB(Vector3(-spread_m - 2.0, -1.0, -spread_m - 2.0), Vector3(spread_m * 2.0 + 4.0, 7.0, spread_m * 2.0 + 4.0))
+
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"mist_color", col)
+	sm.set_shader_parameter(&"drift_speed", 0.22)
+
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(1.4 + spread_m * 0.45, 1.3 + spread_m * 0.35)
+	qm.material = sm
+	gp.draw_pass_1 = qm
+
+	var pm: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(spread_m * 0.45, 0.2, spread_m * 0.45)
+	pm.direction = Vector3(0.18, 1.0, 0.08).normalized()
+	pm.spread = 32.0
+	pm.initial_velocity_min = rise_speed * 0.65
+	pm.initial_velocity_max = rise_speed * 1.25
+	pm.gravity = Vector3(0.0, 0.06, 0.0)
+	gp.process_material = pm
+	parent_node.add_child(gp)
 
 
 func _build_reflection_probe() -> void:

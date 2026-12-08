@@ -12,12 +12,12 @@
 
 [sub_resource type="Environment" id="Environment_docks"]
 background_mode = 1
-background_color = Color(0.018, 0.028, 0.044, 1)
+background_color = Color(0.010, 0.016, 0.026, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.14, 0.20, 0.28, 1)
-ambient_light_energy = 0.44
+ambient_light_color = Color(0.09, 0.14, 0.21, 1)
+ambient_light_energy = 0.25
 tonemap_mode = 3
-tonemap_exposure = 1.08
+tonemap_exposure = 1.04
 tonemap_white = 6.0
 ssr_enabled = true
 ssr_max_steps = 56
@@ -26,23 +26,23 @@ ssr_fade_out = 2.2
 ssr_depth_tolerance = 0.25
 ssao_enabled = true
 ssao_radius = 0.65
-ssao_intensity = 1.85
-ssao_power = 1.55
-ssao_detail = 0.65
+ssao_intensity = 2.05
+ssao_power = 1.65
+ssao_detail = 0.72
 glow_enabled = true
-glow_intensity = 0.68
-glow_strength = 0.92
-glow_bloom = 0.24
+glow_intensity = 0.78
+glow_strength = 0.96
+glow_bloom = 0.28
 glow_blend_mode = 1
-glow_hdr_threshold = 1.15
+glow_hdr_threshold = 1.08
 fog_enabled = true
-fog_light_color = Color(0.06, 0.095, 0.14, 1)
-fog_density = 0.0085
+fog_light_color = Color(0.036, 0.062, 0.096, 1)
+fog_density = 0.017
 volumetric_fog_enabled = true
-volumetric_fog_density = 0.010
-volumetric_fog_albedo = Color(0.28, 0.36, 0.46, 1)
-volumetric_fog_emission = Color(0.01, 0.016, 0.024, 1)
-volumetric_fog_length = 54.0
+volumetric_fog_density = 0.020
+volumetric_fog_albedo = Color(0.22, 0.31, 0.42, 1)
+volumetric_fog_emission = Color(0.008, 0.014, 0.022, 1)
+volumetric_fog_length = 46.0
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_dock_ignition"]
 size = Vector3(11.0, 3.4, 2.8)

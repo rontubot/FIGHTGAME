@@ -46,21 +46,52 @@ func ensure_built() -> void:
 		return
 	_built = true
 
-	var frame_mat: StandardMaterial3D = StandardMaterial3D.new()
-	frame_mat.albedo_color = frame_color
-	frame_mat.roughness = 0.72
+	var gritty_sh: Shader = load("res://shaders/gritty_industrial_surface.gdshader") as Shader
+	var is_metal_door: bool = (door_color.b >= door_color.r * 0.85)
+	var frame_mat: Material = null
+	var wood_mat: Material = null
+	if gritty_sh != null:
+		var fm: ShaderMaterial = ShaderMaterial.new()
+		fm.shader = gritty_sh
+		fm.set_shader_parameter(&"surface_mode", 2 if is_metal_door else 1)
+		fm.set_shader_parameter(&"base_color", frame_color.darkened(0.20))
+		fm.set_shader_parameter(&"wear_color", Color(0.08, 0.055, 0.04, 1.0))
+		fm.set_shader_parameter(&"rust_grime", 0.65)
+		fm.set_shader_parameter(&"wetness", 0.35 if is_metal_door else 0.14)
+		fm.set_shader_parameter(&"base_roughness", 0.70)
+		fm.set_shader_parameter(&"base_metallic", 0.65 if is_metal_door else 0.05)
+		frame_mat = fm
 
-	var wood_mat: StandardMaterial3D = StandardMaterial3D.new()
-	wood_mat.albedo_color = door_color
-	wood_mat.roughness = 0.62
-	if not OS.has_feature("web") and (SettingsManager == null or not SettingsManager.is_low_perf_mode()):
-		wood_mat.clearcoat_enabled = true
-		wood_mat.clearcoat = 0.15
+		var wm: ShaderMaterial = ShaderMaterial.new()
+		wm.shader = gritty_sh
+		wm.set_shader_parameter(&"surface_mode", 2 if is_metal_door else 1)
+		wm.set_shader_parameter(&"base_color", door_color.darkened(0.24))
+		wm.set_shader_parameter(&"wear_color", Color(0.11, 0.06, 0.035, 1.0))
+		wm.set_shader_parameter(&"uv_scale", 1.15)
+		wm.set_shader_parameter(&"rust_grime", 0.68)
+		wm.set_shader_parameter(&"wetness", 0.40 if is_metal_door else 0.16)
+		wm.set_shader_parameter(&"base_roughness", 0.56 if is_metal_door else 0.66)
+		wm.set_shader_parameter(&"base_metallic", 0.62 if is_metal_door else 0.04)
+		wood_mat = wm
+	else:
+		var f_std: StandardMaterial3D = StandardMaterial3D.new()
+		f_std.albedo_color = frame_color.darkened(0.18)
+		f_std.roughness = 0.76
+		frame_mat = f_std
+		var w_std: StandardMaterial3D = StandardMaterial3D.new()
+		w_std.albedo_color = door_color.darkened(0.22)
+		w_std.roughness = 0.68
+		wood_mat = w_std
 
 	var brass_mat: StandardMaterial3D = StandardMaterial3D.new()
-	brass_mat.albedo_color = Color(0.72, 0.58, 0.28, 1.0)
+	brass_mat.albedo_color = Color(0.46, 0.36, 0.18, 1.0)
 	brass_mat.metallic = 0.85
-	brass_mat.roughness = 0.30
+	brass_mat.roughness = 0.38
+
+	var kick_mat: StandardMaterial3D = StandardMaterial3D.new()
+	kick_mat.albedo_color = Color(0.11, 0.10, 0.09, 1.0)
+	kick_mat.metallic = 0.78
+	kick_mat.roughness = 0.48
 
 	# Marco de puerta (jambas izquierda, derecha y dintel superior)
 	_add_frame_box(Vector3(-door_width * 0.5 - 0.04, door_height * 0.5, 0.0), Vector3(0.09, door_height + 0.08, 0.18), frame_mat)
@@ -111,7 +142,7 @@ func ensure_built() -> void:
 		trim.position = Vector3(door_width * 0.5, py, 0.0)
 		door_body.add_child(trim)
 
-	# Picaporte en ambas caras
+	# Picaporte + cerrojo superior + mirilla + placa protectora metálica inferior + bisagras visibles
 	var knob: MeshInstance3D = MeshInstance3D.new()
 	var km: BoxMesh = BoxMesh.new()
 	km.size = Vector3(0.08, 0.05, door_thickness + 0.12)
@@ -119,6 +150,50 @@ func ensure_built() -> void:
 	knob.mesh = km
 	knob.position = Vector3(door_width - 0.14, 1.02, 0.0)
 	door_body.add_child(knob)
+
+	var deadbolt: MeshInstance3D = MeshInstance3D.new()
+	var dm: CylinderMesh = CylinderMesh.new()
+	dm.top_radius = 0.028
+	dm.bottom_radius = 0.028
+	dm.height = door_thickness + 0.036
+	dm.radial_segments = 10
+	dm.material = brass_mat
+	deadbolt.mesh = dm
+	deadbolt.position = Vector3(door_width - 0.14, 1.18, 0.0)
+	deadbolt.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	door_body.add_child(deadbolt)
+
+	var peephole: MeshInstance3D = MeshInstance3D.new()
+	var phm: CylinderMesh = CylinderMesh.new()
+	phm.top_radius = 0.018
+	phm.bottom_radius = 0.018
+	phm.height = door_thickness + 0.022
+	phm.radial_segments = 10
+	phm.material = brass_mat
+	peephole.mesh = phm
+	peephole.position = Vector3(door_width * 0.5, 1.56, 0.0)
+	peephole.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	door_body.add_child(peephole)
+
+	var kickplate: MeshInstance3D = MeshInstance3D.new()
+	var kpm: BoxMesh = BoxMesh.new()
+	kpm.size = Vector3(door_width - 0.08, 0.24, door_thickness + 0.012)
+	kpm.material = kick_mat
+	kickplate.mesh = kpm
+	kickplate.position = Vector3(door_width * 0.5, 0.13, 0.0)
+	door_body.add_child(kickplate)
+
+	for hy: float in [0.38, 1.14, 1.92]:
+		var hinge_b: MeshInstance3D = MeshInstance3D.new()
+		var hbm: CylinderMesh = CylinderMesh.new()
+		hbm.top_radius = 0.016
+		hbm.bottom_radius = 0.016
+		hbm.height = 0.11
+		hbm.radial_segments = 8
+		hbm.material = kick_mat
+		hinge_b.mesh = hbm
+		hinge_b.position = Vector3(0.008, hy, door_thickness * 0.52)
+		door_body.add_child(hinge_b)
 
 
 func _physics_process(delta: float) -> void:

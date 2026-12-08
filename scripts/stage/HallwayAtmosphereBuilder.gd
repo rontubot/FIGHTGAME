@@ -81,17 +81,17 @@ func _build_three_floor_tenement() -> void:
 	doors_root.name = "InteractiveDoors"
 	add_child(doors_root)
 
-	# Paleta icónica Daredevil S1E2 con Parallax Occlusion procedural y reflejos reales en pisos, zócalos, yeso y ladrillo
-	var floor_mat: Material = _make_hallway_parallax_mat(0, Color(0.16, 0.125, 0.092, 1.0), Color(0.095, 0.072, 0.052, 1.0), 1.05, 0.022, 0.36, 0.68)
-	var concrete_mat: Material = _make_hallway_parallax_mat(1, Color(0.19, 0.18, 0.17, 1.0), Color(0.13, 0.125, 0.12, 1.0), 0.95, 0.014, 0.74, 0.14)
-	var ceil_mat: StandardMaterial3D = _make_mat(Color(0.15, 0.14, 0.12, 1.0), 0.88, 0.0, 0.0)
-	var upper_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.30, 0.28, 0.20, 1.0), Color(0.21, 0.20, 0.14, 1.0), 0.72, 0.015, 0.82, 0.08)
-	var floor2_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.26, 0.26, 0.21, 1.0), Color(0.18, 0.19, 0.15, 1.0), 0.72, 0.015, 0.84, 0.08)
-	var lower_wainscot_mat: Material = _make_hallway_parallax_mat(2, Color(0.17, 0.135, 0.10, 1.0), Color(0.095, 0.075, 0.055, 1.0), 1.0, 0.026, 0.56, 0.34)
-	var room_wall_mat: StandardMaterial3D = _make_mat(Color(0.20, 0.19, 0.16, 1.0), 0.86, 0.0, 0.0)
+	# Paleta icónica Daredevil S1E2 más oscura y opresiva con Parallax Occlusion y reflejos gastados
+	var floor_mat: Material = _make_hallway_parallax_mat(0, Color(0.115, 0.088, 0.064, 1.0), Color(0.062, 0.046, 0.034, 1.0), 1.05, 0.022, 0.34, 0.72)
+	var concrete_mat: Material = _make_gritty_surface_mat(3, Color(0.14, 0.135, 0.128, 1.0), Color(0.075, 0.068, 0.06, 1.0), 0.95, 0.68, 0.22, 0.72, 0.04)
+	var ceil_mat: StandardMaterial3D = _make_mat(Color(0.095, 0.088, 0.076, 1.0), 0.90, 0.0, 0.0)
+	var upper_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.22, 0.21, 0.145, 1.0), Color(0.13, 0.125, 0.088, 1.0), 0.74, 0.016, 0.84, 0.08)
+	var floor2_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.18, 0.19, 0.15, 1.0), Color(0.11, 0.12, 0.09, 1.0), 0.74, 0.016, 0.85, 0.08)
+	var lower_wainscot_mat: Material = _make_hallway_parallax_mat(2, Color(0.12, 0.092, 0.068, 1.0), Color(0.060, 0.045, 0.034, 1.0), 1.0, 0.026, 0.54, 0.36)
+	var room_wall_mat: StandardMaterial3D = _make_mat(Color(0.13, 0.125, 0.105, 1.0), 0.88, 0.0, 0.0)
 	var brick_boss_mat: Material = _make_attic_brick_mat()
-	var pillar_mat: Material = _make_hallway_parallax_mat(1, Color(0.24, 0.225, 0.20, 1.0), Color(0.16, 0.15, 0.135, 1.0), 1.05, 0.018, 0.76, 0.12)
-	var rail_mat: StandardMaterial3D = _make_mat(Color(0.15, 0.16, 0.17, 1.0), 0.40, 0.82, 0.14)
+	var pillar_mat: Material = _make_gritty_surface_mat(3, Color(0.17, 0.16, 0.14, 1.0), Color(0.09, 0.08, 0.07, 1.0), 1.1, 0.74, 0.18, 0.78, 0.06)
+	var rail_mat: Material = _make_gritty_surface_mat(2, Color(0.12, 0.13, 0.135, 1.0), Color(0.18, 0.09, 0.05, 1.0), 1.2, 0.60, 0.20, 0.44, 0.82)
 
 	# =========================================================================
 	# PISO 1 (y = 0.0, z = +11.0 .. -17.0): Pasillo clásico Daredevil
@@ -574,12 +574,14 @@ func _build_building_props_and_radiators() -> void:
 	props_root.name = "HallwayDetailProps"
 	add_child(props_root)
 
-	var iron_mat: StandardMaterial3D = _make_mat(Color(0.20, 0.21, 0.19, 1.0), 0.48, 0.65, 0.12)
-	var box_mat: StandardMaterial3D = _make_mat(Color(0.30, 0.22, 0.15, 1.0), 0.82, 0.0, 0.0)
+	var iron_mat: Material = _make_gritty_surface_mat(2, Color(0.13, 0.14, 0.13, 1.0), Color(0.20, 0.095, 0.05, 1.0), 1.4, 0.72, 0.22, 0.48, 0.76)
+	var brass_mat: StandardMaterial3D = _make_mat(Color(0.48, 0.36, 0.16, 1.0), 0.36, 0.85, 0.0)
+	var wood_crate_mat: Material = _make_gritty_surface_mat(1, Color(0.19, 0.135, 0.088, 1.0), Color(0.08, 0.055, 0.035, 1.0), 1.15, 0.66, 0.14, 0.82, 0.04)
+	var frame_iron_mat: Material = _make_gritty_surface_mat(2, Color(0.09, 0.095, 0.10, 1.0), Color(0.16, 0.08, 0.045, 1.0), 1.4, 0.65, 0.18, 0.54, 0.78)
 	var y2: float = FLOOR_STEP_Y
 	var y3: float = FLOOR_STEP_Y * 2.0
 
-	# Radiadores viejos de hierro fundido en Piso 1 y Piso 2 (`env_low_obstacle`)
+	# Radiadores viejos de hierro fundido con aletas reales, válvula de latón y fugas de vapor (`env_low_obstacle`)
 	var rad_positions: Array[Vector3] = [
 		Vector3(-1.46, 0.36, 6.2),
 		Vector3(1.46, 0.36, -2.8),
@@ -589,24 +591,174 @@ func _build_building_props_and_radiators() -> void:
 		Vector3(1.46, y2 + 0.36, -40.8),
 	]
 	for idx: int in range(rad_positions.size()):
-		_add_static_box(
-			props_root,
-			"CastIronRadiator_%d" % idx,
-			rad_positions[idx],
-			Vector3(0.28, 0.72, 1.05),
-			iron_mat,
-			[&"env_low_obstacle"],
-			8.0,
-			24.0
-		)
+		var r_pos: Vector3 = rad_positions[idx]
+		var r_body: StaticBody3D = _add_detailed_radiator(props_root, "CastIronRadiator_%d" % idx, r_pos, iron_mat, brass_mat)
+		if idx in [1, 3, 5]:
+			_spawn_ambient_steam_vent(props_root, "RadiatorSteam_%d" % idx, r_pos + Vector3(0.0, 0.40, 0.42), Color(0.62, 0.56, 0.42, 0.12), 1.2)
+		if r_body != null:
+			pass
 
-	# Muebles / mesas y cajas en los 3 pisos (`env_low_obstacle`)
-	_add_static_box(props_root, "RoomTable_F1_R1", Vector3(3.4, 0.42, 0.8), Vector3(1.1, 0.84, 1.4), box_mat, [&"env_low_obstacle"], 6.0, 20.0)
-	_add_static_box(props_root, "RoomCrate_F1_L1", Vector3(-3.3, 0.40, 3.8), Vector3(0.95, 0.80, 0.95), box_mat, [&"env_low_obstacle"], 6.0, 20.0)
-	_add_static_box(props_root, "LoungeCrate_F2_W", Vector3(-2.75, y2 + 0.42, -33.2), Vector3(0.95, 0.84, 1.35), box_mat, [&"env_low_obstacle"], 7.0, 22.0)
-	_add_static_box(props_root, "LoungeCrate_F2_E", Vector3(2.75, y2 + 0.42, -37.8), Vector3(0.95, 0.84, 1.35), box_mat, [&"env_low_obstacle"], 7.0, 22.0)
-	_add_static_box(props_root, "BossLoftCrate_W", Vector3(-3.95, y3 + 0.46, -68.4), Vector3(1.2, 0.92, 1.4), box_mat, [&"env_low_obstacle"], 8.0, 24.0)
-	_add_static_box(props_root, "BossLoftCrate_E", Vector3(3.95, y3 + 0.46, -68.4), Vector3(1.2, 0.92, 1.4), box_mat, [&"env_low_obstacle"], 8.0, 24.0)
+	# Mesas y cajas reforzadas con madera gastada y cantoneras de hierro (`env_low_obstacle`)
+	_add_detailed_table(props_root, "RoomTable_F1_R1", Vector3(3.4, 0.42, 0.8), Vector3(1.1, 0.84, 1.4), wood_crate_mat, frame_iron_mat)
+	_add_detailed_crate(props_root, "RoomCrate_F1_L1", Vector3(-3.3, 0.40, 3.8), Vector3(0.95, 0.80, 0.95), wood_crate_mat, frame_iron_mat, 6.0, 20.0)
+	_add_detailed_crate(props_root, "LoungeCrate_F2_W", Vector3(-2.75, y2 + 0.42, -33.2), Vector3(0.95, 0.84, 1.35), wood_crate_mat, frame_iron_mat, 7.0, 22.0)
+	_add_detailed_crate(props_root, "LoungeCrate_F2_E", Vector3(2.75, y2 + 0.42, -37.8), Vector3(0.95, 0.84, 1.35), wood_crate_mat, frame_iron_mat, 7.0, 22.0)
+	_add_detailed_crate(props_root, "BossLoftCrate_W", Vector3(-3.95, y3 + 0.46, -68.4), Vector3(1.2, 0.92, 1.4), wood_crate_mat, frame_iron_mat, 8.0, 24.0)
+	_add_detailed_crate(props_root, "BossLoftCrate_E", Vector3(3.95, y3 + 0.46, -68.4), Vector3(1.2, 0.92, 1.4), wood_crate_mat, frame_iron_mat, 8.0, 24.0)
+
+	# Bancos suaves de neblina/humo denso flotando en pasillos y ático del jefe (atmósfera sofocante)
+	_spawn_ambient_steam_vent(props_root, "HallHaze_F1", Vector3(0.0, 0.45, -7.5), Color(0.45, 0.38, 0.25, 0.085), 3.6)
+	_spawn_ambient_steam_vent(props_root, "HallHaze_F2", Vector3(0.0, y2 + 0.55, -35.5), Color(0.40, 0.38, 0.26, 0.09), 4.2)
+	_spawn_ambient_steam_vent(props_root, "HallHaze_F3", Vector3(0.0, y3 + 0.65, -63.0), Color(0.50, 0.28, 0.20, 0.11), 4.8)
+
+
+func _add_detailed_radiator(parent: Node3D, node_name: String, pos: Vector3, iron_mat: Material, brass_mat: Material) -> StaticBody3D:
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = node_name
+	body.position = pos
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.add_to_group(&"env_low_obstacle")
+	body.set_meta(&"env_damage_bonus", 8.0)
+	body.set_meta(&"env_structure_bonus", 24.0)
+	parent.add_child(body)
+
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var sh: BoxShape3D = BoxShape3D.new()
+	sh.size = Vector3(0.28, 0.72, 1.05)
+	col.shape = sh
+	body.add_child(col)
+
+	# 9 aletas verticales de hierro fundido + colectores superior/inferior + válvula de vapor
+	var fin_count: int = 9
+	for f: int in range(fin_count):
+		var z_off: float = lerpf(-0.44, 0.44, float(f) / float(fin_count - 1))
+		var fin: MeshInstance3D = MeshInstance3D.new()
+		var fm: BoxMesh = BoxMesh.new()
+		fm.size = Vector3(0.24, 0.64, 0.048)
+		fm.material = iron_mat
+		fin.mesh = fm
+		fin.position = Vector3(0.0, 0.02, z_off)
+		body.add_child(fin)
+
+	for my: float in [-0.24, 0.24]:
+		var pipe: MeshInstance3D = MeshInstance3D.new()
+		var pm: CylinderMesh = CylinderMesh.new()
+		pm.top_radius = 0.042
+		pm.bottom_radius = 0.042
+		pm.height = 0.98
+		pm.radial_segments = 10
+		pm.material = iron_mat
+		pipe.mesh = pm
+		pipe.position = Vector3(0.0, my, 0.0)
+		pipe.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		body.add_child(pipe)
+
+	var valve: MeshInstance3D = MeshInstance3D.new()
+	var vm: CylinderMesh = CylinderMesh.new()
+	vm.top_radius = 0.055
+	vm.bottom_radius = 0.055
+	vm.height = 0.022
+	vm.radial_segments = 10
+	vm.material = brass_mat
+	valve.mesh = vm
+	valve.position = Vector3(0.0, 0.36, 0.46)
+	body.add_child(valve)
+	return body
+
+
+func _add_detailed_crate(parent: Node3D, node_name: String, pos: Vector3, sz: Vector3, wood_mat: Material, iron_mat: Material, hp_b: float, st_b: float) -> StaticBody3D:
+	var body: StaticBody3D = _add_static_box(parent, node_name, pos, sz, wood_mat, [&"env_low_obstacle"], hp_b, st_b)
+	# Refuerzos metálicos en tapa, base y esquinas (lectura 3D real de caja de carga)
+	for by: float in [-sz.y * 0.46, sz.y * 0.46]:
+		var rim: MeshInstance3D = MeshInstance3D.new()
+		var rm: BoxMesh = BoxMesh.new()
+		rm.size = Vector3(sz.x + 0.03, 0.06, sz.z + 0.03)
+		rm.material = iron_mat
+		rim.mesh = rm
+		rim.position = Vector3(0.0, by, 0.0)
+		body.add_child(rim)
+	for sx: float in [-1.0, 1.0]:
+		for sz_s: float in [-1.0, 1.0]:
+			var post: MeshInstance3D = MeshInstance3D.new()
+			var pm: BoxMesh = BoxMesh.new()
+			pm.size = Vector3(0.07, sz.y + 0.02, 0.07)
+			pm.material = iron_mat
+			post.mesh = pm
+			post.position = Vector3(sx * (sz.x * 0.48), 0.0, sz_s * (sz.z * 0.48))
+			body.add_child(post)
+	return body
+
+
+func _add_detailed_table(parent: Node3D, node_name: String, pos: Vector3, sz: Vector3, wood_mat: Material, iron_mat: Material) -> StaticBody3D:
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = node_name
+	body.position = pos
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.add_to_group(&"env_low_obstacle")
+	body.set_meta(&"env_damage_bonus", 6.0)
+	body.set_meta(&"env_structure_bonus", 20.0)
+	parent.add_child(body)
+
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var sh: BoxShape3D = BoxShape3D.new()
+	sh.size = sz
+	col.shape = sh
+	body.add_child(col)
+
+	var top_mi: MeshInstance3D = MeshInstance3D.new()
+	var tm: BoxMesh = BoxMesh.new()
+	tm.size = Vector3(sz.x, 0.08, sz.z)
+	tm.material = wood_mat
+	top_mi.mesh = tm
+	top_mi.position = Vector3(0.0, sz.y * 0.5 - 0.04, 0.0)
+	body.add_child(top_mi)
+
+	for lx: float in [-sz.x * 0.44, sz.x * 0.44]:
+		for lz: float in [-sz.z * 0.44, sz.z * 0.44]:
+			var leg: MeshInstance3D = MeshInstance3D.new()
+			var lm: BoxMesh = BoxMesh.new()
+			lm.size = Vector3(0.07, sz.y - 0.06, 0.07)
+			lm.material = iron_mat
+			leg.mesh = lm
+			leg.position = Vector3(lx, -0.03, lz)
+			body.add_child(leg)
+	return body
+
+
+func _spawn_ambient_steam_vent(parent: Node3D, node_name: String, pos: Vector3, col: Color, spread_m: float) -> void:
+	var sh: Shader = load("res://shaders/atmosphere_fog_wisps.gdshader") as Shader
+	if sh == null:
+		return
+	var gp: GPUParticles3D = GPUParticles3D.new()
+	gp.name = node_name
+	gp.amount = 6 if _is_low_perf else 14
+	gp.lifetime = 4.6
+	gp.preprocess = 3.0
+	gp.position = pos
+	gp.visibility_aabb = AABB(Vector3(-spread_m - 2.0, -1.0, -spread_m - 2.0), Vector3(spread_m * 2.0 + 4.0, 6.0, spread_m * 2.0 + 4.0))
+
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"mist_color", col)
+	sm.set_shader_parameter(&"drift_speed", 0.14)
+
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(1.4 + spread_m * 0.45, 1.1 + spread_m * 0.35)
+	qm.material = sm
+	gp.draw_pass_1 = qm
+
+	var pm: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(spread_m * 0.45, 0.25, spread_m * 0.45)
+	pm.direction = Vector3(0.12, 1.0, -0.08).normalized()
+	pm.spread = 35.0
+	pm.initial_velocity_min = 0.14
+	pm.initial_velocity_max = 0.36
+	pm.gravity = Vector3(0.0, 0.04, 0.0)
+	gp.process_material = pm
+	parent.add_child(gp)
 
 
 func _build_reflection_probes() -> void:
@@ -809,4 +961,31 @@ func _make_attic_brick_mat() -> Material:
 	sm.set_shader_parameter(&"brick_scale", Vector2(2.6, 5.2))
 	sm.set_shader_parameter(&"wetness", 0.16)
 	sm.set_shader_parameter(&"parallax_depth", 0.022 if not _is_low_perf else 0.012)
+	return sm
+
+
+func _make_gritty_surface_mat(
+	mode: int,
+	base_col: Color,
+	wear_col: Color,
+	uv_sc: float,
+	grime: float,
+	wet: float,
+	rough: float,
+	met: float
+) -> Material:
+	var sh: Shader = load("res://shaders/gritty_industrial_surface.gdshader") as Shader
+	if sh == null:
+		return _make_mat(base_col, rough, met, wet * 0.25)
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"surface_mode", mode)
+	sm.set_shader_parameter(&"base_color", base_col)
+	sm.set_shader_parameter(&"wear_color", wear_col)
+	sm.set_shader_parameter(&"uv_scale", uv_sc)
+	sm.set_shader_parameter(&"rust_grime", grime)
+	sm.set_shader_parameter(&"wetness", wet)
+	sm.set_shader_parameter(&"base_roughness", rough)
+	sm.set_shader_parameter(&"base_metallic", met)
+	sm.set_shader_parameter(&"parallax_depth", 0.018 if not _is_low_perf else 0.008)
 	return sm

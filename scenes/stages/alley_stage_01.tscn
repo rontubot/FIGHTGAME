@@ -14,12 +14,12 @@
 
 [sub_resource type="Environment" id="Environment_night"]
 background_mode = 1
-background_color = Color(0.025, 0.036, 0.052, 1)
+background_color = Color(0.012, 0.018, 0.028, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.14, 0.19, 0.26, 1)
-ambient_light_energy = 0.42
+ambient_light_color = Color(0.09, 0.135, 0.19, 1)
+ambient_light_energy = 0.26
 tonemap_mode = 3
-tonemap_exposure = 1.08
+tonemap_exposure = 1.04
 tonemap_white = 6.0
 ssr_enabled = true
 ssr_max_steps = 56
@@ -28,23 +28,23 @@ ssr_fade_out = 2.2
 ssr_depth_tolerance = 0.25
 ssao_enabled = true
 ssao_radius = 0.65
-ssao_intensity = 1.85
-ssao_power = 1.55
-ssao_detail = 0.65
+ssao_intensity = 2.05
+ssao_power = 1.65
+ssao_detail = 0.72
 glow_enabled = true
-glow_intensity = 0.72
-glow_strength = 0.95
-glow_bloom = 0.28
+glow_intensity = 0.80
+glow_strength = 0.98
+glow_bloom = 0.30
 glow_blend_mode = 1
-glow_hdr_threshold = 1.1
+glow_hdr_threshold = 1.05
 fog_enabled = true
-fog_light_color = Color(0.05, 0.08, 0.11, 1)
-fog_density = 0.018
+fog_light_color = Color(0.032, 0.056, 0.075, 1)
+fog_density = 0.028
 volumetric_fog_enabled = true
-volumetric_fog_density = 0.02
-volumetric_fog_albedo = Color(0.28, 0.40, 0.44, 1)
-volumetric_fog_emission = Color(0.015, 0.03, 0.035, 1)
-volumetric_fog_length = 32.0
+volumetric_fog_density = 0.030
+volumetric_fog_albedo = Color(0.22, 0.34, 0.38, 1)
+volumetric_fog_emission = Color(0.010, 0.024, 0.028, 1)
+volumetric_fog_length = 28.0
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
 size = Vector3(12, 1, 40)
@@ -52,12 +52,12 @@ size = Vector3(12, 1, 40)
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_wet_asphalt"]
 render_priority = 0
 shader = ExtResource("10_wet_asphalt_shader")
-shader_parameter/asphalt_dry_color = Color(0.085, 0.092, 0.108, 1)
-shader_parameter/asphalt_wet_color = Color(0.026, 0.032, 0.04, 1)
-shader_parameter/puddle_coverage = 0.58
-shader_parameter/puddle_sharpness = 6.8
-shader_parameter/rain_ripple_strength = 0.36
-shader_parameter/rain_speed = 2.6
+shader_parameter/asphalt_dry_color = Color(0.062, 0.068, 0.082, 1)
+shader_parameter/asphalt_wet_color = Color(0.016, 0.020, 0.028, 1)
+shader_parameter/puddle_coverage = 0.60
+shader_parameter/puddle_sharpness = 7.0
+shader_parameter/rain_ripple_strength = 0.42
+shader_parameter/rain_speed = 2.75
 
 [sub_resource type="BoxMesh" id="BoxMesh_floor"]
 material = SubResource("ShaderMaterial_wet_asphalt")
@@ -69,11 +69,11 @@ size = Vector3(1, 9, 40)
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_wet_brick"]
 render_priority = 0
 shader = ExtResource("11_wet_brick_shader")
-shader_parameter/brick_color_a = Color(0.16, 0.095, 0.08, 1)
-shader_parameter/brick_color_b = Color(0.10, 0.068, 0.062, 1)
-shader_parameter/mortar_color = Color(0.048, 0.052, 0.06, 1)
+shader_parameter/brick_color_a = Color(0.12, 0.068, 0.058, 1)
+shader_parameter/brick_color_b = Color(0.072, 0.048, 0.044, 1)
+shader_parameter/mortar_color = Color(0.034, 0.038, 0.044, 1)
 shader_parameter/brick_scale = Vector2(2.6, 5.4)
-shader_parameter/wetness = 0.72
+shader_parameter/wetness = 0.78
 
 [sub_resource type="BoxMesh" id="BoxMesh_side_wall"]
 material = SubResource("ShaderMaterial_wet_brick")
@@ -90,8 +90,9 @@ size = Vector3(12, 9, 1)
 size = Vector3(2.2, 0.9, 1.0)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_low_obs"]
-albedo_color = Color(0.45, 0.31, 0.2, 1)
-roughness = 0.8
+albedo_color = Color(0.22, 0.15, 0.095, 1)
+roughness = 0.76
+metallic = 0.08
 
 [sub_resource type="BoxMesh" id="BoxMesh_low_obs"]
 material = SubResource("StandardMaterial3D_low_obs")

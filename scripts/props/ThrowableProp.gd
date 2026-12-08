@@ -27,6 +27,8 @@ var _needs_ground_settle: bool = false
 var _ground_settle_timer: float = 0.0
 var _is_broken: bool = false
 var _visual_mesh: MeshInstance3D = null
+var _visual_root_node: Node3D = null
+var _highlight_mats: Array[StandardMaterial3D] = []
 var _fighter_sensor: Area3D = null
 var _foot_kick_cooldown: float = 0.0
 var _evaded_by: Array[Node] = []
@@ -64,6 +66,7 @@ func _ready() -> void:
 		if child is MeshInstance3D:
 			_visual_mesh = child as MeshInstance3D
 			break
+	_build_detailed_prop_model()
 
 
 func _physics_process(delta: float) -> void:
@@ -175,14 +178,156 @@ func is_evaded_by(actor: Node) -> bool:
 
 
 func set_interactive_highlight(enabled: bool) -> void:
-	if _visual_mesh == null:
-		return
-	var mat: Material = _visual_mesh.get_active_material(0)
-	if mat is StandardMaterial3D:
-		var std_mat: StandardMaterial3D = mat as StandardMaterial3D
-		std_mat.emission_enabled = enabled and can_be_thrown()
-		std_mat.emission = highlight_color
-		std_mat.emission_energy_multiplier = 0.65 if (enabled and can_be_thrown()) else 0.0
+	var active_hl: bool = enabled and can_be_thrown()
+	for std_mat: StandardMaterial3D in _highlight_mats:
+		if std_mat != null:
+			std_mat.emission_enabled = active_hl
+			std_mat.emission = highlight_color
+			std_mat.emission_energy_multiplier = 0.28 if active_hl else 0.0
+	if _highlight_mats.is_empty() and _visual_mesh != null:
+		var mat: Material = _visual_mesh.get_active_material(0)
+		if mat is StandardMaterial3D:
+			var fallback_m: StandardMaterial3D = mat as StandardMaterial3D
+			fallback_m.emission_enabled = active_hl
+			fallback_m.emission = highlight_color
+			fallback_m.emission_energy_multiplier = 0.28 if active_hl else 0.0
+
+
+## Reemplaza el cilindro genérico por un modelo 3D detallado y desgastado acorde al `display_name`
+## (botella de vidrio oscura, extintor, caja de herramientas, microondas, bidón o caja metálica).
+func _build_detailed_prop_model() -> void:
+	if _visual_mesh != null:
+		_visual_mesh.visible = false
+	_highlight_mats.clear()
+
+	_visual_root_node = Node3D.new()
+	_visual_root_node.name = "DetailedPropVisual"
+	add_child(_visual_root_node)
+
+	var low: String = display_name.to_lower()
+	var dark_iron: StandardMaterial3D = _make_prop_mat(Color(0.08, 0.085, 0.095, 1.0), 0.44, 0.82, false)
+	var rust_metal: StandardMaterial3D = _make_prop_mat(Color(0.18, 0.095, 0.06, 1.0), 0.72, 0.48, false)
+	var brass_m: StandardMaterial3D = _make_prop_mat(Color(0.56, 0.44, 0.20, 1.0), 0.34, 0.86, false)
+	var rubber_m: StandardMaterial3D = _make_prop_mat(Color(0.045, 0.045, 0.05, 1.0), 0.88, 0.0, false)
+
+	if low.contains("extintor") or low.contains("extinguisher"):
+		# Extintor industrial rojo oscuro gastado + manguera curva + válvula de latón + manómetro
+		var red_tank: StandardMaterial3D = _make_prop_mat(Color(0.36, 0.055, 0.05, 1.0), 0.40, 0.48, true)
+		var label_m: StandardMaterial3D = _make_prop_mat(Color(0.58, 0.54, 0.44, 1.0), 0.78, 0.0, false)
+		_add_prop_cyl(Vector3(0.0, 0.21, 0.0), 0.092, 0.095, 0.36, red_tank)
+		_add_prop_cyl(Vector3(0.0, 0.39, 0.0), 0.036, 0.090, 0.05, red_tank)
+		_add_prop_cyl(Vector3(0.0, 0.025, 0.0), 0.098, 0.098, 0.035, dark_iron)
+		_add_prop_cyl(Vector3(0.0, 0.24, 0.0), 0.095, 0.095, 0.09, label_m)
+		_add_prop_cyl(Vector3(0.0, 0.44, 0.0), 0.024, 0.028, 0.06, brass_m)
+		_add_prop_box(Vector3(0.045, 0.475, 0.0), Vector3(0.11, 0.018, 0.022), dark_iron, Vector3(0.0, 0.0, 14.0))
+		_add_prop_box(Vector3(-0.045, 0.455, 0.0), Vector3(0.08, 0.016, 0.018), dark_iron, Vector3(0.0, 0.0, -8.0))
+		_add_prop_cyl(Vector3(-0.105, 0.30, 0.02), 0.015, 0.018, 0.24, rubber_m, Vector3(0.0, 0.0, 12.0))
+		_add_prop_cyl(Vector3(0.0, 0.44, 0.03), 0.018, 0.018, 0.012, label_m, Vector3(90.0, 0.0, 0.0))
+
+	elif low.contains("microondas") or low.contains("microwave"):
+		# Microondas sucio gris carbón + puerta de vidrio ahumado + manija + reloj LED ámbar tenue
+		var body_m: StandardMaterial3D = _make_prop_mat(Color(0.13, 0.135, 0.145, 1.0), 0.46, 0.55, true)
+		var glass_m: StandardMaterial3D = _make_prop_mat(Color(0.025, 0.035, 0.042, 1.0), 0.10, 0.25, false)
+		var led_m: StandardMaterial3D = _make_prop_mat(Color(0.75, 0.34, 0.12, 1.0), 0.30, 0.0, false)
+		led_m.emission_enabled = true
+		led_m.emission = Color(0.95, 0.38, 0.10, 1.0)
+		led_m.emission_energy_multiplier = 1.6
+		_add_prop_box(Vector3(0.0, 0.17, 0.0), Vector3(0.50, 0.30, 0.34), body_m)
+		_add_prop_box(Vector3(-0.06, 0.17, 0.173), Vector3(0.32, 0.22, 0.016), glass_m)
+		_add_prop_box(Vector3(0.10, 0.17, 0.188), Vector3(0.022, 0.19, 0.024), dark_iron)
+		_add_prop_box(Vector3(0.18, 0.17, 0.172), Vector3(0.10, 0.24, 0.014), dark_iron)
+		_add_prop_box(Vector3(0.18, 0.24, 0.181), Vector3(0.068, 0.028, 0.008), led_m)
+		for fx: float in [-0.20, 0.20]:
+			for fz: float in [-0.12, 0.12]:
+				_add_prop_cyl(Vector3(fx, 0.012, fz), 0.022, 0.022, 0.024, rubber_m)
+
+	elif low.contains("herramienta") or low.contains("toolbox"):
+		# Caja de herramientas metálica roja oxidada con tapa a dos aguas, broches de acero y asa
+		var box_red: StandardMaterial3D = _make_prop_mat(Color(0.30, 0.075, 0.065, 1.0), 0.52, 0.56, true)
+		_add_prop_box(Vector3(0.0, 0.11, 0.0), Vector3(0.46, 0.20, 0.22), box_red)
+		_add_prop_box(Vector3(0.0, 0.23, 0.0), Vector3(0.45, 0.06, 0.18), box_red)
+		_add_prop_box(Vector3(0.0, 0.265, 0.0), Vector3(0.42, 0.025, 0.12), rust_metal)
+		_add_prop_box(Vector3(0.0, 0.305, 0.0), Vector3(0.18, 0.020, 0.022), dark_iron)
+		_add_prop_box(Vector3(-0.085, 0.285, 0.0), Vector3(0.020, 0.045, 0.020), dark_iron)
+		_add_prop_box(Vector3(0.085, 0.285, 0.0), Vector3(0.020, 0.045, 0.020), dark_iron)
+		for lx: float in [-0.13, 0.13]:
+			_add_prop_box(Vector3(lx, 0.195, 0.114), Vector3(0.036, 0.055, 0.016), brass_m)
+			_add_prop_box(Vector3(lx, 0.195, -0.114), Vector3(0.036, 0.055, 0.016), brass_m)
+
+	elif low.contains("bidón") or low.contains("bidon") or low.contains("drum"):
+		# Bidón metálico industrial abollado/oxidado con aros de refuerzo y franja de peligro
+		var drum_m: StandardMaterial3D = _make_prop_mat(Color(0.11, 0.15, 0.12, 1.0), 0.54, 0.62, true)
+		var warn_m: StandardMaterial3D = _make_prop_mat(Color(0.48, 0.34, 0.08, 1.0), 0.68, 0.12, false)
+		_add_prop_cyl(Vector3(0.0, 0.24, 0.0), 0.165, 0.165, 0.46, drum_m)
+		for ry: float in [0.04, 0.18, 0.31, 0.45]:
+			_add_prop_cyl(Vector3(0.0, ry, 0.0), 0.175, 0.175, 0.026, rust_metal)
+		_add_prop_cyl(Vector3(0.0, 0.245, 0.0), 0.168, 0.168, 0.075, warn_m)
+		_add_prop_cyl(Vector3(0.06, 0.48, 0.04), 0.024, 0.024, 0.022, dark_iron)
+		_add_prop_cyl(Vector3(-0.07, 0.48, -0.03), 0.016, 0.016, 0.022, dark_iron)
+
+	elif low.contains("caja") or low.contains("crate"):
+		# Caja metálica / militar de contrabando con cantoneras de hierro, cierres y costillas
+		var crate_m: StandardMaterial3D = _make_prop_mat(Color(0.13, 0.145, 0.125, 1.0), 0.58, 0.46, true)
+		var stencil_m: StandardMaterial3D = _make_prop_mat(Color(0.42, 0.34, 0.16, 1.0), 0.78, 0.05, false)
+		_add_prop_box(Vector3(0.0, 0.17, 0.0), Vector3(0.42, 0.32, 0.32), crate_m)
+		_add_prop_box(Vector3(0.0, 0.335, 0.0), Vector3(0.44, 0.035, 0.34), dark_iron)
+		_add_prop_box(Vector3(0.0, 0.018, 0.0), Vector3(0.44, 0.036, 0.34), dark_iron)
+		_add_prop_box(Vector3(0.0, 0.17, 0.163), Vector3(0.28, 0.045, 0.010), stencil_m)
+		_add_prop_box(Vector3(0.0, 0.17, -0.163), Vector3(0.28, 0.045, 0.010), stencil_m)
+		for cx: float in [-0.20, 0.20]:
+			for cz: float in [-0.15, 0.15]:
+				_add_prop_box(Vector3(cx, 0.17, cz), Vector3(0.045, 0.33, 0.045), rust_metal)
+
+	else:
+		# Botella de vidrio oscuro nocturno (verde esmeralda/ámbar sucio) con cuello, tapa oxidada y etiqueta vieja
+		var glass_col: Color = Color(0.045, 0.18, 0.09, 1.0) if (hash(name) % 2 == 0) else Color(0.20, 0.11, 0.035, 1.0)
+		var bottle_glass: StandardMaterial3D = _make_prop_mat(glass_col, 0.14, 0.12, true)
+		bottle_glass.clearcoat_enabled = true
+		bottle_glass.clearcoat = 0.72
+		bottle_glass.clearcoat_roughness = 0.12
+		var paper_lbl: StandardMaterial3D = _make_prop_mat(Color(0.48, 0.44, 0.35, 1.0), 0.88, 0.0, false)
+		_add_prop_cyl(Vector3(0.0, 0.11, 0.0), 0.052, 0.055, 0.22, bottle_glass)
+		_add_prop_cyl(Vector3(0.0, 0.255, 0.0), 0.022, 0.052, 0.075, bottle_glass)
+		_add_prop_cyl(Vector3(0.0, 0.34, 0.0), 0.019, 0.022, 0.10, bottle_glass)
+		_add_prop_cyl(Vector3(0.0, 0.398, 0.0), 0.022, 0.022, 0.022, brass_m)
+		_add_prop_cyl(Vector3(0.0, 0.12, 0.0), 0.0545, 0.0545, 0.095, paper_lbl)
+
+
+func _make_prop_mat(col: Color, rough: float, met: float, track_highlight: bool) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = met
+	if track_highlight:
+		_highlight_mats.append(m)
+	return m
+
+
+func _add_prop_box(pos: Vector3, sz: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = sz
+	bm.material = mat
+	mi.mesh = bm
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	_visual_root_node.add_child(mi)
+	return mi
+
+
+func _add_prop_cyl(pos: Vector3, top_r: float, bot_r: float, h: float, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = top_r
+	cm.bottom_radius = bot_r
+	cm.height = h
+	cm.radial_segments = 14
+	cm.material = mat
+	mi.mesh = cm
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	_visual_root_node.add_child(mi)
+	return mi
 
 
 func _build_hit_attack() -> AttackData:
@@ -378,14 +523,10 @@ func _is_resting_on_ground() -> bool:
 
 
 func _apply_wear_visual() -> void:
-	if _visual_mesh == null:
-		return
-	var mat: Material = _visual_mesh.get_active_material(0)
-	if mat is StandardMaterial3D:
-		var dup: StandardMaterial3D = (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-		dup.albedo_color = dup.albedo_color.darkened(0.22)
-		dup.roughness = minf(0.95, dup.roughness + 0.20)
-		_visual_mesh.set_surface_override_material(0, dup)
+	for std_mat: StandardMaterial3D in _highlight_mats:
+		if std_mat != null:
+			std_mat.albedo_color = std_mat.albedo_color.darkened(0.24)
+			std_mat.roughness = minf(0.95, std_mat.roughness + 0.18)
 
 
 func _shatter_prop() -> void:
