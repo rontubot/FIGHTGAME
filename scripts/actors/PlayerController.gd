@@ -604,11 +604,10 @@ func _update_combat_readiness() -> void:
 		var top_threat: Dictionary = threat_perception.visible_threats[0]
 		var dist: float = float(top_threat.get("distance", 99.0))
 		var score: float = float(top_threat.get("threat_score", 0.0))
-		# Si un rival ya está alerta o muy cerca de pie (< 4.8m), el protagonista sube los brazos
-		if active_hostiles > 0 or dist < 5.2:
-			var prox_ready: float = clampf((6.2 - dist) / 2.2, 0.0, 1.0)
-			target_ready = maxf(target_ready, prox_ready)
-			var aggr_from_threat: float = clampf(score / 8.5, 0.25, 1.0)
+		# Transición limpia y decidida (evita quedarse atascado a 0.45 entre postura de combate y caminata herida)
+		if active_hostiles > 0 or dist < 4.5:
+			target_ready = 1.0
+			var aggr_from_threat: float = clampf(score / 8.5, 0.28, 1.0)
 			target_aggr = maxf(target_aggr, aggr_from_threat)
 
 	set_combat_readiness(target_ready, target_aggr)
@@ -855,25 +854,23 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 	var overall_pain: float = combat_component.get_overall_pain_ratio()
 	var stam_r: float = combat_component.get_stamina_ratio()
 
-	# La salud global (HP < 60%) gobierna el estado crítico de latidos, mareo, túnel visual y blanco y negro:
-	# al curarse / recuperar salud por encima del 60%, desaparecen latidos, borrosidad y mareo,
-	# aunque el cuerpo conserve sus lesiones localizadas (puntos rojos, cojera, brazo adolorido, etc.).
+	# La salud baja real (HP < 46%) activa progresivamente latidos, desenfoque y túnel visual:
+	# con salud media (40–46%) es muy sutil y solo se intensifica claramente al acercarse a estado crítico (< 28%).
 	var target_sev: float = 0.0
-	if hp_r < 0.60:
-		var lin: float = clampf((0.60 - hp_r) / 0.60, 0.0, 1.0)
-		var hp_gate: float = clampf((0.60 - hp_r) / 0.18, 0.0, 1.0)
-		target_sev = pow(lin, 0.82)
-		# Las heridas corporales y el dolor agudo amplifican el trauma SOLO mientras la salud siga baja
+	if hp_r < 0.46:
+		var lin: float = clampf((0.46 - hp_r) / 0.46, 0.0, 1.0)
+		var hp_gate: float = clampf((0.46 - hp_r) / 0.16, 0.0, 1.0)
+		target_sev = pow(lin, 1.32)
 		var body_amp: float = 0.0
-		if overall_pain >= 0.30:
-			body_amp = maxf(body_amp, clampf((overall_pain - 0.30) / 0.70, 0.0, 1.0) * 0.28)
-		if head_r < 0.65:
-			body_amp = maxf(body_amp, clampf((0.65 - head_r) / 0.65, 0.0, 1.0) * 0.30)
-		if torso_r < 0.55:
-			body_amp = maxf(body_amp, clampf((0.55 - torso_r) / 0.55, 0.0, 1.0) * 0.20)
-		target_sev = clampf(target_sev + body_amp * hp_gate, 0.0, 1.0)
-		if target_sev > 0.10 and stam_r < 0.30:
-			target_sev = minf(1.0, target_sev + (0.30 - stam_r) * 0.38 * hp_gate)
+		if overall_pain >= 0.35:
+			body_amp = maxf(body_amp, clampf((overall_pain - 0.35) / 0.65, 0.0, 1.0) * 0.16)
+		if head_r < 0.55:
+			body_amp = maxf(body_amp, clampf((0.55 - head_r) / 0.55, 0.0, 1.0) * 0.18)
+		if torso_r < 0.48:
+			body_amp = maxf(body_amp, clampf((0.48 - torso_r) / 0.48, 0.0, 1.0) * 0.12)
+		target_sev = clampf(target_sev + body_amp * hp_gate, 0.0, 0.92)
+		if target_sev > 0.12 and stam_r < 0.25:
+			target_sev = minf(0.95, target_sev + (0.25 - stam_r) * 0.24 * hp_gate)
 
 	_injury_intensity = lerpf(_injury_intensity, target_sev, clampf(delta * (5.2 if target_sev < _injury_intensity else 4.2), 0.0, 1.0))
 	if target_sev <= 0.001 and _injury_intensity < 0.008:
