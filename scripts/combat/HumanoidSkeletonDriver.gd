@@ -44,6 +44,9 @@ var _ragdoll_interp_bones: Array[Dictionary] = []
 var _ragdoll_settle_timer: float = 0.0
 var _ragdoll_wake_timer: float = 0.0
 var _ragdoll_nudge_cooldown: float = 0.0
+## Sombra de contacto suave bajo pies / cuerpo ragdoll (elimina sensación de flotación en todos los Stages y en WebGL2)
+var _contact_shadow_mesh: MeshInstance3D = null
+var _contact_shadow_mat: ShaderMaterial = null
 
 ## Mapeo jerárquico padre -> hijo: cada entrada enlaza un hueso del Skeleton3D con un joint del rig procedural
 var _bone_links: Array[Dictionary] = []
@@ -149,6 +152,7 @@ func ensure_initialized() -> void:
 	_cache_skeleton_mapping()
 	_attach_combat_sockets()
 	_attach_bone_hurtboxes()
+	_build_contact_shadow()
 
 
 func set_weapon_visible(show_weapon: bool) -> void:
@@ -557,6 +561,7 @@ func _process(delta: float) -> void:
 	if _ragdoll_active:
 		if not _ragdoll_frozen:
 			_sync_ragdoll_to_skeleton()
+			_update_contact_shadow()
 		return
 
 	# Respaldo de seguridad: si el luchador murió sin activar ragdoll aún, activarlo de inmediato
@@ -676,6 +681,7 @@ func _process(delta: float) -> void:
 
 	# 4. Solver de contacto exacto pies-suelo: mantiene el pie de apoyo plantado al milímetro en el asfalto
 	_apply_exact_foot_grounding(dt, base_hips_pose_pos)
+	_update_contact_shadow()
 
 
 func _compute_local_basis_to_visual(node: Node3D) -> Basis:
@@ -1366,9 +1372,11 @@ func _configure_character_meshes_and_materials(root_node: Node) -> void:
 		if is_hair or is_eyelash:
 			mi.lod_bias = 128.0
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		elif _is_low_perf and not _is_player_owner:
-			# En Web/Rendimiento usar LODs automáticos más ligeros en enemigos para reducir triángulos skinned
-			mi.lod_bias = 0.55
+		else:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			if _is_low_perf and not _is_player_owner:
+				# En Web/Rendimiento usar LODs automáticos más ligeros en enemigos para reducir triángulos skinned
+				mi.lod_bias = 0.55
 
 		if mi.mesh != null:
 			var model_key: String = model_scene.resource_path if model_scene != null else "model"
@@ -1439,3 +1447,68 @@ func _detect_indoor_stage() -> bool:
 	if tree == null or tree.current_scene == null:
 		return false
 	return tree.current_scene.find_child("HallwayAtmosphereBuilder", true, false) != null
+
+
+func _build_contact_shadow() -> void:
+	if _contact_shadow_mesh != null:
+		return
+	var sh: Shader = load("res://shaders/contact_shadow.gdshader") as Shader
+	if sh == null:
+		return
+	_contact_shadow_mat = ShaderMaterial.new()
+	_contact_shadow_mat.shader = sh
+	_contact_shadow_mat.render_priority = -1
+	_contact_shadow_mat.set_shader_parameter(&"opacity", 0.52)
+
+	var pm: PlaneMesh = PlaneMesh.new()
+	pm.size = Vector2(1.05, 1.05)
+	pm.material = _contact_shadow_mat
+
+	_contact_shadow_mesh = MeshInstance3D.new()
+	_contact_shadow_mesh.name = "GroundContactShadow"
+	_contact_shadow_mesh.mesh = pm
+	_contact_shadow_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_contact_shadow_mesh.top_level = true
+	add_child(_contact_shadow_mesh)
+	_update_contact_shadow()
+
+
+func _update_contact_shadow() -> void:
+	if _contact_shadow_mesh == null or _contact_shadow_mat == null or _owner_fighter == null or not is_instance_valid(_owner_fighter):
+		return
+	var base_y: float = _owner_fighter.global_position.y
+	if _ragdoll_active and _ragdoll_hips_body != null and is_instance_valid(_ragdoll_hips_body):
+		var hips_p: Vector3 = _ragdoll_hips_body.global_position
+		var chest_b: RigidBody3D = _ragdoll_body_by_suffix.get("Spine2", null) as RigidBody3D
+		var center_p: Vector3 = hips_p
+		var yaw: float = 0.0
+		if chest_b != null and is_instance_valid(chest_b):
+			var cp: Vector3 = chest_b.global_position
+			center_p = hips_p.lerp(cp, 0.45)
+			var flat_d: Vector3 = Vector3(cp.x - hips_p.x, 0.0, cp.z - hips_p.z)
+			if flat_d.length_squared() > 0.002:
+				yaw = atan2(flat_d.x, flat_d.z)
+		var ground_y: float = minf(base_y, center_p.y - 0.14)
+		var height_above: float = maxf(0.0, center_p.y - ground_y)
+		var op: float = clampf(0.56 - height_above * 0.42, 0.12, 0.56)
+		_contact_shadow_mesh.global_position = Vector3(center_p.x, ground_y + 0.016, center_p.z)
+		_contact_shadow_mesh.rotation = Vector3(0.0, yaw, 0.0)
+		_contact_shadow_mesh.scale = Vector3(1.15, 1.0, 1.65)
+		_contact_shadow_mat.set_shader_parameter(&"opacity", op)
+		return
+
+	var cx: float = _owner_fighter.global_position.x
+	var cz: float = _owner_fighter.global_position.z
+	var air_h: float = 0.0
+	if _stickman != null and _stickman.pelvis != null:
+		var world_pelvis: Vector3 = _stickman.pelvis.global_position
+		cx = lerpf(cx, world_pelvis.x, 0.65)
+		cz = lerpf(cz, world_pelvis.z, 0.65)
+		air_h = maxf(0.0, (world_pelvis.y - base_y) - 0.96)
+	var is_air: bool = _stickman != null and (_stickman.is_parkour_airborne() or _stickman.is_airborne_free())
+	var height_fade: float = clampf(1.0 - air_h * 0.85, 0.16, 1.0) * (0.62 if is_air else 1.0)
+	var scale_spread: float = 1.0 + air_h * 0.45
+	_contact_shadow_mesh.global_position = Vector3(cx, base_y + 0.015, cz)
+	_contact_shadow_mesh.rotation = Vector3.ZERO
+	_contact_shadow_mesh.scale = Vector3(scale_spread, 1.0, scale_spread)
+	_contact_shadow_mat.set_shader_parameter(&"opacity", 0.52 * height_fade)

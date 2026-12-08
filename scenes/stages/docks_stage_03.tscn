@@ -25,8 +25,10 @@ ssr_fade_in = 0.14
 ssr_fade_out = 2.2
 ssr_depth_tolerance = 0.25
 ssao_enabled = true
-ssao_radius = 0.85
-ssao_intensity = 1.35
+ssao_radius = 0.65
+ssao_intensity = 1.85
+ssao_power = 1.55
+ssao_detail = 0.65
 glow_enabled = true
 glow_intensity = 0.68
 glow_strength = 0.92
@@ -62,8 +64,12 @@ environment = SubResource("Environment_docks")
 [node name="MoonDirectionalLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866, -0.353, 0.353, 0, 0.707, 0.707, -0.5, -0.612, 0.612, 0, 18, 0)
 light_color = Color(0.55, 0.72, 0.94, 1)
-light_energy = 0.48
-shadow_enabled = false
+light_energy = 0.52
+shadow_enabled = true
+shadow_bias = 0.028
+shadow_normal_bias = 0.56
+shadow_blur = 1.45
+directional_shadow_max_distance = 62.0
 
 [node name="Environment" type="Node3D" parent="."]
 

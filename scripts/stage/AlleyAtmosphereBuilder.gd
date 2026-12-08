@@ -269,7 +269,15 @@ func _build_birra_verde_storefront() -> void:
 	_neon_light.light_energy = 4.8
 	_neon_light.omni_range = 14.5
 	_neon_light.omni_attenuation = 1.35
-	_neon_light.shadow_enabled = not _is_low_perf
+	_neon_light.shadow_enabled = true
+	_neon_light.shadow_bias = 0.032
+	_neon_light.shadow_normal_bias = 0.44
+	_neon_light.shadow_blur = 1.65
+	_neon_light.shadow_opacity = 0.94
+	_neon_light.distance_fade_enabled = true
+	_neon_light.distance_fade_begin = 26.0
+	_neon_light.distance_fade_shadow = 18.0
+	_neon_light.distance_fade_length = 6.0
 	store_root.add_child(_neon_light)
 
 	# Rejilla de ventilación oscura a la izquierda (primer plano)
@@ -305,8 +313,10 @@ func _build_back_streetlight_and_horizon() -> void:
 	# Poste curvo de farola al fondo derecho proyectando contraluz hacia el centro
 	_add_cylinder(lamp_root, Vector3(4.35, 3.7, -14.2), 0.09, 0.11, 7.4, pole_mat)
 	_add_box(lamp_root, Vector3(3.15, 7.35, -14.2), Vector3(2.5, 0.10, 0.10), pole_mat)
-	_add_box(lamp_root, Vector3(2.05, 7.22, -14.2), Vector3(0.55, 0.14, 0.30), pole_mat)
-	_add_sphere(lamp_root, Vector3(2.05, 7.12, -14.2), 0.16, bulb_mat)
+	var hood_mi: MeshInstance3D = _add_box(lamp_root, Vector3(2.05, 7.22, -14.2), Vector3(0.55, 0.14, 0.30), pole_mat)
+	hood_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var bulb_mi: MeshInstance3D = _add_sphere(lamp_root, Vector3(2.05, 7.12, -14.2), 0.16, bulb_mat)
+	bulb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Luz fría potente de contraluz (crea rim-light y silueta dramática en la lluvia)
 	var back_light: OmniLight3D = OmniLight3D.new()
@@ -316,10 +326,18 @@ func _build_back_streetlight_and_horizon() -> void:
 	back_light.light_energy = 7.2
 	back_light.omni_range = 26.0
 	back_light.omni_attenuation = 1.25
-	back_light.shadow_enabled = not _is_low_perf
+	back_light.shadow_enabled = true
+	back_light.shadow_bias = 0.036
+	back_light.shadow_normal_bias = 0.46
+	back_light.shadow_blur = 1.55
+	back_light.shadow_opacity = 0.94
+	back_light.distance_fade_enabled = true
+	back_light.distance_fade_begin = 34.0
+	back_light.distance_fade_shadow = 24.0
+	back_light.distance_fade_length = 8.0
 	lamp_root.add_child(back_light)
 
-	# Haz cónico suave translúcido bajo la farola para simular dispersión en lluvia
+	# Haz cónico suave translúcido bajo la farola para simular dispersión en lluvia (jamás proyecta sombra sólida)
 	var cone_mat: StandardMaterial3D = StandardMaterial3D.new()
 	cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -327,7 +345,8 @@ func _build_back_streetlight_and_horizon() -> void:
 	cone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	cone_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	cone_mat.albedo_color = Color(0.46, 0.62, 0.78, 0.065)
-	_add_cylinder(lamp_root, Vector3(1.85, 3.85, -14.0), 0.25, 3.6, 6.5, cone_mat)
+	var cone_mi: MeshInstance3D = _add_cylinder(lamp_root, Vector3(1.85, 3.85, -14.0), 0.25, 3.6, 6.5, cone_mat)
+	cone_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Silueta de edificio cerrando el fondo del callejón (con ventanas tenues)
 	var bg_bldg_mat: StandardMaterial3D = _make_wet_mat(Color(0.05, 0.06, 0.08, 1.0), 0.65, 0.08)

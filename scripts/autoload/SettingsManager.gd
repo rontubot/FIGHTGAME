@@ -196,12 +196,18 @@ func _apply_scene_video_settings() -> void:
 				env.ssao_enabled = bool(base_d.get("ssao", false))
 				env.volumetric_fog_enabled = bool(base_d.get("vol_fog", false))
 
-		var allowed_positional_shadows: int = 0 if graphics_quality == QUALITY_PERFORMANCE else (1 if graphics_quality == QUALITY_BALANCED else 99)
-		var used_positional_shadows: int = 0
+		# En lugar de apagar sombras fijas en pisos superiores, usamos `distance_fade_shadow` para que
+		# SOLO las 2-3 luces más cercanas al jugador rendericen shadow maps en cualquier piso o zona.
 		for lt: Light3D in lights:
 			var lid: int = lt.get_instance_id()
 			if not _light_base_props.has(lid):
-				var entry: Dictionary = {"shadow": lt.shadow_enabled}
+				var entry: Dictionary = {
+					"shadow": lt.shadow_enabled,
+					"dist_fade": lt.distance_fade_enabled,
+					"dist_begin": lt.distance_fade_begin,
+					"dist_shadow": lt.distance_fade_shadow,
+					"dist_length": lt.distance_fade_length,
+				}
 				if lt is DirectionalLight3D:
 					var dl_init: DirectionalLight3D = lt as DirectionalLight3D
 					entry["dir_mode"] = dl_init.directional_shadow_mode
@@ -216,25 +222,30 @@ func _apply_scene_video_settings() -> void:
 				dl.shadow_enabled = orig_shadow
 				if graphics_quality == QUALITY_PERFORMANCE:
 					dl.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-					dl.directional_shadow_max_distance = 24.0
+					dl.directional_shadow_max_distance = 28.0
 				elif graphics_quality == QUALITY_BALANCED:
 					dl.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-					dl.directional_shadow_max_distance = 36.0
+					dl.directional_shadow_max_distance = 42.0
 				else:
 					dl.directional_shadow_mode = int(lbase.get("dir_mode", DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)) as DirectionalLight3D.ShadowMode
-					dl.directional_shadow_max_distance = float(lbase.get("dir_dist", 100.0))
+					dl.directional_shadow_max_distance = float(lbase.get("dir_dist", 60.0))
 			else:
-				if orig_shadow and used_positional_shadows < allowed_positional_shadows:
-					lt.shadow_enabled = true
-					used_positional_shadows += 1
-				else:
-					lt.shadow_enabled = false
+				lt.shadow_enabled = orig_shadow
 				if graphics_quality == QUALITY_PERFORMANCE:
 					lt.distance_fade_enabled = true
-					lt.distance_fade_begin = 14.0
-					lt.distance_fade_length = 7.0
+					lt.distance_fade_begin = 15.0
+					lt.distance_fade_shadow = 10.5
+					lt.distance_fade_length = 6.0
+				elif graphics_quality == QUALITY_BALANCED:
+					lt.distance_fade_enabled = true
+					lt.distance_fade_begin = 24.0
+					lt.distance_fade_shadow = 15.0
+					lt.distance_fade_length = 6.5
 				else:
-					lt.distance_fade_enabled = false
+					lt.distance_fade_enabled = bool(lbase.get("dist_fade", false))
+					lt.distance_fade_begin = float(lbase.get("dist_begin", 36.0))
+					lt.distance_fade_shadow = float(lbase.get("dist_shadow", 22.0))
+					lt.distance_fade_length = float(lbase.get("dist_length", 8.0))
 
 		for pr: ReflectionProbe in probes:
 			pr.visible = (graphics_quality == QUALITY_HIGH)

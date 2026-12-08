@@ -236,7 +236,14 @@ func _build_drug_deal_setpiece_and_van() -> void:
 	van_spot.light_energy = 5.2
 	van_spot.spot_range = 16.0
 	van_spot.spot_angle = 42.0
-	van_spot.shadow_enabled = not _is_low_perf
+	van_spot.shadow_enabled = true
+	van_spot.shadow_bias = 0.032
+	van_spot.shadow_normal_bias = 0.42
+	van_spot.shadow_blur = 1.5
+	van_spot.distance_fade_enabled = true
+	van_spot.distance_fade_begin = 24.0
+	van_spot.distance_fade_shadow = 16.0
+	van_spot.distance_fade_length = 6.0
 	van_root.add_child(van_spot)
 
 	# 2. Mesa del intercambio de droga (z = +3.2): maletines abiertos, paquetes blancos y fajos de billetes
@@ -522,16 +529,16 @@ func _build_lighting_and_towers() -> void:
 	cyan_bulb.emission = Color(0.28, 0.86, 1.0, 1.0)
 	cyan_bulb.emission_energy_multiplier = 4.2
 
-	# Torres de reflectores portuarios a lo largo del muelle y el barco
+	# Torres de reflectores portuarios a lo largo del muelle y el barco (sombras nítidas por proximidad)
 	var lamp_list: Array[Dictionary] = [
-		{"pos": Vector3(5.2, 6.2, 11.5), "color": Color(1.0, 0.76, 0.42, 1.0), "energy": 3.4, "range": 16.0, "shadow": false, "cyan": false},
-		{"pos": Vector3(-5.0, 6.2, -3.5), "color": Color(0.68, 0.86, 1.0, 1.0), "energy": 3.2, "range": 16.0, "shadow": false, "cyan": true},
-		{"pos": Vector3(4.8, 6.2, -18.5), "color": Color(1.0, 0.74, 0.38, 1.0), "energy": 3.6, "range": 17.0, "shadow": false, "cyan": false},
+		{"pos": Vector3(5.2, 6.2, 11.5), "color": Color(1.0, 0.76, 0.42, 1.0), "energy": 3.4, "range": 16.0, "shadow": true, "cyan": false},
+		{"pos": Vector3(-5.0, 6.2, -3.5), "color": Color(0.68, 0.86, 1.0, 1.0), "energy": 3.2, "range": 16.0, "shadow": true, "cyan": true},
+		{"pos": Vector3(4.8, 6.2, -18.5), "color": Color(1.0, 0.74, 0.38, 1.0), "energy": 3.6, "range": 17.0, "shadow": true, "cyan": false},
 		{"pos": Vector3(-4.8, 4.2, -26.0), "color": Color(0.32, 0.90, 1.0, 1.0), "energy": 3.8, "range": 14.0, "shadow": true, "cyan": true, "neon": true},
-		{"pos": Vector3(4.6, 6.2, -37.0), "color": Color(1.0, 0.76, 0.40, 1.0), "energy": 3.8, "range": 17.0, "shadow": false, "cyan": false},
+		{"pos": Vector3(4.6, 6.2, -37.0), "color": Color(1.0, 0.76, 0.40, 1.0), "energy": 3.8, "range": 17.0, "shadow": true, "cyan": false},
 		# Cubierta principal del buque carguero
 		{"pos": Vector3(0.0, DECK_Y + 6.4, -52.5), "color": Color(1.0, 0.80, 0.48, 1.0), "energy": 4.2, "range": 18.0, "shadow": true, "cyan": false},
-		{"pos": Vector3(-4.8, DECK_Y + 6.4, -66.0), "color": Color(0.64, 0.84, 1.0, 1.0), "energy": 3.8, "range": 18.0, "shadow": false, "cyan": true},
+		{"pos": Vector3(-4.8, DECK_Y + 6.4, -66.0), "color": Color(0.64, 0.84, 1.0, 1.0), "energy": 3.8, "range": 18.0, "shadow": true, "cyan": true},
 		{"pos": Vector3(0.0, DECK_Y + 2.6, -78.2), "color": Color(1.0, 0.34, 0.22, 1.0), "energy": 2.8, "range": 9.5, "shadow": false, "cyan": false},
 		# Puente Superior — Arena del Líder de la Mafia
 		{"pos": Vector3(0.0, BRIDGE_Y + 6.5, -94.0), "color": Color(1.0, 0.84, 0.60, 1.0), "energy": 5.0, "range": 20.0, "shadow": true, "cyan": false},
@@ -547,7 +554,8 @@ func _build_lighting_and_towers() -> void:
 		# Poste industrial para reflectores de muelle
 		if lpos.y >= 5.5 and lpos.z > -44.0:
 			_add_visual_box(lights_root, "Pole_%d" % i, Vector3(lpos.x, lpos.y * 0.5, lpos.z), Vector3(0.18, lpos.y, 0.18), pole_mat)
-		_add_visual_box(lights_root, "Bulb_%d" % i, lpos, Vector3(0.42, 0.16, 0.42), cyan_bulb if is_cyan else sodium_bulb)
+		var bulb_mi: MeshInstance3D = _add_visual_box(lights_root, "Bulb_%d" % i, lpos, Vector3(0.42, 0.16, 0.42), cyan_bulb if is_cyan else sodium_bulb)
+		bulb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 		var omni: OmniLight3D = OmniLight3D.new()
 		omni.name = "DockLight_%d" % i
@@ -555,12 +563,16 @@ func _build_lighting_and_towers() -> void:
 		omni.light_color = cfg["color"] as Color
 		omni.light_energy = float(cfg["energy"])
 		omni.omni_range = float(cfg["range"])
-		omni.omni_attenuation = 1.35
-		omni.shadow_enabled = bool(cfg["shadow"]) and not _is_low_perf
-		if _is_low_perf:
-			omni.distance_fade_enabled = true
-			omni.distance_fade_begin = 18.0
-			omni.distance_fade_length = 8.0
+		omni.omni_attenuation = 1.38
+		omni.shadow_enabled = bool(cfg["shadow"])
+		omni.shadow_bias = 0.036
+		omni.shadow_normal_bias = 0.46
+		omni.shadow_blur = 1.60
+		omni.shadow_opacity = 0.94
+		omni.distance_fade_enabled = true
+		omni.distance_fade_begin = 18.0 if _is_low_perf else 32.0
+		omni.distance_fade_shadow = 12.0 if _is_low_perf else 22.0
+		omni.distance_fade_length = 8.0
 		lights_root.add_child(omni)
 
 		if bool(cfg.get("neon", false)):

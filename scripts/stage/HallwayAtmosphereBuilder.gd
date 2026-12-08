@@ -481,24 +481,24 @@ func _build_overhead_lighting_and_pipes() -> void:
 	var y2: float = FLOOR_STEP_Y
 	var y3: float = FLOOR_STEP_Y * 2.0
 
-	# Lámparas en los 3 pisos + escaleras creando pozos dramáticos de luz y sombra
+	# Lámparas en los 3 pisos + escaleras creando pozos dramáticos de luz y sombras nítidas por proximidad
 	var lamp_configs: Array[Dictionary] = [
 		# Piso 1
-		{"pos": Vector3(0.0, HALL_HEIGHT, 7.2), "color": Color(1.0, 0.76, 0.38, 1.0), "energy": 2.4, "range": 8.4, "flicker": false, "shadow": false, "boss": false},
+		{"pos": Vector3(0.0, HALL_HEIGHT, 7.2), "color": Color(1.0, 0.76, 0.38, 1.0), "energy": 2.4, "range": 8.4, "flicker": false, "shadow": true, "boss": false},
 		{"pos": Vector3(0.0, HALL_HEIGHT, 1.6), "color": Color(1.0, 0.78, 0.40, 1.0), "energy": 3.1, "range": 8.6, "flicker": false, "shadow": true, "boss": false},
 		{"pos": Vector3(0.0, HALL_HEIGHT, -3.0), "color": Color(0.86, 0.96, 0.58, 1.0), "energy": 2.55, "range": 8.4, "flicker": true, "shadow": true, "boss": false},
-		{"pos": Vector3(0.0, HALL_HEIGHT, -9.2), "color": Color(1.0, 0.72, 0.34, 1.0), "energy": 2.8, "range": 8.6, "flicker": false, "shadow": false, "boss": false},
-		{"pos": Vector3(0.0, HALL_HEIGHT, -15.0), "color": Color(1.0, 0.80, 0.42, 1.0), "energy": 2.7, "range": 8.8, "flicker": false, "shadow": false, "boss": false},
+		{"pos": Vector3(0.0, HALL_HEIGHT, -9.2), "color": Color(1.0, 0.72, 0.34, 1.0), "energy": 2.8, "range": 8.6, "flicker": false, "shadow": true, "boss": false},
+		{"pos": Vector3(0.0, HALL_HEIGHT, -15.0), "color": Color(1.0, 0.80, 0.42, 1.0), "energy": 2.7, "range": 8.8, "flicker": false, "shadow": true, "boss": false},
 		# Escalera 1 -> 2
-		{"pos": Vector3(0.0, y2 + HALL_HEIGHT - 0.2, -20.8), "color": Color(1.0, 0.72, 0.32, 1.0), "energy": 3.2, "range": 10.5, "flicker": false, "shadow": false, "boss": false},
+		{"pos": Vector3(0.0, y2 + HALL_HEIGHT - 0.2, -20.8), "color": Color(1.0, 0.72, 0.32, 1.0), "energy": 3.2, "range": 10.5, "flicker": false, "shadow": true, "boss": false},
 		# Piso 2
-		{"pos": Vector3(0.0, y2 + HALL_HEIGHT, -27.5), "color": Color(1.0, 0.78, 0.42, 1.0), "energy": 2.8, "range": 8.8, "flicker": false, "shadow": false, "boss": false},
+		{"pos": Vector3(0.0, y2 + HALL_HEIGHT, -27.5), "color": Color(1.0, 0.78, 0.42, 1.0), "energy": 2.8, "range": 8.8, "flicker": false, "shadow": true, "boss": false},
 		{"pos": Vector3(0.0, y2 + HALL_HEIGHT, -35.5), "color": Color(0.88, 0.96, 0.62, 1.0), "energy": 3.4, "range": 11.0, "flicker": true, "shadow": true, "boss": false},
-		{"pos": Vector3(0.0, y2 + HALL_HEIGHT, -43.0), "color": Color(1.0, 0.74, 0.36, 1.0), "energy": 2.8, "range": 8.8, "flicker": false, "shadow": false, "boss": false},
+		{"pos": Vector3(0.0, y2 + HALL_HEIGHT, -43.0), "color": Color(1.0, 0.74, 0.36, 1.0), "energy": 2.8, "range": 8.8, "flicker": false, "shadow": true, "boss": false},
 		# Escalera 2 -> 3 (resplandor cálido-rojizo anunciando el ático del Jefe)
 		{"pos": Vector3(0.0, y3 + HALL_HEIGHT - 0.2, -50.2), "color": Color(1.0, 0.56, 0.28, 1.0), "energy": 3.4, "range": 10.5, "flicker": false, "shadow": false, "boss": true},
 		# Piso 3 — Arena del Jefe
-		{"pos": Vector3(0.0, y3 + 4.0, -57.5), "color": Color(1.0, 0.76, 0.46, 1.0), "energy": 3.2, "range": 11.5, "flicker": false, "shadow": false, "boss": false},
+		{"pos": Vector3(0.0, y3 + 4.0, -57.5), "color": Color(1.0, 0.76, 0.46, 1.0), "energy": 3.2, "range": 11.5, "flicker": false, "shadow": true, "boss": false},
 		{"pos": Vector3(0.0, y3 + 4.0, -64.5), "color": Color(1.0, 0.84, 0.62, 1.0), "energy": 4.4, "range": 14.0, "flicker": false, "shadow": true, "boss": false},
 		{"pos": Vector3(-3.6, y3 + 3.6, -68.0), "color": Color(0.98, 0.32, 0.22, 1.0), "energy": 2.6, "range": 10.0, "flicker": false, "shadow": false, "boss": true},
 		{"pos": Vector3(3.6, y3 + 3.6, -68.0), "color": Color(0.98, 0.32, 0.22, 1.0), "energy": 2.6, "range": 10.0, "flicker": false, "shadow": false, "boss": true},
@@ -516,6 +516,7 @@ func _build_overhead_lighting_and_pipes() -> void:
 		hm.material = metal_mat
 		housing.mesh = hm
 		housing.position = lpos + Vector3(0.0, -0.05, 0.0)
+		housing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		lights_root.add_child(housing)
 
 		var tube: MeshInstance3D = MeshInstance3D.new()
@@ -529,6 +530,7 @@ func _build_overhead_lighting_and_pipes() -> void:
 			tm.material = amber_bulb
 		tube.mesh = tm
 		tube.position = lpos + Vector3(0.0, -0.11, 0.0)
+		tube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		lights_root.add_child(tube)
 
 		var omni: OmniLight3D = OmniLight3D.new()
@@ -537,12 +539,17 @@ func _build_overhead_lighting_and_pipes() -> void:
 		omni.light_color = cfg["color"] as Color
 		omni.light_energy = float(cfg["energy"])
 		omni.omni_range = float(cfg["range"])
-		omni.omni_attenuation = 1.38
-		omni.shadow_enabled = bool(cfg["shadow"]) and not _is_low_perf
-		if _is_low_perf:
-			omni.distance_fade_enabled = true
-			omni.distance_fade_begin = 14.0
-			omni.distance_fade_length = 6.0
+		omni.omni_attenuation = 1.42
+		omni.shadow_enabled = bool(cfg["shadow"])
+		omni.shadow_bias = 0.032
+		omni.shadow_normal_bias = 0.42
+		omni.shadow_blur = 1.65
+		omni.shadow_opacity = 0.94
+		# Atenuación por distancia de sombras: solo las 2-3 lámparas cercanas al jugador renderizan shadow maps a la vez
+		omni.distance_fade_enabled = true
+		omni.distance_fade_begin = 15.0 if _is_low_perf else 24.0
+		omni.distance_fade_shadow = 10.5 if _is_low_perf else 16.5
+		omni.distance_fade_length = 6.0
 		lights_root.add_child(omni)
 
 		if is_flicker:
