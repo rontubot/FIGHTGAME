@@ -190,7 +190,7 @@ func receive_hit(
 			_last_hit_world_dir = d_att.normalized()
 	if attack_data != null:
 		var is_heavy_or_ko: bool = attack_data.is_ko_finisher or attack_data.attack_type == CombatEnums.AttackType.HEAVY
-		_last_hit_impulse_strength = 1.85 if attack_data.is_ko_finisher else (1.35 if is_heavy_or_ko else 0.95)
+		_last_hit_impulse_strength = 1.15 if attack_data.is_ko_finisher else (0.90 if is_heavy_or_ko else 0.68)
 		match attack_data.attack_height:
 			CombatEnums.AttackHeight.HIGH:
 				_last_hit_bone_suffix = "Head"

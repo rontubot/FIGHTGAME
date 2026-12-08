@@ -921,7 +921,7 @@ func can_attack() -> bool:
 	# si estás cansado/sin estamina o tras un Raw KO, la recuperación pesa más y el ritmo se frena.
 	if current_state == CombatEnums.CombatState.RECOVERY and active_attack != null:
 		var is_raw_ko_rec: bool = bool(active_attack.get_meta(&"stationary_ko_strike", false))
-		var base_cancel: float = 0.28 if is_raw_ko_rec else (0.64 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 0.80)
+		var base_cancel: float = 0.34 if is_raw_ko_rec else (0.68 if active_attack.attack_type == CombatEnums.AttackType.HEAVY else 0.88)
 		var fatigue_damp: float = lerpf(1.0, 0.62, get_stamina_fatigue_factor())
 		return _state_timer <= active_attack.recovery_time * base_cancel * fatigue_damp
 	# Permitir conectar golpe fluido saliendo del esquive / paso rápido de combate (Dodge -> KO rápido!)
@@ -1941,83 +1941,82 @@ func _build_situational_knockout_attack(base_attack: AttackData, target: Node3D,
 	if is_combo_ko:
 		ko_atk.set_meta(&"stationary_ko_strike", false)
 		ko_atk.set_meta(&"consumed_evade_counter", has_evade_counter_ready and combo_recipe == &"evade_ko")
-		var target_startup: float = 0.24
-		var target_recovery: float = 0.28
-		var dmg_mult: float = 1.12
-		var struct_mult: float = 1.26
-		var kb_floor: float = 8.6
+		var target_startup: float = 0.20
+		var target_recovery: float = 0.24
+		var dmg_mult: float = 1.05
+		var struct_mult: float = 1.15
+		var kb_floor: float = 5.6
 
 		match combo_recipe:
 			&"onetwo_1l_ko":
-				# L -> R: 1-2 Relámpago (rápido, compacto, castiga aberturas sin comprometer tanto)
-				target_startup = 0.24 - (0.025 if _combo_hits_landed >= 1 else 0.0)
-				target_recovery = 0.28
-				dmg_mult = 1.10 + hits_connected_bonus * 0.5
-				struct_mult = 1.24
-				kb_floor = 8.4
+				# L -> R: 1-2 Relámpago (rápido, seco y controlado)
+				target_startup = 0.19 - (0.025 if _combo_hits_landed >= 1 else 0.0)
+				target_recovery = 0.24
+				dmg_mult = 1.04 + hits_connected_bonus * 0.35
+				struct_mult = 1.14
+				kb_floor = 5.4
 			&"trident_2l_ko":
-				# L -> L -> R: Tridente / Spinning Backfist (muy veloz y fluido)
-				target_startup = 0.20 - (0.02 if _combo_hits_landed >= 2 else 0.0)
-				target_recovery = 0.26
-				dmg_mult = 1.20 + hits_connected_bonus * 0.65
-				struct_mult = 1.38
-				kb_floor = 9.6
+				# L -> L -> R: Tridente / Spinning Backfist (veloz y sólido)
+				target_startup = 0.175 - (0.02 if _combo_hits_landed >= 2 else 0.0)
+				target_recovery = 0.23
+				dmg_mult = 1.10 + hits_connected_bonus * 0.45
+				struct_mult = 1.22
+				kb_floor = 6.0
 			&"blitz_3l_ko":
-				# L -> L -> L+ -> R: Ráfaga Blitz Finisher (velocidad máxima y máximo poder de nocaut)
-				target_startup = 0.165
-				target_recovery = 0.25
-				dmg_mult = 1.30 + hits_connected_bonus * 0.75
-				struct_mult = 1.50
-				kb_floor = 10.8
+				# L -> L -> L+ -> R: Ráfaga Blitz Finisher (máxima técnica, impacto contenido)
+				target_startup = 0.15
+				target_recovery = 0.22
+				dmg_mult = 1.16 + hits_connected_bonus * 0.50
+				struct_mult = 1.30
+				kb_floor = 6.6
 			&"evade_ko":
-				# Esquive / Slip / Duck / Dash -> R: Contragolpe relámpago saliendo del impulso corporal
-				target_startup = 0.17 if has_evade_counter_ready else 0.195
-				target_recovery = 0.25
-				dmg_mult = 1.28 if has_evade_counter_ready else 1.18
-				struct_mult = 1.46 if has_evade_counter_ready else 1.34
-				kb_floor = 10.2
+				# Esquive / Slip / Duck / Dash -> R: Contragolpe relámpago
+				target_startup = 0.15 if has_evade_counter_ready else 0.175
+				target_recovery = 0.22
+				dmg_mult = 1.15 if has_evade_counter_ready else 1.08
+				struct_mult = 1.28 if has_evade_counter_ready else 1.18
+				kb_floor = 6.2
 			&"vault_ko":
-				# Parkour Vault / Roll -> R: Impacto en Vuelo con toda la inercia del salto
-				target_startup = 0.18
-				target_recovery = 0.27
-				dmg_mult = 1.30
-				struct_mult = 1.48
-				kb_floor = 11.8
-			&"parry_ko":
-				# Parry [Q] -> R: Castigo de Desvío instantáneo
+				# Parkour Vault / Roll -> R: Impacto con inercia controlada
 				target_startup = 0.16
 				target_recovery = 0.24
-				dmg_mult = 1.28
-				struct_mult = 1.54
-				kb_floor = 10.4
+				dmg_mult = 1.16
+				struct_mult = 1.30
+				kb_floor = 6.8
+			&"parry_ko":
+				# Parry [Q] -> R: Castigo de Desvío instantáneo
+				target_startup = 0.145
+				target_recovery = 0.21
+				dmg_mult = 1.16
+				struct_mult = 1.34
+				kb_floor = 6.2
 
 		if has_level_change:
 			target_startup *= 0.90
-			struct_mult *= 1.08
+			struct_mult *= 1.06
 
 		if is_wep:
-			target_startup = clampf(target_startup + 0.03, 0.18, 0.29)
+			target_startup = clampf(target_startup + 0.03, 0.16, 0.26)
 
-		ko_atk.startup_time = clampf(target_startup, 0.15, 0.30)
-		ko_atk.recovery_time = clampf(target_recovery, 0.22, 0.34)
+		ko_atk.startup_time = clampf(target_startup, 0.13, 0.26)
+		ko_atk.recovery_time = clampf(target_recovery, 0.20, 0.30)
 		ko_atk.hp_damage = ko_atk.hp_damage * dmg_mult * npc_balance_scale
 		ko_atk.structure_damage = ko_atk.structure_damage * struct_mult * npc_struct_scale
-		ko_atk.knockback_force = maxf(ko_atk.knockback_force * 1.15, kb_floor)
-		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.080)
+		ko_atk.knockback_force = clampf(maxf(ko_atk.knockback_force * 0.95, kb_floor), 4.8, 7.2)
+		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.068)
 		if env_has_hazard:
 			ko_atk.set_meta(&"ko_redirect_dir", env_redirect_dir)
-			ko_atk.knockback_force = maxf(ko_atk.knockback_force, 12.6)
+			ko_atk.knockback_force = clampf(maxf(ko_atk.knockback_force, 7.4), 5.6, 8.2)
 	else:
-		# SOLO CLIC DERECHO (Raw KO en frío): MUY lento, muy telegrafiado y fácil de esquivar,
-		# pies plantados sin lunge magnético, pero descarga máxima fuerza bruta si logra conectar.
+		# SOLO CLIC DERECHO (Golpe cargado en frío): pesado y telegrafiado, pero daño y física contenidos (sin volar lejos)
 		ko_atk.set_meta(&"stationary_ko_strike", true)
 		ko_atk.set_meta(&"consumed_evade_counter", false)
-		ko_atk.hp_damage = ko_atk.hp_damage * 1.36 * npc_balance_scale
-		ko_atk.structure_damage = ko_atk.structure_damage * 1.48 * npc_struct_scale
-		ko_atk.knockback_force = maxf(ko_atk.knockback_force * 1.24, 10.8)
-		ko_atk.startup_time = clampf(maxf(ko_atk.startup_time * 1.95, 0.56), 0.56, 0.66)
-		ko_atk.recovery_time = clampf(maxf(ko_atk.recovery_time * 1.42, 0.46), 0.46, 0.56)
-		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.095)
+		ko_atk.hp_damage = ko_atk.hp_damage * 1.10 * npc_balance_scale
+		ko_atk.structure_damage = ko_atk.structure_damage * 1.18 * npc_struct_scale
+		ko_atk.knockback_force = clampf(ko_atk.knockback_force * 0.95, 5.2, 6.8)
+		ko_atk.startup_time = clampf(maxf(ko_atk.startup_time * 1.65, 0.42), 0.42, 0.50)
+		ko_atk.recovery_time = clampf(maxf(ko_atk.recovery_time * 1.25, 0.36), 0.36, 0.44)
+		ko_atk.hitstop_duration = maxf(ko_atk.hitstop_duration, 0.075)
 		ko_atk.magnet_range = minf(ko_atk.magnet_range, 1.95)
 		if env_has_hazard:
 			ko_atk.set_meta(&"ko_redirect_dir", env_redirect_dir)
@@ -2981,16 +2980,16 @@ func receive_hit(
 		or String(attack_data.attack_id).contains("shove")
 		or String(attack_data.attack_id).contains("push")
 	)
-	var kb_mult: float = 0.22
+	var kb_mult: float = 0.20
 	if was_blocked:
-		kb_mult = 0.16
+		kb_mult = 0.14
 	elif is_shove_or_push:
-		kb_mult = 0.56
+		kb_mult = 0.48
 	elif attack_data.attack_type == CombatEnums.AttackType.HEAVY:
-		kb_mult = 0.36
+		kb_mult = 0.25
 	# Si el equilibrio está bajo (< 40%), el paso de tambaleo es un poco más pronunciado en la dirección del golpe
 	if not was_blocked and balance_ratio < 0.40:
-		kb_mult *= 1.32
+		kb_mult *= 1.22
 
 	var world_stumble_dir: Vector3 = kb_dir
 	if visual_root != null and not was_blocked and not is_shove_or_push:
@@ -3000,7 +2999,7 @@ func receive_hit(
 			world_stumble_dir.y = 0.0
 			world_stumble_dir = world_stumble_dir.normalized() if world_stumble_dir.length_squared() > 0.001 else kb_dir
 
-	var kb_force: float = clampf(attack_data.knockback_force * mass_ratio * kb_mult * clampf(connection_magnitude, 0.45, 1.45), 0.45, 5.2 if is_shove_or_push else 3.4)
+	var kb_force: float = clampf(attack_data.knockback_force * mass_ratio * kb_mult * clampf(connection_magnitude, 0.45, 1.35), 0.40, 4.2 if is_shove_or_push else 2.35)
 	# Redirección ambiental en Golpes de Nocaut: proyecta al rival hacia la pared/puerta/caja/borde leído en el entorno
 	if not was_blocked and attack_data.has_meta(&"ko_redirect_dir"):
 		var redir_v: Variant = attack_data.get_meta(&"ko_redirect_dir")
@@ -3034,10 +3033,10 @@ func receive_hit(
 			CombatEnums.CombatState.WALL_SLAMMED,
 		]
 		if is_victim_enemy and not is_self_boss:
-			var ko_hp_cut: float = 0.16 if ko_tier == 0 else (0.22 if ko_tier == 1 else (0.28 if ko_tier == 2 else 0.34))
-			var ko_st_cut: float = 0.0 if ko_tier == 0 else (0.14 if ko_tier == 1 else (0.20 if ko_tier == 2 else 0.26))
-			var kd_hp_cut: float = 0.0 if ko_tier == 0 else (0.42 if ko_tier == 1 else (0.56 if ko_tier == 2 else 0.68))
-			var kd_st_cut: float = 0.24 if ko_tier == 0 else (0.36 if ko_tier == 1 else (0.46 if ko_tier == 2 else 0.56))
+			var ko_hp_cut: float = 0.12 if ko_tier == 0 else (0.16 if ko_tier == 1 else (0.20 if ko_tier == 2 else 0.24))
+			var ko_st_cut: float = 0.0 if ko_tier == 0 else (0.10 if ko_tier == 1 else (0.15 if ko_tier == 2 else 0.20))
+			var kd_hp_cut: float = 0.0 if ko_tier == 0 else (0.32 if ko_tier == 1 else (0.44 if ko_tier == 2 else 0.54))
+			var kd_st_cut: float = 0.20 if ko_tier == 0 else (0.30 if ko_tier == 1 else (0.40 if ko_tier == 2 else 0.48))
 			if hp_after_r <= ko_hp_cut or (ko_st_cut > 0.0 and st_after_r <= ko_st_cut) or was_vulnerable_state:
 				# NOCAUT LIMPIO INSTANTÁNEO
 				current_hp = 0.0

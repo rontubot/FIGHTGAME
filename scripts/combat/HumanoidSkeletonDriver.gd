@@ -354,19 +354,19 @@ func activate_ragdoll_physics(
 		dir = _visual_root.global_transform.basis.z
 		dir.y = 0.0
 	dir = dir.normalized() if dir.length_squared() > 0.001 else Vector3.BACK
-	var mag: float = clampf(impulse_strength, 0.75, 2.2)
-	var hit_vec: Vector3 = (dir + Vector3(0.0, 0.22, 0.0)).normalized()
+	var mag: float = clampf(impulse_strength, 0.55, 1.30)
+	var hit_vec: Vector3 = (dir + Vector3(0.0, 0.04, 0.0)).normalized()
 
 	var target_key: String = struck_bone_suffix if _ragdoll_body_by_suffix.has(struck_bone_suffix) else "Spine2"
 	var hit_body: RigidBody3D = _ragdoll_body_by_suffix.get(target_key, null) as RigidBody3D
 	if hit_body != null:
-		hit_body.apply_central_impulse(hit_vec * (28.0 * mag))
-		hit_body.apply_torque_impulse(Vector3(randf_range(-3.0, 3.0), randf_range(-5.5, 5.5), randf_range(-3.0, 3.0)) * mag)
+		hit_body.apply_central_impulse(hit_vec * (10.5 * mag))
+		hit_body.apply_torque_impulse(Vector3(randf_range(-1.4, 1.4), randf_range(-2.2, 2.2), randf_range(-1.4, 1.4)) * mag)
 	if _ragdoll_hips_body != null and _ragdoll_hips_body != hit_body:
-		_ragdoll_hips_body.apply_central_impulse((dir + Vector3(0.0, 0.10, 0.0)).normalized() * (18.0 * mag))
+		_ragdoll_hips_body.apply_central_impulse((dir + Vector3(0.0, 0.02, 0.0)).normalized() * (6.5 * mag))
 	var chest_b: RigidBody3D = _ragdoll_body_by_suffix.get("Spine2", null) as RigidBody3D
 	if chest_b != null and chest_b != hit_body:
-		chest_b.apply_central_impulse(hit_vec * (16.0 * mag))
+		chest_b.apply_central_impulse(hit_vec * (5.5 * mag))
 
 
 ## Permite que golpes cercanos, explosiones o empujones despierten y muevan físicamente el cadáver.
