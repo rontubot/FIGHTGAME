@@ -18,59 +18,45 @@ void fragment() {
 		float dist = length(from_center);
 		vec2 dir = dist > 0.0001 ? (from_center / dist) : vec2(0.0);
 
-		// Mareo continuo y oscilación de mira al estar herido o conmocionado
 		float sway_amp = blur_intensity * 0.0055 + injury_severity * 0.0045 + heartbeat_pulse * injury_severity * 0.0042;
 		vec2 dizzy_offset = vec2(
 			sin(time_sec * 3.1) * 0.65 + sin(time_sec * 12.5) * 0.35,
 			cos(time_sec * 2.4) * 0.65 + cos(time_sec * 10.2) * 0.35
 		) * sway_amp;
-		// Micro-contracción de cámara en cada latido cardíaco
 		vec2 pulse_zoom = -from_center * (heartbeat_pulse * injury_severity * 0.022);
 		vec2 uv_shifted = clamp(uv + dizzy_offset + pulse_zoom, vec2(0.001), vec2(0.999));
 
-		// Desenfoque intenso radial + direccional (la mira se nubla de verdad al recibir daño / herida grave)
+		// Desenfoque optimizado de 5 muestras (centro + 4 diagonales con mipmap LOD) para WebGL2 a 60 FPS
 		float total_blur = clamp(blur_intensity + injury_severity * (0.20 + heartbeat_pulse * 0.34), 0.0, 1.0);
-		float radius = total_blur * (0.0075 + dist * 0.019);
-		float lod = total_blur * 2.9;
+		float radius = total_blur * (0.0075 + dist * 0.018);
+		float lod = total_blur * 2.8;
 
-		vec3 acc = textureLod(screen_texture, uv_shifted, lod).rgb * 0.22;
-		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(radius, 0.0), vec2(0.001), vec2(0.999)), lod).rgb * 0.10;
-		acc += textureLod(screen_texture, clamp(uv_shifted - vec2(radius, 0.0), vec2(0.001), vec2(0.999)), lod).rgb * 0.10;
-		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(0.0, radius), vec2(0.001), vec2(0.999)), lod).rgb * 0.10;
-		acc += textureLod(screen_texture, clamp(uv_shifted - vec2(0.0, radius), vec2(0.001), vec2(0.999)), lod).rgb * 0.10;
-		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(radius * 0.72, radius * 0.72), vec2(0.001), vec2(0.999)), lod).rgb * 0.095;
-		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(-radius * 0.72, radius * 0.72), vec2(0.001), vec2(0.999)), lod).rgb * 0.095;
-		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(radius * 0.72, -radius * 0.72), vec2(0.001), vec2(0.999)), lod).rgb * 0.095;
-		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(-radius * 0.72, -radius * 0.72), vec2(0.001), vec2(0.999)), lod).rgb * 0.095;
+		vec3 acc = textureLod(screen_texture, uv_shifted, lod).rgb * 0.36;
+		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(radius, radius), vec2(0.001), vec2(0.999)), lod).rgb * 0.16;
+		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(-radius, radius), vec2(0.001), vec2(0.999)), lod).rgb * 0.16;
+		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(radius, -radius), vec2(0.001), vec2(0.999)), lod).rgb * 0.16;
+		acc += textureLod(screen_texture, clamp(uv_shifted + vec2(-radius, -radius), vec2(0.001), vec2(0.999)), lod).rgb * 0.16;
 
-		// Visión doble sutil cuando la herida es severa (sensación de vértigo / pérdida de foco)
-		float dbl_w = clamp((injury_severity - 0.28) * 0.55 + heartbeat_pulse * injury_severity * 0.28, 0.0, 0.42);
-		if (dbl_w > 0.02) {
-			vec2 ghost_off = vec2(cos(time_sec * 2.2), sin(time_sec * 1.7)) * (0.010 * injury_severity + 0.008 * heartbeat_pulse);
-			vec3 ghost = textureLod(screen_texture, clamp(uv_shifted + ghost_off, vec2(0.001), vec2(0.999)), lod * 0.85).rgb;
-			acc = mix(acc, ghost, dbl_w);
-		}
-
-		// Separación cromática fuerte en los bordes y en cada latido
+		// Separación cromática en bordes y latidos
 		float ca = (chromatic_offset + injury_severity * (0.003 + heartbeat_pulse * 0.011)) * (0.35 + dist * 1.45);
-		if (ca > 0.0005) {
+		if (ca > 0.0015) {
 			float r_ch = textureLod(screen_texture, clamp(uv_shifted + dir * ca, vec2(0.001), vec2(0.999)), lod).r;
 			float b_ch = textureLod(screen_texture, clamp(uv_shifted - dir * ca, vec2(0.001), vec2(0.999)), lod).b;
-			acc = mix(acc, vec3(r_ch, acc.g, b_ch), 0.64);
+			acc = mix(acc, vec3(r_ch, acc.g, b_ch), 0.62);
 		}
 
-		// Desaturación progresiva a blanco y negro (estilo noir) por pérdida de sangre + pulso cardíaco
+		// Desaturación noir progresiva por pérdida de sangre
 		float luma = dot(acc, vec3(0.299, 0.587, 0.114));
 		float noir_luma = mix(luma, smoothstep(0.05, 0.95, luma), clamp(injury_severity * 0.52, 0.0, 0.52));
 		float desat = clamp(injury_severity * 0.88 + heartbeat_pulse * injury_severity * 0.24, 0.0, 0.95);
 		acc = mix(acc, vec3(noir_luma), desat);
 
-		// Titileo intenso / micro-desmayo sincronizado con latidos y estrés crítico
+		// Titileo / micro-desmayo sincronizado con latidos
 		float micro_flicker = (0.5 + 0.5 * sin(time_sec * 27.0 + sin(time_sec * 9.3) * 2.4)) * injury_severity * injury_severity;
 		float blackout_dip = clamp(heartbeat_pulse * injury_severity * 0.34 + micro_flicker * 0.18, 0.0, 0.48);
 		acc *= (1.0 - blackout_dip * (0.35 + dist * 1.15));
 
-		// Túnel sanguíneo y viñeta roja palpitante que contrasta sobre el blanco y negro
+		// Túnel sanguíneo y viñeta roja palpitante
 		float vig_inner = mix(0.26, 0.11, clamp(injury_severity * 0.65 + heartbeat_pulse * 0.35, 0.0, 1.0));
 		float vig = smoothstep(vig_inner, 0.82, dist) * clamp(vignette_strength + injury_severity * (0.28 + heartbeat_pulse * 0.55), 0.0, 1.0);
 		vec3 red_hit = mix(tint_color.rgb, vec3(0.18, 0.01, 0.01), blackout_dip * 0.65);

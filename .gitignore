@@ -13,3 +13,4 @@ Thumbs.db
 # Export credentials/logs
 *.log
 web/*.import
+builds/

@@ -3565,48 +3565,91 @@ func _check_physical_evade_miss_on_active_end() -> void:
 			break
 
 
-func _spawn_contact_impact_fx(world_pos: Vector3, part: CombatEnums.BodyPart, was_blocked: bool) -> void:
-	var tree_root: Node = get_tree().current_scene
-	if tree_root == null:
-		return
-	var particles: GPUParticles3D = GPUParticles3D.new()
-	particles.one_shot = true
-	particles.explosiveness = 0.95
-	particles.amount = 10 if was_blocked else 14
-	particles.lifetime = 0.24
-
-	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
-	pmat.direction = Vector3(0.0, 0.35, 0.0)
-	pmat.spread = 115.0
-	pmat.initial_velocity_min = 1.6
-	pmat.initial_velocity_max = 3.8
-	pmat.gravity = Vector3(0.0, -7.5, 0.0)
-	pmat.scale_min = 0.6
-	pmat.scale_max = 1.25
-	particles.process_material = pmat
-
+static func _make_impact_quad(col: Color) -> QuadMesh:
 	var qm: QuadMesh = QuadMesh.new()
 	qm.size = Vector2(0.045, 0.045)
 	var smat: StandardMaterial3D = StandardMaterial3D.new()
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	if was_blocked:
-		smat.albedo_color = Color(0.75, 0.90, 1.0, 0.85)
-	elif part == CombatEnums.BodyPart.HEAD:
-		smat.albedo_color = Color(1.0, 0.88, 0.72, 0.90)
-	else:
-		smat.albedo_color = Color(0.92, 0.86, 0.76, 0.82)
+	smat.albedo_color = col
 	qm.material = smat
-	particles.draw_pass_1 = qm
+	return qm
 
-	tree_root.add_child(particles)
+
+static func _get_impact_fx_meshes() -> Dictionary:
+	if SettingsManager == null:
+		return {}
+	if SettingsManager.impact_fx_meshes.is_empty():
+		SettingsManager.impact_fx_meshes[&"block"] = _make_impact_quad(Color(0.75, 0.90, 1.0, 0.85))
+		SettingsManager.impact_fx_meshes[&"head"] = _make_impact_quad(Color(1.0, 0.88, 0.72, 0.90))
+		SettingsManager.impact_fx_meshes[&"body"] = _make_impact_quad(Color(0.92, 0.86, 0.76, 0.82))
+	return SettingsManager.impact_fx_meshes
+
+
+static func _ensure_impact_fx_pool(tree_root: Node) -> Array[CPUParticles3D]:
+	var pool_holder: Node = tree_root.get_node_or_null("PooledImpactFXRoot")
+	if pool_holder != null:
+		var existing: Array[CPUParticles3D] = []
+		for ch: Node in pool_holder.get_children():
+			if ch is CPUParticles3D:
+				existing.append(ch as CPUParticles3D)
+		if not existing.is_empty():
+			return existing
+
+	var meshes: Dictionary = _get_impact_fx_meshes()
+	var body_mesh: QuadMesh = meshes.get(&"body", null) as QuadMesh
+	pool_holder = Node.new()
+	pool_holder.name = "PooledImpactFXRoot"
+	pool_holder.set_meta(&"fx_cursor", 0)
+	tree_root.add_child(pool_holder)
+
+	var created: Array[CPUParticles3D] = []
+	for i: int in range(6):
+		var p: CPUParticles3D = CPUParticles3D.new()
+		p.name = "PooledImpactFX_%d" % i
+		p.one_shot = true
+		p.explosiveness = 0.95
+		p.amount = 10
+		p.lifetime = 0.24
+		p.direction = Vector3(0.0, 0.35, 0.0)
+		p.spread = 115.0
+		p.initial_velocity_min = 1.6
+		p.initial_velocity_max = 3.8
+		p.gravity = Vector3(0.0, -7.5, 0.0)
+		p.scale_amount_min = 0.6
+		p.scale_amount_max = 1.25
+		p.mesh = body_mesh
+		p.emitting = false
+		pool_holder.add_child(p)
+		created.append(p)
+	return created
+
+
+func _spawn_contact_impact_fx(world_pos: Vector3, part: CombatEnums.BodyPart, was_blocked: bool) -> void:
+	var tree_root: Node = get_tree().current_scene
+	if tree_root == null:
+		return
+	var pool: Array[CPUParticles3D] = _ensure_impact_fx_pool(tree_root)
+	if pool.is_empty():
+		return
+	var pool_holder: Node = tree_root.get_node_or_null("PooledImpactFXRoot")
+	var cursor: int = int(pool_holder.get_meta(&"fx_cursor", 0)) if pool_holder != null else 0
+	var particles: CPUParticles3D = pool[cursor % pool.size()]
+	if pool_holder != null:
+		pool_holder.set_meta(&"fx_cursor", (cursor + 1) % pool.size())
+	if not is_instance_valid(particles):
+		return
+	var meshes: Dictionary = _get_impact_fx_meshes()
+	if was_blocked:
+		particles.mesh = meshes.get(&"block", null) as QuadMesh
+	elif part == CombatEnums.BodyPart.HEAD:
+		particles.mesh = meshes.get(&"head", null) as QuadMesh
+	else:
+		particles.mesh = meshes.get(&"body", null) as QuadMesh
 	particles.global_position = world_pos
+	particles.restart()
 	particles.emitting = true
-	get_tree().create_timer(0.45).timeout.connect(func() -> void:
-		if is_instance_valid(particles):
-			particles.queue_free()
-	)
 
 
 func _trigger_hitstop(duration: float) -> void:

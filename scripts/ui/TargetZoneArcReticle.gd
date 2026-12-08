@@ -49,6 +49,8 @@ func _process(delta: float) -> void:
 		cam = _player.camera_3d
 
 	if target == null or cam == null or not is_instance_valid(target):
+		if _alpha <= 0.01 and not _visible_on_screen:
+			return
 		_alpha = move_toward(_alpha, 0.0, 8.5 * dt)
 		if _alpha <= 0.01:
 			_visible_on_screen = false
@@ -82,6 +84,8 @@ func _process(delta: float) -> void:
 		_smoothed_color = _smoothed_color.lerp(desired_color, clampf(14.0 * dt, 0.0, 1.0))
 
 	if cam.is_position_behind(_smoothed_world_pos):
+		if _alpha <= 0.01 and not _visible_on_screen:
+			return
 		_alpha = move_toward(_alpha, 0.0, 10.0 * dt)
 		_visible_on_screen = false
 		queue_redraw()

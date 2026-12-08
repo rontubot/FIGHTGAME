@@ -170,6 +170,8 @@ func load_scene(
 	if is_stage:
 		_set_status("Compilando shaders y comprobando rendimiento...", 88.0)
 		var cur_scene: Node = tree.current_scene
+		if cur_scene != null:
+			CombatComponent._ensure_impact_fx_pool(cur_scene)
 		var hud: CombatHUD = _find_combat_hud(cur_scene)
 		if hud != null:
 			# Forzar compilación del shader de blur/latido detrás de la cortina durante 2 frames

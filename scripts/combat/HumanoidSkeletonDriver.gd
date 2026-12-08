@@ -21,6 +21,12 @@ var _visual_root: Node3D = null
 var _stickman: ProceduralStickmanAnimator = null
 var _model_holder: Node3D = null
 var _initialized: bool = false
+var _is_low_perf: bool = false
+var _is_player_owner: bool = false
+var _owner_combat: CombatComponent = null
+var _dead_settle_timer: float = 0.0
+var _lod_frame_counter: int = 0
+var _bone_index_cache: Dictionary = {}
 
 ## Mapeo jerárquico padre -> hijo: cada entrada enlaza un hueso del Skeleton3D con un joint del rig procedural
 var _bone_links: Array[Dictionary] = []
@@ -81,10 +87,15 @@ func ensure_initialized() -> void:
 	if _initialized:
 		return
 	_initialized = true
+	_is_low_perf = OS.has_feature("web") or (SettingsManager != null and SettingsManager.is_low_perf_mode())
 
 	_visual_root = get_parent() as Node3D
 	if _visual_root != null:
 		_stickman = _visual_root.get_node_or_null("StickmanAnimator") as ProceduralStickmanAnimator
+		var owner_node: Node = _visual_root.get_parent()
+		if owner_node != null:
+			_is_player_owner = (owner_node is PlayerController) or owner_node.is_in_group(&"player")
+			_owner_combat = owner_node.get_node_or_null("Components/CombatComponent") as CombatComponent
 
 	# En el rig procedural, los brazos cuelgan hacia (0, -1, 0).
 	# Rz(-90°) lleva (0,-1,0) a (-1,0,0) [Brazo Izq T-Pose] -> su inversa es Rz(+90°)
@@ -110,6 +121,7 @@ func ensure_initialized() -> void:
 	if skeleton == null:
 		push_warning("HumanoidSkeletonDriver: No se encontró Skeleton3D en %s." % model_scene.resource_path)
 		return
+	_rebuild_bone_index_cache()
 
 	# Ocultar las mallas geométricas placeholder del stickman manteniendo vivos sus 19 joints físicos
 	if _stickman != null:
@@ -129,6 +141,24 @@ func set_weapon_visible(show_weapon: bool) -> void:
 func _process(delta: float) -> void:
 	if skeleton == null or _stickman == null or _visual_root == null or _bone_links.is_empty():
 		return
+
+	# Congelar animación de cadáveres una vez asentados en el suelo (ahorra 100% CPU/skinning)
+	if not _is_player_owner and _owner_combat != null and not _owner_combat.is_alive():
+		_dead_settle_timer += delta
+		if _dead_settle_timer > 2.2:
+			return
+	else:
+		_dead_settle_timer = 0.0
+
+	# En Web / Rendimiento: reducir frecuencia de actualización de esqueletos lejanos o en otro piso
+	if _is_low_perf and not _is_player_owner:
+		var cam: Camera3D = get_viewport().get_camera_3d()
+		if cam != null:
+			var diff: Vector3 = global_position - cam.global_position
+			if absf(diff.y) > 2.8 or diff.length_squared() > 256.0:
+				_lod_frame_counter += 1
+				if (_lod_frame_counter % 3) != 0:
+					return
 
 	var dt: float = minf(delta, 0.033)
 	var applied_global_char: Dictionary = {}
@@ -221,9 +251,11 @@ func _process(delta: float) -> void:
 		_smoothed_bone_rot[bone_idx] = applied_q
 		skeleton.set_bone_pose_rotation(bone_idx, applied_q)
 
-	# 3. Articulación anatómica viva de dedos, pulgares (puño cerrado <-> mano relajada <-> palma abierta) y puntas de pie
+	# 3. Articulación anatómica viva de dedos, pulgares y puntas de pie
+	# En modo Rendimiento/Web solo se animan los 30 huesos de dedos en el protagonista (invisible en enemigos)
 	_hand_anim_time += dt
-	_update_finger_fists(dt, applied_delta_char)
+	if not _is_low_perf or _is_player_owner:
+		_update_finger_fists(dt, applied_delta_char)
 
 	# 4. Solver de contacto exacto pies-suelo: mantiene el pie de apoyo plantado al milímetro en el asfalto
 	_apply_exact_foot_grounding(dt, base_hips_pose_pos)
@@ -513,13 +545,6 @@ func _cache_skeleton_mapping() -> void:
 		for k: int in range(mini(6, skeleton.get_bone_count())):
 			sample.append(skeleton.get_bone_name(k))
 		push_warning("HumanoidSkeletonDriver: 0 huesos mapeados. Ejemplos en skeleton: %s" % ", ".join(sample))
-	else:
-		print("HumanoidSkeletonDriver: %d huesos + %d dedos/pulgares anatómicos conectados (%s | foot_y=%.3fm)" % [
-			_bone_links.size(),
-			_finger_entries_l.size() + _finger_entries_r.size() + _thumb_entries_l.size() + _thumb_entries_r.size(),
-			model_scene.resource_path.get_file(),
-			_foot_rest_y_char,
-		])
 
 
 ## Calcula automáticamente el plano de la palma y los ejes exactos de cierre/apertura de CADA falange
@@ -867,13 +892,26 @@ func _normalize_bone_name(raw_name: String) -> String:
 	return low
 
 
+func _rebuild_bone_index_cache() -> void:
+	_bone_index_cache.clear()
+	if skeleton == null:
+		return
+	for i: int in range(skeleton.get_bone_count()):
+		var clean: String = _normalize_bone_name(skeleton.get_bone_name(i))
+		if not _bone_index_cache.has(clean):
+			_bone_index_cache[clean] = i
+
+
 func _find_bone_by_suffix(suffix: String) -> int:
 	if skeleton == null:
 		return -1
 	var lower_target: String = suffix.to_lower()
+	if _bone_index_cache.has(lower_target):
+		return int(_bone_index_cache[lower_target])
 	for i: int in range(skeleton.get_bone_count()):
 		var clean: String = _normalize_bone_name(skeleton.get_bone_name(i))
 		if clean == lower_target:
+			_bone_index_cache[lower_target] = i
 			return i
 	return -1
 
@@ -910,21 +948,35 @@ func _configure_character_meshes_and_materials(root_node: Node) -> void:
 		mi.ignore_occlusion_culling = true
 		if is_hair or is_eyelash:
 			mi.lod_bias = 128.0
-		if is_eyelash:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif _is_low_perf and not _is_player_owner:
+			# En Web/Rendimiento usar LODs automáticos más ligeros en enemigos para reducir triángulos skinned
+			mi.lod_bias = 0.55
 
 		if mi.mesh != null:
+			var model_key: String = model_scene.resource_path if model_scene != null else "model"
 			for surf_i: int in range(mi.mesh.get_surface_count()):
 				var base_mat: Material = mi.get_active_material(surf_i)
 				if base_mat is StandardMaterial3D:
+					var cache_key: String = "%s|%s|%d|%d|%d" % [
+						model_key,
+						mi.name,
+						surf_i,
+						1 if apply_wet_rain_sheen else 0,
+						1 if _is_low_perf else 0,
+					]
+					var mat_cache: Dictionary = SettingsManager.runtime_material_cache if SettingsManager != null else {}
+					var cached_mat: StandardMaterial3D = mat_cache.get(cache_key, null) as StandardMaterial3D
+					if cached_mat != null:
+						mi.set_surface_override_material(surf_i, cached_mat)
+						continue
+
 					var dup: StandardMaterial3D = (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 					var mat_name_low: String = dup.resource_name.to_lower()
 					var surf_is_hair: bool = is_hair or mat_name_low.contains("hair")
 					var surf_is_lash: bool = is_eyelash or mat_name_low.contains("eyelash") or mat_name_low.contains("lash")
 
 					if surf_is_hair:
-						# Cabello Mixamo: alpha-scissor suave de umbral bajo (evita parches calvos por mipmap),
-						# doble cara y sin clearcoat plástico que flashee al recibir luces directas.
 						dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 						dup.alpha_scissor_threshold = 0.16
 						dup.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
@@ -939,16 +991,18 @@ func _configure_character_meshes_and_materials(root_node: Node) -> void:
 						dup.cull_mode = BaseMaterial3D.CULL_DISABLED
 						dup.clearcoat_enabled = false
 					else:
-						# Cuerpo, cuero cabelludo y ropa Mixamo: forzar OPACO real.
-						# Mixamo exporta Ch28_body con alphaMode=BLEND, lo que hacía que la cabeza/cuero cabelludo
-						# se dibujara en el pase transparente ENCIMA o glitcheando contra el cabello bajo luces dinámicas.
 						dup.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 						dup.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
 						if apply_wet_rain_sheen:
 							dup.roughness = clampf(dup.roughness * 0.72, 0.26, 0.78)
-							dup.clearcoat_enabled = true
-							dup.clearcoat = 0.28
-							dup.clearcoat_roughness = 0.28
+							if not _is_low_perf:
+								dup.clearcoat_enabled = true
+								dup.clearcoat = 0.28
+								dup.clearcoat_roughness = 0.28
+							else:
+								dup.clearcoat_enabled = false
+					if SettingsManager != null:
+						SettingsManager.runtime_material_cache[cache_key] = dup
 					mi.set_surface_override_material(surf_i, dup)
 	for child: Node in root_node.get_children():
 		_configure_character_meshes_and_materials(child)

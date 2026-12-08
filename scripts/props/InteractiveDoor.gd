@@ -53,8 +53,9 @@ func ensure_built() -> void:
 	var wood_mat: StandardMaterial3D = StandardMaterial3D.new()
 	wood_mat.albedo_color = door_color
 	wood_mat.roughness = 0.62
-	wood_mat.clearcoat_enabled = true
-	wood_mat.clearcoat = 0.15
+	if not OS.has_feature("web") and (SettingsManager == null or not SettingsManager.is_low_perf_mode()):
+		wood_mat.clearcoat_enabled = true
+		wood_mat.clearcoat = 0.15
 
 	var brass_mat: StandardMaterial3D = StandardMaterial3D.new()
 	brass_mat.albedo_color = Color(0.72, 0.58, 0.28, 1.0)

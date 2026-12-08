@@ -156,6 +156,22 @@
 			</div>
 		</div>
 
+		<script>
+// Prefer discrete/high-performance GPU and avoid costly default WebGL backbuffer MSAA
+(function () {
+	const origGetContext = HTMLCanvasElement.prototype.getContext;
+	HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+		if (type === 'webgl2' || type === 'webgl') {
+			attrs = Object.assign({}, attrs || {}, {
+				powerPreference: 'high-performance',
+				antialias: false,
+				desynchronized: true,
+			});
+		}
+		return origGetContext.call(this, type, attrs);
+	};
+}());
+		</script>
 		<script src="$GODOT_URL"></script>
 		<script>
 const GODOT_CONFIG = $GODOT_CONFIG;

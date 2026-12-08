@@ -210,7 +210,9 @@ func _evaluate_escalation_waves() -> void:
 	tree.create_timer(delay).timeout.connect(func() -> void:
 		if not is_instance_valid(self) or not is_inside_tree():
 			return
-		_spawn_wave(chosen_wave)
+		await _spawn_wave(chosen_wave)
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
 		_wave_spawn_in_progress = false
 		_evaluate_escalation_waves()
 	)
@@ -235,11 +237,18 @@ func _spawn_wave(wave: Dictionary) -> void:
 	var spawned_count: int = 0
 
 	if raw_spawns is Array:
-		for item: Variant in raw_spawns:
+		var spawns_arr: Array = raw_spawns as Array
+		var stagger_web: bool = OS.has_feature("web") and spawns_arr.size() > 1
+		for idx: int in range(spawns_arr.size()):
+			var item: Variant = spawns_arr[idx]
 			if item is Dictionary:
 				var spawned: EnemyAIController = _spawn_from_entry(item as Dictionary, true)
 				if spawned != null:
 					spawned_count += 1
+				if stagger_web and idx + 1 < spawns_arr.size() and is_inside_tree():
+					await get_tree().process_frame
+					if not is_instance_valid(self) or not is_inside_tree():
+						return
 
 	wave_spawned.emit(wave_name, spawned_count)
 

@@ -8,6 +8,8 @@ extends Node
 const SOUND_BANK_PATH: String = "res://data/audio/sound_bank.json"
 const POOL_2D_SIZE: int = 12
 const POOL_3D_SIZE: int = 22
+const POOL_2D_SIZE_WEB: int = 8
+const POOL_3D_SIZE_WEB: int = 12
 
 var _sound_meta: Dictionary = {}
 ## sound_id -> Array[AudioStream]
@@ -344,16 +346,20 @@ func _build_pools() -> void:
 	_breath_player.name = "ProtagonistBreathPlayer"
 	add_child(_breath_player)
 
-	for i: int in range(POOL_2D_SIZE):
+	var is_web: bool = OS.has_feature("web")
+	var pool_2d_cnt: int = POOL_2D_SIZE_WEB if is_web else POOL_2D_SIZE
+	var pool_3d_cnt: int = POOL_3D_SIZE_WEB if is_web else POOL_3D_SIZE
+
+	for i: int in range(pool_2d_cnt):
 		var p2: AudioStreamPlayer = AudioStreamPlayer.new()
 		p2.name = "SFX2D_%d" % i
 		add_child(p2)
 		_pool_2d.append(p2)
 
-	for j: int in range(POOL_3D_SIZE):
+	for j: int in range(pool_3d_cnt):
 		var p3: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
 		p3.name = "SFX3D_%d" % j
-		p3.attenuation_filter_cutoff_hz = 6800.0
+		p3.attenuation_filter_cutoff_hz = 20500.0 if is_web else 6800.0
 		_audio_3d_root.add_child(p3)
 		_pool_3d.append(p3)
 

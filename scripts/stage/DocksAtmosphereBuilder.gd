@@ -27,9 +27,13 @@ var _time: float = 0.0
 
 var _splash_mesh: QuadMesh = null
 var _splash_mat: StandardMaterial3D = null
+var _splash_pool: Array[CPUParticles3D] = []
+var _splash_pool_idx: int = 0
+var _is_low_perf: bool = false
 
 
 func _ready() -> void:
+	_is_low_perf = OS.has_feature("web") or (SettingsManager != null and SettingsManager.is_low_perf_mode())
 	_player = get_node_or_null(player_path) as Node3D
 	_enemies_container = get_node_or_null(enemies_container_path)
 
@@ -224,7 +228,7 @@ func _build_drug_deal_setpiece_and_van() -> void:
 	van_spot.light_energy = 5.2
 	van_spot.spot_range = 16.0
 	van_spot.spot_angle = 42.0
-	van_spot.shadow_enabled = true
+	van_spot.shadow_enabled = not _is_low_perf
 	van_root.add_child(van_spot)
 
 	# 2. Mesa del intercambio de droga (z = +3.2): maletines abiertos, paquetes blancos y fajos de billetes
@@ -544,7 +548,11 @@ func _build_lighting_and_towers() -> void:
 		omni.light_energy = float(cfg["energy"])
 		omni.omni_range = float(cfg["range"])
 		omni.omni_attenuation = 1.35
-		omni.shadow_enabled = bool(cfg["shadow"])
+		omni.shadow_enabled = bool(cfg["shadow"]) and not _is_low_perf
+		if _is_low_perf:
+			omni.distance_fade_enabled = true
+			omni.distance_fade_begin = 18.0
+			omni.distance_fade_length = 8.0
 		lights_root.add_child(omni)
 
 		if bool(cfg.get("neon", false)):
@@ -561,6 +569,8 @@ func _build_lighting_and_towers() -> void:
 
 
 func _build_reflection_probes() -> void:
+	if _is_low_perf:
+		return
 	var cfgs: Array[Dictionary] = [
 		{"name": "Probe_DockYard", "pos": Vector3(0.0, 3.0, -10.0), "size": Vector3(22.0, 10.0, 62.0)},
 		{"name": "Probe_CargoShip", "pos": Vector3(0.0, 5.5, -75.0), "size": Vector3(22.0, 14.0, 62.0)},
@@ -578,7 +588,7 @@ func _build_reflection_probes() -> void:
 func _build_rain_system() -> void:
 	_rain_particles = GPUParticles3D.new()
 	_rain_particles.name = "DockNightRain"
-	_rain_particles.amount = 340
+	_rain_particles.amount = 140 if _is_low_perf else 340
 	_rain_particles.lifetime = 0.95
 	_rain_particles.preprocess = 0.8
 	_rain_particles.visibility_aabb = AABB(Vector3(-12.0, -10.0, -12.0), Vector3(24.0, 20.0, 24.0))
@@ -596,10 +606,11 @@ func _build_rain_system() -> void:
 	var drop_mat: StandardMaterial3D = StandardMaterial3D.new()
 	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	drop_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
 	drop_mat.albedo_color = Color(0.66, 0.78, 0.92, 0.30)
 
-	var drop_mesh: BoxMesh = BoxMesh.new()
-	drop_mesh.size = Vector3(0.012, 0.42, 0.012)
+	var drop_mesh: QuadMesh = QuadMesh.new()
+	drop_mesh.size = Vector2(0.014, 0.44)
 	drop_mesh.material = drop_mat
 	_rain_particles.draw_pass_1 = drop_mesh
 
@@ -617,31 +628,37 @@ func _prepare_splash_assets() -> void:
 	_splash_mesh.size = Vector2(0.07, 0.07)
 	_splash_mesh.material = _splash_mat
 
+	_splash_pool.clear()
+	_splash_pool_idx = 0
+	var pool_count: int = 4 if _is_low_perf else 6
+	for i: int in range(pool_count):
+		var p: CPUParticles3D = CPUParticles3D.new()
+		p.name = "DockSplashPool_%d" % i
+		p.one_shot = true
+		p.explosiveness = 0.92
+		p.amount = 14 if _is_low_perf else 22
+		p.lifetime = 0.48
+		p.direction = Vector3(0.0, 0.6, 0.0)
+		p.spread = 80.0
+		p.gravity = Vector3(0.0, -7.8, 0.0)
+		p.mesh = _splash_mesh
+		p.emitting = false
+		add_child(p)
+		_splash_pool.append(p)
+
 
 func spawn_water_splash(world_pos: Vector3, intensity: float = 1.0) -> void:
-	var particles: GPUParticles3D = GPUParticles3D.new()
-	particles.one_shot = true
-	particles.explosiveness = 0.92
-	particles.amount = clampi(int(round(20.0 * intensity)), 12, 38)
-	particles.lifetime = 0.48
-	particles.draw_pass_1 = _splash_mesh
-
-	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
-	pmat.direction = Vector3(0.0, 0.6, 0.0)
-	pmat.spread = 80.0
-	pmat.initial_velocity_min = 1.4 * intensity
-	pmat.initial_velocity_max = 3.8 * intensity
-	pmat.gravity = Vector3(0.0, -7.8, 0.0)
-	particles.process_material = pmat
-
-	add_child(particles)
+	if _splash_pool.is_empty():
+		return
+	var particles: CPUParticles3D = _splash_pool[_splash_pool_idx]
+	_splash_pool_idx = (_splash_pool_idx + 1) % _splash_pool.size()
+	if not is_instance_valid(particles):
+		return
+	particles.initial_velocity_min = 1.4 * intensity
+	particles.initial_velocity_max = 3.8 * intensity
 	particles.global_position = world_pos
+	particles.restart()
 	particles.emitting = true
-
-	get_tree().create_timer(0.75).timeout.connect(func() -> void:
-		if is_instance_valid(particles):
-			particles.queue_free()
-	)
 
 
 func _hook_combat_impacts() -> void:
@@ -760,7 +777,7 @@ func _make_mat(col: Color, rough: float, met: float, clearcoat_val: float) -> St
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic = met
-	if clearcoat_val > 0.01:
+	if clearcoat_val > 0.01 and not _is_low_perf:
 		m.clearcoat_enabled = true
 		m.clearcoat = clearcoat_val
 		m.clearcoat_roughness = 0.28

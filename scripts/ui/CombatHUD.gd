@@ -209,6 +209,7 @@ func _build_impact_blur_overlay() -> void:
 	_impact_blur_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_impact_blur_rect.material = _impact_blur_mat
 	_impact_blur_rect.color = Color(1.0, 1.0, 1.0, 1.0)
+	_impact_blur_rect.visible = false
 	add_child(_impact_blur_rect)
 	move_child(_impact_blur_rect, 0)
 

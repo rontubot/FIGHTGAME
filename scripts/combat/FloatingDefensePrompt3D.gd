@@ -19,11 +19,13 @@ var _is_persistent: bool = false
 var _remaining: float = 0.0
 var _total_duration: float = 0.50
 var _pulse_time: float = 0.0
+var _last_drawn_bar_val: float = -1.0
 
 
 func _ready() -> void:
 	top_level = true
 	visible = false
+	set_process(false)
 	_build_widget()
 
 
@@ -74,6 +76,9 @@ func show_counter_opportunity(attacker: Node3D, plan: Dictionary, window_duratio
 		_sprite.modulate = Color(1.0, 1.0, 1.0, 1.0)
 
 	scale = Vector3.ONE
+	set_process(true)
+	_last_drawn_bar_val = 100.0
+	_request_viewport_redraw()
 	_update_world_position()
 
 
@@ -108,6 +113,9 @@ func show_finisher_prompt(target_body: Node3D, key_char: String = "F", accent: C
 		_sprite.modulate = Color(1.0, 1.0, 1.0, 1.0)
 
 	scale = Vector3.ONE
+	set_process(true)
+	_last_drawn_bar_val = 100.0
+	_request_viewport_redraw()
 	_update_world_position()
 
 
@@ -132,6 +140,8 @@ func show_executed_flash(attacker: Node3D, _label_text: String, accent: Color, d
 	if _timer_bar != null:
 		_timer_bar.visible = false
 	scale = Vector3.ONE * 1.06
+	set_process(true)
+	_request_viewport_redraw()
 	_update_world_position()
 
 
@@ -155,6 +165,9 @@ func show_failure_flash(_reason_text: String, duration: float = 0.34) -> void:
 	if _timer_bar != null:
 		_timer_bar.visible = false
 	scale = Vector3.ONE
+	set_process(true)
+	_last_drawn_bar_val = 100.0
+	_request_viewport_redraw()
 	_update_world_position()
 
 
@@ -164,6 +177,14 @@ func hide_prompt() -> void:
 	_is_persistent = false
 	_tracked_attacker = null
 	visible = false
+	set_process(false)
+	if _viewport != null:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+func _request_viewport_redraw() -> void:
+	if _viewport != null:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _process(delta: float) -> void:
@@ -184,7 +205,11 @@ func _process(delta: float) -> void:
 			_sprite.modulate.a = clampf(ratio * 1.4, 0.0, 1.0)
 	else:
 		if _timer_bar != null and _timer_bar.visible:
-			_timer_bar.value = ratio * 100.0
+			var new_val: float = ratio * 100.0
+			if absf(new_val - _last_drawn_bar_val) >= 1.8:
+				_last_drawn_bar_val = new_val
+				_timer_bar.value = new_val
+				_request_viewport_redraw()
 		var urgency: float = 0.35 if _is_persistent else (1.0 - ratio)
 		var pulse: float = 1.0 + sin(_pulse_time * (14.0 + urgency * 14.0)) * (0.045 + urgency * 0.04)
 		scale = Vector3.ONE * pulse
@@ -206,7 +231,7 @@ func _build_widget() -> void:
 	_viewport.size = Vector2i(136, 62)
 	_viewport.transparent_bg = true
 	_viewport.disable_3d = true
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_viewport)
 
 	var center: CenterContainer = CenterContainer.new()

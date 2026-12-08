@@ -20,9 +20,13 @@ var _neon_flicker_played: bool = false
 
 var _splash_mesh: QuadMesh = null
 var _splash_mat: StandardMaterial3D = null
+var _splash_pool: Array[CPUParticles3D] = []
+var _splash_pool_idx: int = 0
+var _is_low_perf: bool = false
 
 
 func _ready() -> void:
+	_is_low_perf = OS.has_feature("web") or (SettingsManager != null and SettingsManager.is_low_perf_mode())
 	_player = get_node_or_null(player_path) as Node3D
 	_enemies_container = get_node_or_null(enemies_container_path)
 
@@ -77,49 +81,58 @@ func _prepare_splash_assets() -> void:
 	_splash_mesh.size = Vector2(0.055, 0.055)
 	_splash_mesh.material = _splash_mat
 
+	_splash_pool.clear()
+	_splash_pool_idx = 0
+	var pool_count: int = 5 if _is_low_perf else 8
+	for i: int in range(pool_count):
+		var p: CPUParticles3D = CPUParticles3D.new()
+		p.name = "AlleySplashPool_%d" % i
+		p.one_shot = true
+		p.explosiveness = 0.92
+		p.amount = 14 if _is_low_perf else 24
+		p.lifetime = 0.44
+		p.gravity = Vector3(0.0, -11.5, 0.0)
+		p.scale_amount_min = 0.55
+		p.scale_amount_max = 1.25
+		p.damping_min = 1.2
+		p.damping_max = 2.4
+		p.mesh = _splash_mesh
+		p.emitting = false
+		add_child(p)
+		_splash_pool.append(p)
 
-## Dispara un estallido físico de gotas de agua/spray en el punto de impacto o en los charcos del suelo.
+
+## Dispara un estallido físico de gotas de agua/spray desde el pool (cero compilación de shaders en combate).
 func spawn_impact_splash(world_pos: Vector3, spray_dir: Vector3, intensity: float = 1.0, ground_puddle: bool = false) -> void:
-	var particles: GPUParticles3D = GPUParticles3D.new()
-	particles.one_shot = true
-	particles.explosiveness = 0.92
-	particles.amount = clampi(int(round(26.0 * intensity)), 16, 56)
-	particles.lifetime = 0.52 if ground_puddle else 0.42
-	particles.draw_pass_1 = _splash_mesh
+	if _splash_pool.is_empty():
+		return
+	var particles: CPUParticles3D = _splash_pool[_splash_pool_idx]
+	_splash_pool_idx = (_splash_pool_idx + 1) % _splash_pool.size()
+	if not is_instance_valid(particles):
+		return
 
-	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
 	var dir_n: Vector3 = spray_dir.normalized() if spray_dir.length_squared() > 0.01 else Vector3.UP
+	particles.lifetime = 0.48 if ground_puddle else 0.40
 	if ground_puddle:
-		pmat.direction = Vector3(0.0, 1.0, 0.0)
-		pmat.spread = 72.0
-		pmat.initial_velocity_min = 1.8 * intensity
-		pmat.initial_velocity_max = 4.4 * intensity
-		pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
-		pmat.emission_ring_radius = 0.35
-		pmat.emission_ring_inner_radius = 0.08
-		pmat.emission_ring_height = 0.05
+		particles.direction = Vector3(0.0, 1.0, 0.0)
+		particles.spread = 72.0
+		particles.initial_velocity_min = 1.8 * intensity
+		particles.initial_velocity_max = 4.2 * intensity
+		particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+		particles.emission_ring_radius = 0.34
+		particles.emission_ring_inner_radius = 0.08
+		particles.emission_ring_height = 0.05
 	else:
-		pmat.direction = (dir_n + Vector3(0.0, 0.35, 0.0)).normalized()
-		pmat.spread = 48.0
-		pmat.initial_velocity_min = 2.4 * intensity
-		pmat.initial_velocity_max = 6.2 * intensity
-		pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-		pmat.emission_sphere_radius = 0.14
-	pmat.gravity = Vector3(0.0, -11.5, 0.0)
-	pmat.scale_min = 0.55
-	pmat.scale_max = 1.35
-	pmat.damping_min = 1.2
-	pmat.damping_max = 2.6
-	particles.process_material = pmat
+		particles.direction = (dir_n + Vector3(0.0, 0.35, 0.0)).normalized()
+		particles.spread = 48.0
+		particles.initial_velocity_min = 2.4 * intensity
+		particles.initial_velocity_max = 5.8 * intensity
+		particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		particles.emission_sphere_radius = 0.14
 
-	add_child(particles)
 	particles.global_position = world_pos
+	particles.restart()
 	particles.emitting = true
-
-	get_tree().create_timer(particles.lifetime + 0.25).timeout.connect(func() -> void:
-		if is_instance_valid(particles):
-			particles.queue_free()
-	)
 
 
 func _hook_combat_splashes() -> void:
@@ -162,6 +175,8 @@ func _on_fighter_footstep(is_left: bool, intensity: float, fighter: Node3D) -> v
 		var vol_adj: float = lerpf(-9.0, 2.5, clampf(intensity / 1.35, 0.0, 1.0))
 		SoundManager.play_sfx_3d(&"footstep_wet", foot_pos, vol_adj, 1.0, 95)
 	if intensity < 0.65:
+		return
+	if _is_low_perf and fighter != _player:
 		return
 	spawn_impact_splash(foot_pos, Vector3.UP, clampf(intensity * 0.52, 0.35, 0.85), true)
 
@@ -246,7 +261,7 @@ func _build_birra_verde_storefront() -> void:
 	_neon_light.light_energy = 4.8
 	_neon_light.omni_range = 14.5
 	_neon_light.omni_attenuation = 1.35
-	_neon_light.shadow_enabled = true
+	_neon_light.shadow_enabled = not _is_low_perf
 	store_root.add_child(_neon_light)
 
 	# Rejilla de ventilación oscura a la izquierda (primer plano)
@@ -293,7 +308,7 @@ func _build_back_streetlight_and_horizon() -> void:
 	back_light.light_energy = 7.2
 	back_light.omni_range = 26.0
 	back_light.omni_attenuation = 1.25
-	back_light.shadow_enabled = true
+	back_light.shadow_enabled = not _is_low_perf
 	lamp_root.add_child(back_light)
 
 	# Haz cónico suave translúcido bajo la farola para simular dispersión en lluvia
@@ -384,6 +399,8 @@ func _build_urban_wet_props() -> void:
 
 
 func _build_reflection_probe() -> void:
+	if _is_low_perf:
+		return
 	var probe: ReflectionProbe = ReflectionProbe.new()
 	probe.name = "AlleyReflectionProbe"
 	probe.position = Vector3(0.0, 3.2, -1.5)
@@ -398,7 +415,7 @@ func _build_reflection_probe() -> void:
 func _build_rain_system() -> void:
 	_rain_particles = GPUParticles3D.new()
 	_rain_particles.name = "NightRainParticles"
-	_rain_particles.amount = 540
+	_rain_particles.amount = 180 if _is_low_perf else 540
 	_rain_particles.lifetime = 0.72
 	_rain_particles.preprocess = 0.72
 	_rain_particles.visibility_aabb = AABB(Vector3(-12.0, -8.0, -12.0), Vector3(24.0, 14.0, 24.0))
@@ -434,7 +451,7 @@ func _make_wet_mat(col: Color, rough: float, metal: float) -> StandardMaterial3D
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic = metal
-	m.specular = 0.75
+	m.metallic_specular = 0.75
 	return m
 
 

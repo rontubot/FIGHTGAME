@@ -27,9 +27,13 @@ var _time: float = 0.0
 
 var _dust_mesh: QuadMesh = null
 var _dust_mat: StandardMaterial3D = null
+var _dust_pool: Array[CPUParticles3D] = []
+var _dust_pool_idx: int = 0
+var _is_low_perf: bool = false
 
 
 func _ready() -> void:
+	_is_low_perf = OS.has_feature("web") or (SettingsManager != null and SettingsManager.is_low_perf_mode())
 	_player = get_node_or_null(player_path) as Node3D
 	_enemies_container = get_node_or_null(enemies_container_path)
 
@@ -416,6 +420,10 @@ func _build_side_room(
 	room_light.light_energy = 1.4
 	room_light.omni_range = 6.2
 	room_light.shadow_enabled = false
+	if _is_low_perf:
+		room_light.distance_fade_enabled = true
+		room_light.distance_fade_begin = 9.0
+		room_light.distance_fade_length = 4.0
 	parent.add_child(room_light)
 
 
@@ -530,7 +538,11 @@ func _build_overhead_lighting_and_pipes() -> void:
 		omni.light_energy = float(cfg["energy"])
 		omni.omni_range = float(cfg["range"])
 		omni.omni_attenuation = 1.38
-		omni.shadow_enabled = bool(cfg["shadow"])
+		omni.shadow_enabled = bool(cfg["shadow"]) and not _is_low_perf
+		if _is_low_perf:
+			omni.distance_fade_enabled = true
+			omni.distance_fade_begin = 14.0
+			omni.distance_fade_length = 6.0
 		lights_root.add_child(omni)
 
 		if is_flicker:
@@ -591,6 +603,8 @@ func _build_building_props_and_radiators() -> void:
 
 
 func _build_reflection_probes() -> void:
+	if _is_low_perf:
+		return
 	var probe_cfgs: Array[Dictionary] = [
 		{"name": "Probe_Floor1", "pos": Vector3(0.0, 1.6, -3.0), "size": Vector3(12.0, 4.5, 30.0)},
 		{"name": "Probe_Floor2", "pos": Vector3(0.0, FLOOR_STEP_Y + 1.6, -35.5), "size": Vector3(14.0, 4.5, 24.0)},
@@ -618,35 +632,41 @@ func _prepare_dust_assets() -> void:
 	_dust_mesh.size = Vector2(0.08, 0.08)
 	_dust_mesh.material = _dust_mat
 
+	_dust_pool.clear()
+	_dust_pool_idx = 0
+	var pool_count: int = 4 if _is_low_perf else 6
+	for i: int in range(pool_count):
+		var p: CPUParticles3D = CPUParticles3D.new()
+		p.name = "HallwayDustPool_%d" % i
+		p.one_shot = true
+		p.explosiveness = 0.90
+		p.amount = 14 if _is_low_perf else 22
+		p.lifetime = 0.52
+		p.direction = Vector3(0.0, 0.5, 0.0)
+		p.spread = 85.0
+		p.gravity = Vector3(0.0, -5.5, 0.0)
+		p.scale_amount_min = 0.65
+		p.scale_amount_max = 1.5
+		p.damping_min = 2.0
+		p.damping_max = 3.5
+		p.mesh = _dust_mesh
+		p.emitting = false
+		add_child(p)
+		_dust_pool.append(p)
+
 
 func spawn_wall_dust_burst(world_pos: Vector3, intensity: float = 1.0) -> void:
-	var particles: GPUParticles3D = GPUParticles3D.new()
-	particles.one_shot = true
-	particles.explosiveness = 0.90
-	particles.amount = clampi(int(round(22.0 * intensity)), 14, 42)
-	particles.lifetime = 0.55
-	particles.draw_pass_1 = _dust_mesh
-
-	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
-	pmat.direction = Vector3(0.0, 0.5, 0.0)
-	pmat.spread = 85.0
-	pmat.initial_velocity_min = 1.2 * intensity
-	pmat.initial_velocity_max = 3.6 * intensity
-	pmat.gravity = Vector3(0.0, -5.5, 0.0)
-	pmat.scale_min = 0.65
-	pmat.scale_max = 1.6
-	pmat.damping_min = 2.0
-	pmat.damping_max = 3.5
-	particles.process_material = pmat
-
-	add_child(particles)
+	if _dust_pool.is_empty():
+		return
+	var particles: CPUParticles3D = _dust_pool[_dust_pool_idx]
+	_dust_pool_idx = (_dust_pool_idx + 1) % _dust_pool.size()
+	if not is_instance_valid(particles):
+		return
+	particles.initial_velocity_min = 1.2 * intensity
+	particles.initial_velocity_max = 3.6 * intensity
 	particles.global_position = world_pos
+	particles.restart()
 	particles.emitting = true
-
-	get_tree().create_timer(0.85).timeout.connect(func() -> void:
-		if is_instance_valid(particles):
-			particles.queue_free()
-	)
 
 
 func _hook_combat_impacts() -> void:
@@ -738,7 +758,7 @@ func _make_mat(col: Color, rough: float, met: float, clearcoat_val: float) -> St
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic = met
-	if clearcoat_val > 0.01:
+	if clearcoat_val > 0.01 and not _is_low_perf:
 		m.clearcoat_enabled = true
 		m.clearcoat = clearcoat_val
 		m.clearcoat_roughness = 0.35

@@ -30,22 +30,31 @@ var _built: bool = false
 
 func _ready() -> void:
 	top_level = true
+	if is_player_card:
+		visible = false
+		set_process(false)
+		return
 	_build_bar_ui()
 
 
 func bind_fighter(fighter: Node3D, _display_name: String, for_player: bool) -> void:
 	_owner_fighter = fighter
 	is_player_card = for_player
-	if not _built:
-		_build_bar_ui()
-	# El protagonista usa exclusivamente el HUD minimalista superior izquierdo (sin tarjeta duplicada en 3D)
+	# El protagonista usa exclusivamente el HUD minimalista superior izquierdo (sin SubViewport en 3D)
 	if is_player_card:
 		visible = false
+		set_process(false)
+		if _viewport != null:
+			_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
+	if not _built:
+		_build_bar_ui()
+	set_process(true)
 	side_offset = 0.60
 	vertical_offset = 1.54
 	if _owner_fighter != null:
 		global_position = _owner_fighter.global_position + Vector3(side_offset, vertical_offset, 0.0)
+	_mark_viewport_dirty()
 
 
 func update_vitals(hp: float, max_hp: float, _stamina: float, _max_stamina: float, structure: float, max_structure: float) -> void:
@@ -70,6 +79,7 @@ func update_vitals(hp: float, max_hp: float, _stamina: float, _max_stamina: floa
 			_balance_fill.bg_color = Color(1.0, 0.58, 0.16, 0.92)
 		else:
 			_balance_fill.bg_color = Color(0.96, 0.80, 0.28, 0.82)
+	_mark_viewport_dirty()
 
 
 func update_damage_status(status: CombatEnums.DamageStatus) -> void:
@@ -88,6 +98,7 @@ func update_damage_status(status: CombatEnums.DamageStatus) -> void:
 		_hp_fill.bg_color = col
 	if _panel_style != null:
 		_panel_style.border_color = Color(col.r, col.g, col.b, 0.55)
+	_mark_viewport_dirty()
 
 
 func set_extra_tag(_tag_text: String, _tag_color: Color = Color(0.85, 0.9, 0.96, 0.92)) -> void:
@@ -119,6 +130,7 @@ func _process(delta: float) -> void:
 		_hp_trail = move_toward(_hp_trail, _hp_current, maxf(20.0, (_hp_trail - _hp_current) * 3.8) * delta)
 		if _hp_trail_bar != null:
 			_hp_trail_bar.value = _hp_trail
+		_mark_viewport_dirty()
 
 	if _sprite != null:
 		var fade_alpha: float = clampf(1.0 - maxf(0.0, (dist_to_cam - 6.5) / maxf(1.0, max_visible_distance - 6.5)), 0.0, 1.0)
@@ -142,7 +154,7 @@ func _build_bar_ui() -> void:
 	_viewport.size = Vector2i(132, 26)
 	_viewport.transparent_bg = true
 	_viewport.disable_3d = true
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(_viewport)
 
 	var panel: PanelContainer = PanelContainer.new()
@@ -220,6 +232,11 @@ func _make_bar(bar_h: int, fill_style: StyleBoxFlat, with_bg: bool) -> ProgressB
 		bar.add_theme_stylebox_override("background", StyleBoxEmpty.new())
 	bar.add_theme_stylebox_override("fill", fill_style)
 	return bar
+
+
+func _mark_viewport_dirty() -> void:
+	if _viewport != null and not is_player_card:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _make_fill(col: Color) -> StyleBoxFlat:

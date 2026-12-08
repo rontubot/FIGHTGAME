@@ -647,9 +647,11 @@ func _sync_status_card_vitals() -> void:
 			combat_component.max_structure
 		)
 	if stickman_animator != null:
+		var hp_r: float = clampf(combat_component.current_hp / maxf(1.0, combat_component.max_hp), 0.0, 1.0)
 		stickman_animator.set_vital_condition(
 			combat_component.get_stamina_ratio(),
-			combat_component.get_damage_status()
+			combat_component.get_damage_status(),
+			hp_r
 		)
 
 
@@ -657,7 +659,8 @@ func _on_damage_status_changed(new_status: CombatEnums.DamageStatus) -> void:
 	if status_card != null:
 		status_card.update_damage_status(new_status)
 	if stickman_animator != null and combat_component != null:
-		stickman_animator.set_vital_condition(combat_component.get_stamina_ratio(), new_status)
+		var hp_r: float = clampf(combat_component.current_hp / maxf(1.0, combat_component.max_hp), 0.0, 1.0)
+		stickman_animator.set_vital_condition(combat_component.get_stamina_ratio(), new_status, hp_r)
 
 
 func _on_combat_state_changed(_old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState) -> void:

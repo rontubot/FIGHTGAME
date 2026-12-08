@@ -1,34 +1,54 @@
 extends CanvasLayer
-## Gestor global simple de Configuración (Volumen General + Brillo) con guardado persistente (`user://settings.cfg`).
-## Accesible desde el Menú Principal y desde el menú de Pausa [ESC] en todos los Stages y niveles UGC.
+## Gestor global de Configuración (Volumen General, Brillo y Calidad Gráfica) con guardado persistente (`user://settings.cfg`).
+## En navegador WebGL2 activa automáticamente el perfil `RENDIMIENTO` para mantener FPS altos sin tirones.
 
 signal settings_closed()
+signal graphics_quality_changed(quality: int)
 
 const SETTINGS_PATH: String = "user://settings.cfg"
 
+## 0 = RENDIMIENTO (WebGL2 rápido por defecto), 1 = EQUILIBRADO, 2 = ALTO (Escritorio Forward+)
+const QUALITY_PERFORMANCE: int = 0
+const QUALITY_BALANCED: int = 1
+const QUALITY_HIGH: int = 2
+
 var master_volume: float = 1.0 # 0.0 .. 1.0
 var brightness: float = 1.0    # 0.50 .. 1.75
+var graphics_quality: int = QUALITY_HIGH
 
 var _is_open: bool = false
 var _last_scene_id: int = 0
-var _world_env_base_exposure: Dictionary = {}
+var _world_env_base_props: Dictionary = {}
+var _light_base_props: Dictionary = {}
+var runtime_material_cache: Dictionary = {}
+var impact_fx_meshes: Dictionary = {}
 
 var _overlay: Control = null
 var _vol_slider: HSlider = null
 var _vol_pct_lbl: Label = null
 var _bright_slider: HSlider = null
 var _bright_pct_lbl: Label = null
+var _quality_buttons: Array[Button] = []
+var _quality_hint_lbl: Label = null
 var _dim_fallback: ColorRect = null
 
 
 func _ready() -> void:
 	layer = 105
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	graphics_quality = QUALITY_PERFORMANCE if OS.has_feature("web") else QUALITY_HIGH
 	_load_settings()
 	_build_ui()
 	_overlay.visible = false
 	_apply_audio_settings()
-	_apply_brightness_settings.call_deferred()
+	_apply_scene_video_settings.call_deferred()
+
+
+func _exit_tree() -> void:
+	runtime_material_cache.clear()
+	impact_fx_meshes.clear()
+	_world_env_base_props.clear()
+	_light_base_props.clear()
 
 
 func _process(_delta: float) -> void:
@@ -38,8 +58,9 @@ func _process(_delta: float) -> void:
 	var sid: int = tree.current_scene.get_instance_id()
 	if sid != _last_scene_id:
 		_last_scene_id = sid
-		_world_env_base_exposure.clear()
-		_apply_brightness_settings.call_deferred()
+		_world_env_base_props.clear()
+		_light_base_props.clear()
+		_apply_scene_video_settings.call_deferred()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -52,9 +73,17 @@ func is_open() -> bool:
 	return _is_open
 
 
+func is_low_perf_mode() -> bool:
+	return graphics_quality == QUALITY_PERFORMANCE
+
+
+func is_reduced_effects_mode() -> bool:
+	return graphics_quality <= QUALITY_BALANCED
+
+
 func open_settings() -> void:
 	_is_open = true
-	_sync_sliders()
+	_sync_controls()
 	_overlay.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -71,15 +100,27 @@ func close_settings() -> void:
 func set_master_volume(val: float) -> void:
 	master_volume = clampf(val, 0.0, 1.0)
 	_apply_audio_settings()
-	_sync_sliders()
+	_sync_controls()
 	_save_settings()
 
 
 func set_brightness(val: float) -> void:
 	brightness = clampf(val, 0.50, 1.75)
-	_apply_brightness_settings()
-	_sync_sliders()
+	_apply_scene_video_settings()
+	_sync_controls()
 	_save_settings()
+
+
+func set_graphics_quality(q: int) -> void:
+	var clamped: int = clampi(q, QUALITY_PERFORMANCE, QUALITY_HIGH)
+	if clamped == graphics_quality:
+		_sync_controls()
+		return
+	graphics_quality = clamped
+	_apply_scene_video_settings()
+	_sync_controls()
+	_save_settings()
+	graphics_quality_changed.emit(graphics_quality)
 
 
 func _apply_audio_settings() -> void:
@@ -94,25 +135,109 @@ func _apply_audio_settings() -> void:
 		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(master_volume))
 
 
-func _apply_brightness_settings() -> void:
+func _apply_scene_video_settings() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		if graphics_quality == QUALITY_PERFORMANCE:
+			vp.mesh_lod_threshold = 3.2
+			vp.scaling_3d_scale = 0.78 if OS.has_feature("web") else 0.85
+		elif graphics_quality == QUALITY_BALANCED:
+			vp.mesh_lod_threshold = 1.8
+			vp.scaling_3d_scale = 0.90 if OS.has_feature("web") else 1.0
+		else:
+			vp.mesh_lod_threshold = 1.0
+			vp.scaling_3d_scale = 1.0
+
 	var tree: SceneTree = get_tree()
 	var found_world_env: bool = false
 	if tree != null and tree.current_scene != null:
 		var envs: Array[WorldEnvironment] = []
-		_collect_world_envs(tree.current_scene, envs)
+		var lights: Array[Light3D] = []
+		var probes: Array[ReflectionProbe] = []
+		_collect_scene_visual_nodes(tree.current_scene, envs, lights, probes)
+
+		var needs_bright_adj: bool = absf(brightness - 1.0) > 0.02
 		for we: WorldEnvironment in envs:
 			if we.environment == null:
 				continue
 			found_world_env = true
 			var env: Environment = we.environment
 			var eid: int = we.get_instance_id()
-			if not _world_env_base_exposure.has(eid):
-				_world_env_base_exposure[eid] = env.tonemap_exposure
-			var base_exp: float = float(_world_env_base_exposure[eid])
-			# Escala exposición y brillo de forma natural en Forward+ y WebGL2 (gl_compatibility)
+			if not _world_env_base_props.has(eid):
+				_world_env_base_props[eid] = {
+					"exposure": env.tonemap_exposure,
+					"glow": env.glow_enabled,
+					"ssr": env.ssr_enabled,
+					"ssao": env.ssao_enabled,
+					"vol_fog": env.volumetric_fog_enabled,
+				}
+			var base_d: Dictionary = _world_env_base_props[eid] as Dictionary
+			var base_exp: float = float(base_d.get("exposure", 1.0))
+
 			env.tonemap_exposure = clampf(base_exp * brightness, 0.35, 3.2)
-			env.adjustment_enabled = true
-			env.adjustment_brightness = clampf(lerpf(0.68, 1.48, (brightness - 0.50) / 1.25), 0.55, 1.65)
+			# En WebGL2 activar adjustment_enabled añade un pase de post-procesado completo; solo encender si cambia brillo
+			env.adjustment_enabled = needs_bright_adj
+			if needs_bright_adj:
+				env.adjustment_brightness = clampf(lerpf(0.68, 1.48, (brightness - 0.50) / 1.25), 0.55, 1.65)
+
+			if graphics_quality == QUALITY_PERFORMANCE:
+				env.glow_enabled = false
+				env.ssr_enabled = false
+				env.ssao_enabled = false
+				env.volumetric_fog_enabled = false
+			elif graphics_quality == QUALITY_BALANCED:
+				env.glow_enabled = false
+				env.ssr_enabled = false
+				env.ssao_enabled = bool(base_d.get("ssao", false)) and not OS.has_feature("web")
+				env.volumetric_fog_enabled = false
+			else:
+				env.glow_enabled = bool(base_d.get("glow", true))
+				env.ssr_enabled = bool(base_d.get("ssr", false))
+				env.ssao_enabled = bool(base_d.get("ssao", false))
+				env.volumetric_fog_enabled = bool(base_d.get("vol_fog", false))
+
+		var allowed_positional_shadows: int = 0 if graphics_quality == QUALITY_PERFORMANCE else (1 if graphics_quality == QUALITY_BALANCED else 99)
+		var used_positional_shadows: int = 0
+		for lt: Light3D in lights:
+			var lid: int = lt.get_instance_id()
+			if not _light_base_props.has(lid):
+				var entry: Dictionary = {"shadow": lt.shadow_enabled}
+				if lt is DirectionalLight3D:
+					var dl_init: DirectionalLight3D = lt as DirectionalLight3D
+					entry["dir_mode"] = dl_init.directional_shadow_mode
+					entry["dir_dist"] = dl_init.directional_shadow_max_distance
+				_light_base_props[lid] = entry
+
+			var lbase: Dictionary = _light_base_props[lid] as Dictionary
+			var orig_shadow: bool = bool(lbase.get("shadow", false))
+
+			if lt is DirectionalLight3D:
+				var dl: DirectionalLight3D = lt as DirectionalLight3D
+				dl.shadow_enabled = orig_shadow
+				if graphics_quality == QUALITY_PERFORMANCE:
+					dl.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+					dl.directional_shadow_max_distance = 24.0
+				elif graphics_quality == QUALITY_BALANCED:
+					dl.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+					dl.directional_shadow_max_distance = 36.0
+				else:
+					dl.directional_shadow_mode = int(lbase.get("dir_mode", DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)) as DirectionalLight3D.ShadowMode
+					dl.directional_shadow_max_distance = float(lbase.get("dir_dist", 100.0))
+			else:
+				if orig_shadow and used_positional_shadows < allowed_positional_shadows:
+					lt.shadow_enabled = true
+					used_positional_shadows += 1
+				else:
+					lt.shadow_enabled = false
+				if graphics_quality == QUALITY_PERFORMANCE:
+					lt.distance_fade_enabled = true
+					lt.distance_fade_begin = 14.0
+					lt.distance_fade_length = 7.0
+				else:
+					lt.distance_fade_enabled = false
+
+		for pr: ReflectionProbe in probes:
+			pr.visible = (graphics_quality == QUALITY_HIGH)
 
 	# Ajuste visual suave también en escenas 2D (o brillo muy bajo/alto)
 	if _dim_fallback != null:
@@ -129,28 +254,40 @@ func _apply_brightness_settings() -> void:
 			_dim_fallback.visible = false
 
 
-func _collect_world_envs(node: Node, out_list: Array[WorldEnvironment]) -> void:
+func _collect_scene_visual_nodes(
+	node: Node,
+	out_envs: Array[WorldEnvironment],
+	out_lights: Array[Light3D],
+	out_probes: Array[ReflectionProbe]
+) -> void:
 	if node is WorldEnvironment:
-		out_list.append(node as WorldEnvironment)
+		out_envs.append(node as WorldEnvironment)
+	elif node is Light3D:
+		out_lights.append(node as Light3D)
+	elif node is ReflectionProbe:
+		out_probes.append(node as ReflectionProbe)
 	for child: Node in node.get_children():
-		_collect_world_envs(child, out_list)
+		_collect_scene_visual_nodes(child, out_envs, out_lights, out_probes)
 
 
 func _load_settings() -> void:
+	var default_q: int = QUALITY_PERFORMANCE if OS.has_feature("web") else QUALITY_HIGH
 	var cfg: ConfigFile = ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) == OK:
 		master_volume = clampf(float(cfg.get_value("audio", "master_volume", 1.0)), 0.0, 1.0)
 		brightness = clampf(float(cfg.get_value("video", "brightness", 1.0)), 0.50, 1.75)
+		graphics_quality = clampi(int(cfg.get_value("video", "graphics_quality", default_q)), QUALITY_PERFORMANCE, QUALITY_HIGH)
 
 
 func _save_settings() -> void:
 	var cfg: ConfigFile = ConfigFile.new()
 	cfg.set_value("audio", "master_volume", master_volume)
 	cfg.set_value("video", "brightness", brightness)
+	cfg.set_value("video", "graphics_quality", graphics_quality)
 	cfg.save(SETTINGS_PATH)
 
 
-func _sync_sliders() -> void:
+func _sync_controls() -> void:
 	if _vol_slider != null:
 		_vol_slider.set_value_no_signal(master_volume * 100.0)
 	if _vol_pct_lbl != null:
@@ -159,6 +296,22 @@ func _sync_sliders() -> void:
 		_bright_slider.set_value_no_signal(brightness * 100.0)
 	if _bright_pct_lbl != null:
 		_bright_pct_lbl.text = "%d%%" % int(round(brightness * 100.0))
+	for i: int in range(_quality_buttons.size()):
+		var btn: Button = _quality_buttons[i]
+		var selected: bool = (i == graphics_quality)
+		btn.modulate = Color(1.0, 1.0, 1.0, 1.0) if selected else Color(0.68, 0.74, 0.80, 0.78)
+		var sb: StyleBoxFlat = btn.get_theme_stylebox("normal") as StyleBoxFlat
+		if sb != null:
+			sb.bg_color = Color(0.12, 0.36, 0.44, 0.96) if selected else Color(0.08, 0.11, 0.16, 0.88)
+			sb.border_color = Color(0.32, 0.90, 0.96, 0.95) if selected else Color(0.36, 0.46, 0.56, 0.38)
+	if _quality_hint_lbl != null:
+		match graphics_quality:
+			QUALITY_PERFORMANCE:
+				_quality_hint_lbl.text = "Máxima fluidez en navegador: LOD agresivo, sombras ligeras y sin post-procesado pesado."
+			QUALITY_BALANCED:
+				_quality_hint_lbl.text = "Balance visual con 1 sombra clave y resolución media-alta."
+			_:
+				_quality_hint_lbl.text = "Máxima calidad visual (recomendado en escritorio o PC potente)."
 
 
 func _build_ui() -> void:
@@ -185,7 +338,7 @@ func _build_ui() -> void:
 	_overlay.add_child(center)
 
 	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(440, 0)
+	panel.custom_minimum_size = Vector2(460, 0)
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = Color(0.032, 0.044, 0.062, 0.96)
 	sb.border_color = Color(0.45, 0.78, 0.90, 0.55)
@@ -300,11 +453,45 @@ func _build_ui() -> void:
 	_bright_slider.value = brightness * 100.0
 	_bright_slider.value_changed.connect(func(v: float) -> void:
 		brightness = clampf(v / 100.0, 0.50, 1.75)
-		_apply_brightness_settings()
+		_apply_scene_video_settings()
 		if _bright_pct_lbl != null:
 			_bright_pct_lbl.text = "%d%%" % int(round(v))
 	)
 	bright_group.add_child(_bright_slider)
+
+	# 3. CALIDAD GRÁFICA (RENDIMIENTO / EQUILIBRADO / ALTO)
+	var qual_group: VBoxContainer = VBoxContainer.new()
+	qual_group.add_theme_constant_override("separation", 6)
+	vbox.add_child(qual_group)
+
+	var qual_lbl: Label = Label.new()
+	qual_lbl.text = "CALIDAD GRÁFICA"
+	qual_lbl.add_theme_font_size_override("font_size", 13)
+	qual_lbl.modulate = Color(0.86, 0.92, 0.96, 0.95)
+	qual_group.add_child(qual_lbl)
+
+	var qual_row: HBoxContainer = HBoxContainer.new()
+	qual_row.add_theme_constant_override("separation", 8)
+	qual_group.add_child(qual_row)
+
+	_quality_buttons.clear()
+	var labels: Array[String] = ["RENDIMIENTO", "EQUILIBRADO", "ALTO"]
+	for idx: int in range(labels.size()):
+		var q_btn: Button = _make_btn(labels[idx], Color(0.08, 0.11, 0.16, 0.88), Color(0.36, 0.46, 0.56, 0.38))
+		q_btn.custom_minimum_size = Vector2(0, 36)
+		q_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var target_q: int = idx
+		q_btn.pressed.connect(func() -> void:
+			set_graphics_quality(target_q)
+		)
+		qual_row.add_child(q_btn)
+		_quality_buttons.append(q_btn)
+
+	_quality_hint_lbl = Label.new()
+	_quality_hint_lbl.add_theme_font_size_override("font_size", 11)
+	_quality_hint_lbl.modulate = Color(0.64, 0.76, 0.84, 0.84)
+	_quality_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	qual_group.add_child(_quality_hint_lbl)
 
 	var div2: ColorRect = ColorRect.new()
 	div2.custom_minimum_size = Vector2(0, 1)
@@ -321,6 +508,7 @@ func _build_ui() -> void:
 	reset_btn.pressed.connect(func() -> void:
 		set_master_volume(1.0)
 		set_brightness(1.0)
+		set_graphics_quality(QUALITY_PERFORMANCE if OS.has_feature("web") else QUALITY_HIGH)
 	)
 	btn_row.add_child(reset_btn)
 
@@ -329,7 +517,7 @@ func _build_ui() -> void:
 	close_btn.pressed.connect(close_settings)
 	btn_row.add_child(close_btn)
 
-	_sync_sliders()
+	_sync_controls()
 
 
 func _make_btn(label_text: String, bg_col: Color, border_col: Color) -> Button:
