@@ -1721,29 +1721,57 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 		elif cand.animation_state == _last_anim_state:
 			score -= 5.8
 
-		# 2. FLUJO CINÉTICO ALTERNANDO AMBOS BRAZOS (Izq <-> Der) + cadenas reales de boxeo
+		# 2. FLUJO CINÉTICO ALTERNANDO AMBOS BRAZOS (Izq <-> Der) + APERTURAS REALES 1-2 (JAB -> CROSS -> CRUZADOS)
+		var is_high_or_neutral: bool = (aimed_height < 0 or aimed_height == int(CombatEnums.AttackHeight.HIGH))
+		var cycle_step: int = _combo_step_light % 4
+		var left_arm_severely_hurt: bool = get_limb_pain_ratio(&"hand_l") > 0.55
 		if _last_strike_hand != 0:
 			if cand_hand == -_last_strike_hand:
 				score += 2.65
 			else:
 				score -= 1.35
-			# Bonos de encadenamiento orgánico real de boxeo profesional (Jab -> Cross -> Cruzado Izq -> Cruzado Der / Uppercut)
+			# Bonos de encadenamiento orgánico de boxeo profesional:
+			# 1 (Jab) -> 2 (Cross recto) -> 3 (Cruzado Izq / Gancho) -> 4 (Cruzado Der / Recto / Uppercut) -> vuelve a 1-2
 			var last_s: String = String(_last_anim_state).to_lower()
-			if last_s.contains("jab") and (anim_s.contains("cross") or anim_s.contains("hook_r") or anim_s.contains("body_hook_r") or anim_s.contains("overhand")):
-				score += 1.20
-			elif (last_s.contains("cross") or last_s.contains("hook_r")) and (anim_s.contains("hook_l") or anim_s.contains("body_hook_l") or anim_s.contains("uppercut_l")):
-				score += 1.20
-			elif (last_s.contains("hook_l") or last_s.contains("body_hook_l")) and (anim_s.contains("cross") or anim_s.contains("hook_r") or anim_s.contains("uppercut_r") or anim_s.contains("overhand")):
-				score += 1.20
-			elif (last_s.contains("uppercut") or last_s.contains("body_hook_r")) and (anim_s.contains("hook_l") or anim_s.contains("jab") or anim_s.contains("cross")):
-				score += 1.00
+			if not is_heavy and not is_crouched and is_high_or_neutral:
+				if cycle_step == 0 and anim_s.contains("jab") and not left_arm_severely_hurt:
+					score += 4.2
+				elif last_s.contains("jab") and anim_s.contains("cross"):
+					score += 4.8
+				elif last_s.contains("cross") and anim_s.contains("hook_l"):
+					score += 2.3
+				elif last_s.contains("cross") and anim_s.contains("jab"):
+					score += 1.4
+				elif (last_s.contains("hook_l") or last_s.contains("body_hook_l")) and (anim_s.contains("cross") or anim_s.contains("hook_r") or anim_s.contains("uppercut_r")):
+					score += 1.85
+				elif (last_s.contains("hook_r") or last_s.contains("uppercut") or last_s.contains("body_hook_r")) and anim_s.contains("jab"):
+					score += 2.4
+			else:
+				if last_s.contains("jab") and (anim_s.contains("cross") or anim_s.contains("hook_r") or anim_s.contains("body_hook_r") or anim_s.contains("overhand")):
+					score += 1.60
+				elif (last_s.contains("cross") or last_s.contains("hook_r")) and (anim_s.contains("hook_l") or anim_s.contains("body_hook_l") or anim_s.contains("uppercut_l")):
+					score += 1.30
+				elif (last_s.contains("hook_l") or last_s.contains("body_hook_l")) and (anim_s.contains("cross") or anim_s.contains("hook_r") or anim_s.contains("uppercut_r") or anim_s.contains("overhand")):
+					score += 1.30
+				elif (last_s.contains("uppercut") or last_s.contains("body_hook_r")) and (anim_s.contains("hook_l") or anim_s.contains("jab") or anim_s.contains("cross")):
+					score += 1.15
 		else:
-			# Apertura natural desde guardia: arriba favorece rectos (jab/cross) y cruzados (hook)
-			if not is_crouched and range_band != CombatEnums.CombatRangeBand.INFIGHTING:
-				if anim_s.contains("jab") or anim_s.contains("cross") or anim_s.contains("hook_l") or anim_s.contains("hook_r") or anim_s.contains("overhand"):
-					score += 1.05
-				elif anim_s.contains("uppercut"):
-					score -= 0.85
+			# Apertura natural desde guardia: 1-2 (Jab izquierdo como apertura principal de combinaciones)
+			if not is_crouched:
+				if not is_heavy and is_high_or_neutral:
+					if anim_s.contains("jab") and not left_arm_severely_hurt:
+						score += 4.6
+					elif anim_s.contains("cross"):
+						score += 2.2 if left_arm_severely_hurt else 1.2
+					elif anim_s.contains("hook_l") or anim_s.contains("hook_r"):
+						score += 0.4
+					elif anim_s.contains("uppercut"):
+						score -= 1.0
+				elif range_band != CombatEnums.CombatRangeBand.INFIGHTING:
+					if anim_s.contains("jab") or anim_s.contains("cross") or anim_s.contains("hook_l") or anim_s.contains("hook_r") or anim_s.contains("overhand"):
+						score += 1.05
+					elif anim_s.contains("uppercut"):
+						score -= 0.85
 
 		# 2b. EVITACIÓN AUTOMÁTICA POR DOLOR DE BRAZO/COSTADO:
 		# Si le duele un brazo o costado (dolor moderado-crítico), la automatización de golpes ataca menos por ese lado
@@ -1774,12 +1802,12 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 						score -= 1.6
 				CombatEnums.CombatRangeBand.INFIGHTING:
 					if anim_s.contains("uppercut") or anim_s.contains("body_hook") or anim_s.contains("hook"):
-						score += 1.75
-					elif anim_s.contains("jab"):
-						score -= 1.25
+						score += 1.15
+					elif anim_s.contains("jab") and cycle_step != 0:
+						score -= 0.45
 				_:
-					# Mid-pocket: zona ideal donde brillan cross, hooks, jabs y uppercuts variados
-					if anim_s.contains("cross") or anim_s.contains("hook") or anim_s.contains("body_hook"):
+					# Mid-pocket: zona ideal donde brillan 1-2 (jab/cross) y cruzados
+					if anim_s.contains("jab") or anim_s.contains("cross") or anim_s.contains("hook") or anim_s.contains("body_hook"):
 						score += 0.85
 
 			# Si el rival está bloqueando en guardia alta -> buscar ganchos al cuerpo / guard_break para abrirlo
