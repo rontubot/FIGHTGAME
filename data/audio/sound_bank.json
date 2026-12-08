@@ -282,9 +282,9 @@
 				"res://audio/vocals/exert_light_02.wav",
 				"res://audio/vocals/exert_light_03.wav"
 			],
-			"volume_db": -10.5,
+			"volume_db": -12.5,
 			"pitch_min": 0.94,
-			"pitch_max": 1.10,
+			"pitch_max": 1.08,
 			"max_distance": 13.0
 		},
 		"exert_heavy": {
@@ -293,9 +293,9 @@
 				"res://audio/vocals/exert_heavy_02.wav",
 				"res://audio/vocals/exert_heavy_03.wav"
 			],
-			"volume_db": -7.0,
+			"volume_db": -8.5,
 			"pitch_min": 0.90,
-			"pitch_max": 1.06,
+			"pitch_max": 1.04,
 			"max_distance": 15.0
 		},
 		"pain_light": {
@@ -338,9 +338,9 @@
 				"res://audio/vocals/aggro_threat_01.wav",
 				"res://audio/vocals/aggro_threat_02.wav"
 			],
-			"volume_db": -9.0,
+			"volume_db": -10.0,
 			"pitch_min": 0.88,
-			"pitch_max": 1.06,
+			"pitch_max": 1.04,
 			"max_distance": 15.0
 		},
 		"aggro_shove": {
@@ -348,9 +348,9 @@
 				"res://audio/vocals/aggro_shove_01.wav",
 				"res://audio/vocals/aggro_shove_02.wav"
 			],
-			"volume_db": -7.0,
+			"volume_db": -8.5,
 			"pitch_min": 0.90,
-			"pitch_max": 1.06,
+			"pitch_max": 1.04,
 			"max_distance": 15.0
 		},
 		"aggro_charge": {
@@ -359,9 +359,9 @@
 				"res://audio/vocals/aggro_charge_02.wav",
 				"res://audio/vocals/aggro_charge_03.wav"
 			],
-			"volume_db": -7.5,
+			"volume_db": -9.0,
 			"pitch_min": 0.88,
-			"pitch_max": 1.06,
+			"pitch_max": 1.04,
 			"max_distance": 16.0
 		}
 	}
