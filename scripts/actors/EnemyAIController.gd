@@ -50,6 +50,8 @@ var _is_confrontation_lead: bool = false
 var _defense_cooldown: float = 0.0
 var _guard_hold_timer: float = 0.0
 var _riposte_cooldown: float = 0.0
+var _post_getup_recompose_timer: float = 0.0
+var _post_getup_recompose_total: float = 1.2
 var _consecutive_hits_taken: int = 0
 var _hit_chain_reset_timer: float = 0.0
 ## Personalidad viva y psicología de grupo (análisis, flanqueo, fintas de distancia)
@@ -445,6 +447,8 @@ func _physics_process(delta: float) -> void:
 
 	if _attack_cadence_timer > 0.0:
 		_attack_cadence_timer -= delta
+	if _post_getup_recompose_timer > 0.0:
+		_post_getup_recompose_timer = maxf(0.0, _post_getup_recompose_timer - delta)
 	if _defense_cooldown > 0.0:
 		_defense_cooldown = maxf(0.0, _defense_cooldown - delta)
 	if _riposte_cooldown > 0.0:
@@ -490,15 +494,25 @@ func _physics_process(delta: float) -> void:
 	var dist_to_player: float = to_player.length()
 	var dir_to_player: Vector3 = to_player / dist_to_player if dist_to_player > 0.01 else Vector3.FORWARD
 
-	# Lenguaje corporal real: sube agresividad visible cuando tiene Token de ataque
+	# Lenguaje corporal real: sube agresividad visible cuando tiene Token de ataque;
+	# si acaba de levantarse del suelo, sube la guardia gradualmente mientras se recompone.
 	var has_tok: bool = CombatDirector.has_attack_token(self)
 	var base_aggr: float = clampf(((stats.aggression_level if stats != null else 1.0) - 0.5) * 0.55, 0.2, 0.9)
-	set_combat_readiness(1.0, clampf(base_aggr + (0.45 if has_tok else 0.0), 0.25, 1.0))
+	if _post_getup_recompose_timer > 0.0:
+		var rec_prog: float = 1.0 - clampf(_post_getup_recompose_timer / maxf(0.25, _post_getup_recompose_total), 0.0, 1.0)
+		set_combat_readiness(lerpf(0.45, 1.0, rec_prog), lerpf(0.05, base_aggr * 0.55, rec_prog))
+	else:
+		set_combat_readiness(1.0, clampf(base_aggr + (0.45 if has_tok else 0.0), 0.25, 1.0))
 
 	if combat_component.is_guarding():
 		rotate_visual_toward(dir_to_player, delta)
 		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
+		move_and_slide()
+		update_locomotion_animation(velocity)
+	elif _post_getup_recompose_timer > 0.0 and combat_component.can_move():
+		_process_post_getup_recompose(delta, dir_to_player, dist_to_player)
+		update_door_push_interaction(velocity, delta)
 		move_and_slide()
 		update_locomotion_animation(velocity)
 	elif combat_component.can_move():
@@ -754,6 +768,7 @@ func _on_enemy_hit_received(attacker: Node3D, attack_data: AttackData, _hp_dmg: 
 		if can_riposte and randf() < riposte_prob:
 			_schedule_npc_riposte(attacker, 0.13 if is_boss else 0.16)
 	else:
+		_post_getup_recompose_timer = 0.0
 		_consecutive_hits_taken += 1
 		_hit_chain_reset_timer = 1.65
 		if _guard_hold_timer > 0.0:
@@ -787,6 +802,13 @@ func on_incoming_attack_telegraphed(attacker: Node3D, attack_data: AttackData) -
 		]
 	)
 	if combat_component.is_guarding():
+		return
+	# Si acaba de levantarse del suelo y sigue reincorporándose, aún no tiene reflejos para esquivar ni contraatacar
+	if _post_getup_recompose_timer > 0.25:
+		if _defense_cooldown <= 0.0 and combat_component.can_move() and randf() < 0.22:
+			_defense_cooldown = 1.6
+			_guard_hold_timer = 0.45
+			combat_component.set_guarding(true)
 		return
 	if not boss_can_combo_break:
 		if _defense_cooldown > 0.0 or not combat_component.can_move():
@@ -1050,6 +1072,27 @@ func _schedule_npc_riposte(target: Node3D, delay_sec: float, allow_boss_kick: bo
 		else:
 			combat_component.request_light_attack(dir)
 	)
+
+
+func is_recovering_from_knockdown() -> bool:
+	return _post_getup_recompose_timer > 0.0
+
+
+## Pausa orgánica de reincorporación tras levantarse de la lona (~0.95-1.55s):
+## se orienta hacia ti sin lanzar un golpe instantáneo, recupera aliento, toma un paso prudente atrás si estás pegado
+## y vuelve a subir la guardia antes de reintegrarse al combate.
+func _process_post_getup_recompose(delta: float, dir_to_player: Vector3, dist_to_player: float) -> void:
+	rotate_visual_toward(dir_to_player, delta * 0.62)
+	var rec_prog: float = 1.0 - clampf(_post_getup_recompose_timer / maxf(0.25, _post_getup_recompose_total), 0.0, 1.0)
+	var desired_vel: Vector3 = Vector3.ZERO
+	if rec_prog > 0.28 and dist_to_player < 2.25:
+		var tangent: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * _orbit_dir
+		var raw_step: Vector3 = (-dir_to_player * 0.85 + tangent * 0.42).normalized()
+		var steered: Vector3 = _steer_around_walls(raw_step, delta)
+		var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+		desired_vel = steered * (0.95 * leg_mult)
+	velocity.x = move_toward(velocity.x, desired_vel.x, 12.0 * delta)
+	velocity.z = move_toward(velocity.z, desired_vel.z, 12.0 * delta)
 
 
 func _process_attacker_role(delta: float, player: FighterBase, dir_to_player: Vector3, dist_to_player: float) -> void:
@@ -1676,7 +1719,7 @@ func _on_token_revoked(enemy: FighterBase) -> void:
 	_refresh_debug_label()
 
 
-func _on_enemy_state_changed(_old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState) -> void:
+func _on_enemy_state_changed(old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState) -> void:
 	if new_state in [
 		CombatEnums.CombatState.KNOCKED_DOWN,
 		CombatEnums.CombatState.GRAPPLED_VICTIM,
@@ -1684,8 +1727,29 @@ func _on_enemy_state_changed(_old_state: CombatEnums.CombatState, new_state: Com
 		CombatEnums.CombatState.WALL_SLAMMED,
 		CombatEnums.CombatState.DEAD,
 	]:
-		if CombatDirector.has_attack_token(self):
-			CombatDirector.release_attack_token(self, 2.2)
+		_post_getup_recompose_timer = 0.0
+		CombatDirector.release_attack_token(self, 2.2)
+
+	# Al levantarse de la lona (KNOCKED_DOWN -> IDLE/MOVING), jamás golpear en el primer frame:
+	# dedicar un beat natural a reincorporarse, recuperar postura, orientarse y subir la guardia.
+	if old_state == CombatEnums.CombatState.KNOCKED_DOWN and new_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+		var arch: CombatEnums.EnemyArchetype = stats.archetype if stats != null else CombatEnums.EnemyArchetype.BRAWLER
+		var recompose_t: float = randf_range(1.05, 1.42)
+		if is_boss or arch == CombatEnums.EnemyArchetype.RUSHER:
+			recompose_t = randf_range(0.88, 1.15)
+		elif arch == CombatEnums.EnemyArchetype.HEAVY_LEADER:
+			recompose_t = randf_range(1.22, 1.58)
+		if combat_component != null:
+			var hp_r: float = combat_component.current_hp / maxf(1.0, combat_component.max_hp)
+			if hp_r < 0.45 or combat_component.get_stamina_ratio() < 0.35:
+				recompose_t += 0.24
+		_post_getup_recompose_total = recompose_t
+		_post_getup_recompose_timer = recompose_t
+		_attack_cadence_timer = maxf(_attack_cadence_timer, recompose_t + randf_range(0.25, 0.48))
+		CombatDirector.set_enemy_attack_cooldown(self, recompose_t + 0.35)
+		if stickman_animator != null:
+			stickman_animator.notify_standup_recompose(recompose_t)
+
 	_refresh_debug_label()
 
 

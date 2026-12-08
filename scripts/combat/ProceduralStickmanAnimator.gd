@@ -199,6 +199,12 @@ var _look_cur_yaw_deg: float = 0.0
 var _look_cur_pitch_deg: float = 0.0
 var _takedown_elapsed: float = 0.0
 var _knockdown_elapsed: float = 0.0
+var _knockdown_remaining: float = 0.0
+var _knockdown_total: float = 2.65
+var _knockdown_timing_synced: bool = false
+var _getup_plant_side: float = 1.0 # -1 = planta pie izq primero, +1 = planta pie der primero
+var _standup_recompose_elapsed: float = 99.0
+var _standup_recompose_duration: float = 0.0
 var _impact_stun_bias: Vector3 = Vector3.ZERO
 var _impact_stun_decay: float = 0.0
 var _impact_loss_dir: CombatEnums.BalanceLossDirection = CombatEnums.BalanceLossDirection.BACK
@@ -526,7 +532,15 @@ func get_hand_grip_target(is_left: bool) -> float:
 	if _combat_state == CombatEnums.CombatState.DEAD:
 		return 0.34
 	if _combat_state == CombatEnums.CombatState.KNOCKED_DOWN:
+		var ru: float = _get_knockdown_rise_progress()
+		if ru > 0.04 and ru < 0.78:
+			return 0.06 # Palmas abiertas apoyadas contra el suelo al empujarse para levantarse
+		if ru >= 0.78:
+			return lerpf(0.18, 0.56, (ru - 0.78) / 0.22)
 		return 0.22
+	if _standup_recompose_duration > 0.01 and _standup_recompose_elapsed < _standup_recompose_duration and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+		var rec_u: float = clampf(_standup_recompose_elapsed / _standup_recompose_duration, 0.0, 1.0)
+		return lerpf(0.42, lerpf(0.16, 0.94, _combat_readiness), smoothstep(0.28, 0.92, rec_u))
 	if _combat_state in [CombatEnums.CombatState.COUNTER_WHIFF, CombatEnums.CombatState.WALL_SLAMMED]:
 		return 0.06
 	# En llave de brazo o empujón al pecho -> manos abiertas sujetando/empujando
@@ -564,6 +578,11 @@ func get_hand_splay_target(is_left: bool) -> float:
 		return 0.80
 	if _combat_state == CombatEnums.CombatState.DEAD:
 		return 0.04
+	if _combat_state == CombatEnums.CombatState.KNOCKED_DOWN:
+		var ru_s: float = _get_knockdown_rise_progress()
+		if ru_s > 0.04 and ru_s < 0.78:
+			return 0.62 * sin(clampf((ru_s - 0.04) / 0.74, 0.0, 1.0) * PI)
+		return 0.08
 	if _combat_state == CombatEnums.CombatState.COUNTER_WHIFF:
 		return 0.72
 	var w_loco: float = _get_wounded_loco_weight()
@@ -733,7 +752,10 @@ func set_combat_state(new_state: CombatEnums.CombatState) -> void:
 		elif new_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.WALL_SLAMMED]:
 			blend_dur = 0.07
 		elif new_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
-			blend_dur = 0.20 if old_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.DODGING, CombatEnums.CombatState.GUARDING, CombatEnums.CombatState.STRUCTURE_BROKEN] else 0.14
+			if old_state == CombatEnums.CombatState.KNOCKED_DOWN:
+				blend_dur = 0.26
+			else:
+				blend_dur = 0.20 if old_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.DODGING, CombatEnums.CombatState.GUARDING, CombatEnums.CombatState.STRUCTURE_BROKEN] else 0.14
 		elif new_state in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.RECOVERY, CombatEnums.CombatState.COUNTERING]:
 			blend_dur = 0.0
 		if blend_dur > 0.0:
@@ -745,7 +767,15 @@ func set_combat_state(new_state: CombatEnums.CombatState) -> void:
 		_capture_launch_pose()
 	elif new_state == CombatEnums.CombatState.KNOCKED_DOWN:
 		_knockdown_elapsed = 0.0
-		_begin_state_crossfade(0.14)
+		_standup_recompose_duration = 0.0
+		_standup_recompose_elapsed = 99.0
+		if _impact_loss_dir == CombatEnums.BalanceLossDirection.LEFT:
+			_getup_plant_side = 1.0
+		elif _impact_loss_dir == CombatEnums.BalanceLossDirection.RIGHT:
+			_getup_plant_side = -1.0
+		else:
+			_getup_plant_side = -1.0 if randf() < 0.5 else 1.0
+		_begin_state_crossfade(0.16)
 	elif new_state == CombatEnums.CombatState.COUNTERING:
 		_counter_phase_elapsed = 0.0
 		_capture_launch_pose()
@@ -753,6 +783,36 @@ func set_combat_state(new_state: CombatEnums.CombatState) -> void:
 		_attack_phase = CombatEnums.CombatState.IDLE
 		_active_attack_state = &""
 		_set_fist_highlight(&"", false)
+	elif new_state not in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+		_standup_recompose_duration = 0.0
+		_standup_recompose_elapsed = 99.0
+
+
+func set_knockdown_timing(remaining: float, total: float) -> void:
+	_knockdown_remaining = maxf(0.0, remaining)
+	_knockdown_total = maxf(0.5, total)
+	_knockdown_timing_synced = true
+
+
+func notify_standup_recompose(duration: float = 1.15) -> void:
+	var already_started: bool = (_standup_recompose_duration > 0.01 and _standup_recompose_elapsed < 0.05)
+	_standup_recompose_duration = clampf(duration, 0.35, 1.85)
+	_standup_recompose_elapsed = 0.0
+	_knockdown_timing_synced = false
+	if not already_started:
+		_begin_state_crossfade(0.24)
+		_pelvis_pos_vel += Vector3(0.0, -0.16, 0.0)
+
+
+func _get_knockdown_rise_progress() -> float:
+	if _combat_state != CombatEnums.CombatState.KNOCKED_DOWN:
+		return 0.0
+	var total_dur: float = maxf(1.0, _knockdown_total)
+	var getup_window: float = minf(1.68, total_dur * 0.66)
+	var rem: float = _knockdown_remaining if _knockdown_timing_synced else maxf(0.0, total_dur - _knockdown_elapsed)
+	if rem >= getup_window:
+		return 0.0
+	return clampf(1.0 - (rem / maxf(0.20, getup_window)), 0.0, 1.0)
 
 
 func set_stance(stance: CombatEnums.Stance) -> void:
@@ -1055,6 +1115,10 @@ func _process(delta: float) -> void:
 	_update_arm_inertia_physics(dt, move_ratio)
 	_update_idle_and_feint_timers(dt, move_ratio)
 	_stun_elapsed += dt
+	if _standup_recompose_duration > 0.01 and _standup_recompose_elapsed < _standup_recompose_duration:
+		_standup_recompose_elapsed += dt
+		if _standup_recompose_elapsed >= _standup_recompose_duration:
+			_standup_recompose_duration = 0.0
 	_door_push_weight = lerpf(_door_push_weight, _door_push_target_weight, clampf(dt * 11.5, 0.0, 1.0))
 	if _env_action_type != &"":
 		_env_action_elapsed += dt
@@ -1072,6 +1136,8 @@ func _process(delta: float) -> void:
 	if is_upright_grounded() and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING]:
 		_apply_expressive_kinetic_overlay(target_pose, move_ratio)
 		_apply_gta6_environment_motion_overlay(target_pose, move_ratio)
+		if _combat_state != CombatEnums.CombatState.GUARDING and _standup_recompose_duration > 0.01 and _standup_recompose_elapsed < _standup_recompose_duration:
+			_apply_standup_recompose_overlay(target_pose)
 	if is_upright_grounded() and _combat_state in [
 		CombatEnums.CombatState.IDLE,
 		CombatEnums.CombatState.MOVING,
@@ -4819,29 +4885,47 @@ func _pose_staggered_victim() -> Dictionary:
 	return p
 
 
-## Caída direccional en 4 sentidos al perder completamente el Equilibrio (`KNOCKED_DOWN`):
-## cae hacia la izquierda, derecha, de espaldas o de rodillas hacia adelante antes de incorporarse.
-func _pose_knocked_down(elapsed: float) -> Dictionary:
-	if elapsed > 1.32:
-		var rise: Dictionary = _pose_real_boxer_stance(0.0)
-		rise["pelvis_pos"] = Vector3(0.0, 0.52, 0.0)
-		rise["waist"] = Vector3(-26.0, 0.0, 0.0)
-		rise["chest"] = Vector3(-22.0, 0.0, 0.0)
-		rise["hip_l"] = Vector3(84.0, 10.0, -10.0)
-		rise["knee_l"] = Vector3(-110.0, 0.0, 0.0)
-		rise["hip_r"] = Vector3(44.0, -10.0, 10.0)
-		rise["knee_r"] = Vector3(-92.0, 0.0, 0.0)
-		return rise
+## Caída direccional en 4 sentidos al perder completamente el Equilibrio (`KNOCKED_DOWN`),
+## seguida de una secuencia biomecánica realista de 5 fases para levantarse con peso real:
+## 0) Impacto y reposo jadeante en el suelo -> 1) Giro sobre cadera y apoyo de palmas ->
+## 2) Media rodilla / trípode plantando pie adelantado -> 3) Empuje pesado desde cuclillas ->
+## 4) Llegada de pie inestable lista para reincorporar la guardia.
+func _pose_knocked_down(_elapsed: float) -> Dictionary:
+	var floor_p: Dictionary = _pose_knocked_down_floor_rest()
+	var rise_u: float = _get_knockdown_rise_progress()
+	if rise_u <= 0.001:
+		return floor_p
 
+	var side: float = _getup_plant_side
+	var p_palms: Dictionary = _pose_getup_roll_and_palms(side)
+	var p_kneel: Dictionary = _pose_getup_half_kneel(side)
+	var p_push: Dictionary = _pose_getup_heavy_crouch_push(side)
+	var p_arrive: Dictionary = _pose_getup_standing_arrival(side)
+
+	if rise_u < 0.28:
+		var u1: float = smoothstep(0.0, 1.0, rise_u / 0.28)
+		return _blend_poses_organic(floor_p, p_palms, u1)
+	elif rise_u < 0.58:
+		var u2: float = smoothstep(0.0, 1.0, (rise_u - 0.28) / 0.30)
+		return _blend_poses_organic(p_palms, p_kneel, u2)
+	elif rise_u < 0.84:
+		var u3: float = smoothstep(0.0, 1.0, (rise_u - 0.58) / 0.26)
+		return _blend_poses_organic(p_kneel, p_push, u3)
+	else:
+		var u4: float = smoothstep(0.0, 1.0, (rise_u - 0.84) / 0.16)
+		return _blend_poses_organic(p_push, p_arrive, u4)
+
+
+func _pose_knocked_down_floor_rest() -> Dictionary:
 	var p: Dictionary = _pose_ko_floor()
+	var groan: float = sin(_time * 4.4 + _persona_seed)
 	match _impact_loss_dir:
 		CombatEnums.BalanceLossDirection.LEFT:
-			# Se desploma de costado hacia la IZQUIERDA
 			p["pelvis_pos"] = Vector3(-0.30, 0.19, 0.05)
 			p["pelvis"] = Vector3(14.0, -16.0, 84.0)
-			p["waist"] = Vector3(-12.0, 0.0, 8.0)
-			p["chest"] = Vector3(-10.0, 12.0, 8.0)
-			p["head"] = Vector3(-8.0, 20.0, -18.0)
+			p["waist"] = Vector3(-12.0 + groan * 2.5, 0.0, 8.0)
+			p["chest"] = Vector3(-10.0 + groan * 3.0, 12.0, 8.0)
+			p["head"] = Vector3(-8.0, 20.0 + groan * 4.0, -18.0)
 			p["shoulder_l"] = Vector3(38.0, 14.0, -52.0)
 			p["elbow_l"] = Vector3(64.0, 0.0, 0.0)
 			p["shoulder_r"] = Vector3(54.0, -28.0, 22.0)
@@ -4851,12 +4935,11 @@ func _pose_knocked_down(elapsed: float) -> Dictionary:
 			p["hip_r"] = Vector3(58.0, 0.0, 14.0)
 			p["knee_r"] = Vector3(-88.0, 0.0, 0.0)
 		CombatEnums.BalanceLossDirection.RIGHT:
-			# Se desploma de costado hacia la DERECHA
 			p["pelvis_pos"] = Vector3(0.30, 0.19, 0.05)
 			p["pelvis"] = Vector3(14.0, 16.0, -84.0)
-			p["waist"] = Vector3(-12.0, 0.0, -8.0)
-			p["chest"] = Vector3(-10.0, -12.0, -8.0)
-			p["head"] = Vector3(-8.0, -20.0, 18.0)
+			p["waist"] = Vector3(-12.0 + groan * 2.5, 0.0, -8.0)
+			p["chest"] = Vector3(-10.0 + groan * 3.0, -12.0, -8.0)
+			p["head"] = Vector3(-8.0, -20.0 - groan * 4.0, 18.0)
 			p["shoulder_r"] = Vector3(38.0, -14.0, 52.0)
 			p["elbow_r"] = Vector3(64.0, 0.0, 0.0)
 			p["shoulder_l"] = Vector3(54.0, 28.0, -22.0)
@@ -4866,34 +4949,198 @@ func _pose_knocked_down(elapsed: float) -> Dictionary:
 			p["hip_l"] = Vector3(58.0, 0.0, -14.0)
 			p["knee_l"] = Vector3(-88.0, 0.0, 0.0)
 		CombatEnums.BalanceLossDirection.FORWARD:
-			# Cae de rodillas hacia ADELANTE sujetándose el abdomen / apoyando manos
-			p["pelvis_pos"] = Vector3(0.0, 0.40, -0.14)
-			p["pelvis"] = Vector3(-24.0, 0.0, 0.0)
-			p["waist"] = Vector3(-36.0, 0.0, 0.0)
-			p["chest"] = Vector3(-30.0, 0.0, 0.0)
+			p["pelvis_pos"] = Vector3(0.0, 0.36, -0.14)
+			p["pelvis"] = Vector3(-28.0, 0.0, 0.0)
+			p["waist"] = Vector3(-34.0 + groan * 2.5, 0.0, 0.0)
+			p["chest"] = Vector3(-28.0 + groan * 3.0, 0.0, 0.0)
 			p["neck"] = Vector3(-16.0, 0.0, 0.0)
-			p["head"] = Vector3(-18.0, 0.0, 0.0)
-			p["shoulder_l"] = Vector3(72.0, 14.0, 14.0)
-			p["elbow_l"] = Vector3(46.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(72.0, -14.0, -14.0)
-			p["elbow_r"] = Vector3(46.0, 0.0, 0.0)
+			p["head"] = Vector3(-18.0, groan * 5.0, 0.0)
+			p["shoulder_l"] = Vector3(72.0, -8.0, -14.0)
+			p["elbow_l"] = Vector3(42.0, 0.0, 0.0)
+			p["wrist_l"] = Vector3(-42.0, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(72.0, 8.0, 14.0)
+			p["elbow_r"] = Vector3(42.0, 0.0, 0.0)
+			p["wrist_r"] = Vector3(-42.0, 0.0, 0.0)
 			p["hip_l"] = Vector3(68.0, 6.0, -12.0)
 			p["knee_l"] = Vector3(-118.0, 0.0, 0.0)
 			p["hip_r"] = Vector3(64.0, -6.0, 12.0)
 			p["knee_r"] = Vector3(-114.0, 0.0, 0.0)
 		_:
-			# Cae de espaldas hacia ATRÁS
-			p["chest"] = Vector3(-18.0, 0.0, 0.0)
-			p["head"] = Vector3(-24.0, 0.0, 0.0)
-			p["shoulder_l"] = Vector3(48.0, 18.0, -28.0)
-			p["elbow_l"] = Vector3(72.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(48.0, -18.0, 28.0)
-			p["elbow_r"] = Vector3(72.0, 0.0, 0.0)
+			p["waist"] = Vector3(-4.0 + groan * 2.0, 0.0, 3.0)
+			p["chest"] = Vector3(-16.0 + groan * 3.0, 0.0, 3.0)
+			p["head"] = Vector3(-22.0, groan * 6.0, 4.0)
+			p["shoulder_l"] = Vector3(42.0, 12.0, -28.0)
+			p["elbow_l"] = Vector3(68.0, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(42.0, -12.0, 28.0)
+			p["elbow_r"] = Vector3(68.0, 0.0, 0.0)
 			p["hip_l"] = Vector3(38.0, 0.0, -12.0)
 			p["knee_l"] = Vector3(-68.0, 0.0, 0.0)
 			p["hip_r"] = Vector3(28.0, 0.0, 14.0)
 			p["knee_r"] = Vector3(-54.0, 0.0, 0.0)
 	return p
+
+
+## Fase 1 del levantamiento: gira hacia la cadera, recoge rodillas y apoya ambas palmas en el suelo.
+func _pose_getup_roll_and_palms(side: float) -> Dictionary:
+	var p: Dictionary = _pose_real_boxer_stance(0.0)
+	p["pelvis_pos"] = Vector3(side * 0.09, 0.34, 0.04)
+	p["pelvis"] = Vector3(-28.0, side * 14.0, side * 14.0)
+	p["waist"] = Vector3(-26.0, -side * 10.0, -side * 8.0)
+	p["chest"] = Vector3(-20.0, -side * 8.0, -side * 6.0)
+	p["neck"] = Vector3(14.0, 0.0, 0.0)
+	p["head"] = Vector3(18.0, -side * 8.0, 0.0)
+	p["clavicle_l"] = Vector3(4.0, 0.0, -4.0)
+	p["clavicle_r"] = Vector3(4.0, 0.0, 4.0)
+	if side >= 0.0:
+		p["shoulder_l"] = Vector3(68.0, -6.0, -14.0)
+		p["elbow_l"] = Vector3(22.0, 0.0, 0.0)
+		p["wrist_l"] = Vector3(-50.0, 0.0, 0.0)
+		p["shoulder_r"] = Vector3(58.0, 8.0, 18.0)
+		p["elbow_r"] = Vector3(46.0, 0.0, 0.0)
+		p["wrist_r"] = Vector3(-44.0, 0.0, 0.0)
+	else:
+		p["shoulder_r"] = Vector3(68.0, 6.0, 14.0)
+		p["elbow_r"] = Vector3(22.0, 0.0, 0.0)
+		p["wrist_r"] = Vector3(-50.0, 0.0, 0.0)
+		p["shoulder_l"] = Vector3(58.0, -8.0, -18.0)
+		p["elbow_l"] = Vector3(46.0, 0.0, 0.0)
+		p["wrist_l"] = Vector3(-44.0, 0.0, 0.0)
+	p["hip_l"] = Vector3(72.0, 6.0, -12.0)
+	p["knee_l"] = Vector3(-118.0, 0.0, 0.0)
+	p["ankle_l"] = Vector3(-24.0, 0.0, 0.0)
+	p["hip_r"] = Vector3(64.0, -6.0, 12.0)
+	p["knee_r"] = Vector3(-114.0, 0.0, 0.0)
+	p["ankle_r"] = Vector3(-24.0, 0.0, 0.0)
+	return p
+
+
+## Fase 2: planta firmemente un pie adelante (media rodilla) y apoya una mano en el muslo mientras la otra despega del suelo.
+func _pose_getup_half_kneel(side: float) -> Dictionary:
+	var p: Dictionary = _pose_real_boxer_stance(0.0)
+	p["pelvis_pos"] = Vector3(side * 0.04, 0.54, -0.02)
+	p["pelvis"] = Vector3(-14.0, -side * 8.0, side * 5.0)
+	p["waist"] = Vector3(-24.0, side * 6.0, -side * 4.0)
+	p["chest"] = Vector3(-18.0, side * 5.0, -side * 3.0)
+	p["neck"] = Vector3(14.0, 0.0, 0.0)
+	p["head"] = Vector3(20.0, 0.0, 0.0)
+	p["clavicle_l"] = Vector3(2.0, 0.0, -3.0)
+	p["clavicle_r"] = Vector3(2.0, 0.0, 3.0)
+	if side >= 0.0:
+		# Pie derecho plantado adelante + mano derecha apoyada en el muslo; brazo izq empuja desde el suelo
+		p["hip_r"] = Vector3(92.0, -6.0, 10.0)
+		p["knee_r"] = Vector3(-102.0, 0.0, 0.0)
+		p["ankle_r"] = Vector3(20.0, 0.0, 0.0)
+		p["hip_l"] = Vector3(24.0, 6.0, -10.0)
+		p["knee_l"] = Vector3(-104.0, 0.0, 0.0)
+		p["ankle_l"] = Vector3(-22.0, 0.0, 0.0)
+		p["shoulder_r"] = Vector3(44.0, 4.0, 12.0)
+		p["elbow_r"] = Vector3(58.0, 0.0, 0.0)
+		p["wrist_r"] = Vector3(-24.0, 0.0, 0.0)
+		p["shoulder_l"] = Vector3(52.0, -6.0, -16.0)
+		p["elbow_l"] = Vector3(18.0, 0.0, 0.0)
+		p["wrist_l"] = Vector3(-42.0, 0.0, 0.0)
+	else:
+		# Pie izquierdo plantado adelante + mano izquierda apoyada en el muslo; brazo der empuja desde el suelo
+		p["hip_l"] = Vector3(92.0, 6.0, -10.0)
+		p["knee_l"] = Vector3(-102.0, 0.0, 0.0)
+		p["ankle_l"] = Vector3(20.0, 0.0, 0.0)
+		p["hip_r"] = Vector3(24.0, -6.0, 10.0)
+		p["knee_r"] = Vector3(-104.0, 0.0, 0.0)
+		p["ankle_r"] = Vector3(-22.0, 0.0, 0.0)
+		p["shoulder_l"] = Vector3(44.0, -4.0, -12.0)
+		p["elbow_l"] = Vector3(58.0, 0.0, 0.0)
+		p["wrist_l"] = Vector3(-24.0, 0.0, 0.0)
+		p["shoulder_r"] = Vector3(52.0, 6.0, 16.0)
+		p["elbow_r"] = Vector3(18.0, 0.0, 0.0)
+		p["wrist_r"] = Vector3(-42.0, 0.0, 0.0)
+	return p
+
+
+## Fase 3: empuje pesado desde cuclillas profundas con ambos pies plantados y balanceo real de peso.
+func _pose_getup_heavy_crouch_push(side: float) -> Dictionary:
+	var p: Dictionary = _pose_real_boxer_stance(0.0)
+	var sway: float = sin(_time * 6.5) * 3.5
+	p["pelvis_pos"] = Vector3(side * 0.025, 0.72, -0.01)
+	p["pelvis"] = Vector3(-9.0, -side * 5.0, sway * 0.5)
+	p["waist"] = Vector3(-18.0, side * 4.0, -sway * 0.4)
+	p["chest"] = Vector3(-14.0, side * 3.0, -sway * 0.3)
+	p["neck"] = Vector3(10.0, 0.0, 0.0)
+	p["head"] = Vector3(14.0, 0.0, 0.0)
+	p["shoulder_l"] = Vector3(26.0, -4.0, -14.0)
+	p["elbow_l"] = Vector3(68.0, 0.0, 0.0)
+	p["wrist_l"] = Vector3(-8.0, 0.0, 0.0)
+	p["shoulder_r"] = Vector3(24.0, 4.0, 14.0)
+	p["elbow_r"] = Vector3(66.0, 0.0, 0.0)
+	p["wrist_r"] = Vector3(-8.0, 0.0, 0.0)
+	p["hip_l"] = Vector3(52.0 if side < 0.0 else 42.0, 6.0, -9.0)
+	p["knee_l"] = Vector3(-76.0 if side < 0.0 else -66.0, 0.0, 0.0)
+	p["ankle_l"] = Vector3(20.0, 0.0, 0.0)
+	p["hip_r"] = Vector3(52.0 if side >= 0.0 else 42.0, -6.0, 9.0)
+	p["knee_r"] = Vector3(-76.0 if side >= 0.0 else -66.0, 0.0, 0.0)
+	p["ankle_r"] = Vector3(20.0, 0.0, 0.0)
+	return p
+
+
+## Fase 4: llega a posición erguida aún levemente encorvado y con manos bajas, justo antes de reincorporar la guardia.
+func _pose_getup_standing_arrival(side: float) -> Dictionary:
+	var p: Dictionary = _pose_real_boxer_stance(0.0)
+	p["pelvis_pos"] = Vector3(0.0, 0.85, 0.01)
+	p["pelvis"] = Vector3(-4.0, -side * 4.0, 0.0)
+	p["waist"] = Vector3(-10.0, 2.0, 0.0)
+	p["chest"] = Vector3(-8.0, 2.0, 0.0)
+	p["neck"] = Vector3(5.0, 0.0, 0.0)
+	p["head"] = Vector3(6.0, side * 5.0, 0.0)
+	p["shoulder_l"] = Vector3(36.0, -6.0, -12.0)
+	p["elbow_l"] = Vector3(84.0, 0.0, 0.0)
+	p["shoulder_r"] = Vector3(34.0, 6.0, 12.0)
+	p["elbow_r"] = Vector3(82.0, 0.0, 0.0)
+	p["hip_l"] = Vector3(26.0, 6.0, -7.0)
+	p["knee_l"] = Vector3(-34.0, 0.0, 0.0)
+	p["ankle_l"] = Vector3(10.0, 0.0, 0.0)
+	p["hip_r"] = Vector3(20.0, -6.0, 7.0)
+	p["knee_r"] = Vector3(-30.0, 0.0, 0.0)
+	p["ankle_r"] = Vector3(10.0, 0.0, 0.0)
+	return p
+
+
+## Overlay visible de reincorporación tras levantarse del suelo (~0.6-1.2s):
+## respira hondo, sacude levemente la cabeza para despejar el aturdimiento, asienta el peso en los pies
+## y vuelve a subir los puños en arco deliberado hacia la guardia de combate.
+func _apply_standup_recompose_overlay(p: Dictionary) -> void:
+	var u: float = clampf(_standup_recompose_elapsed / maxf(0.15, _standup_recompose_duration), 0.0, 1.0)
+	var fade_out: float = 1.0 - smoothstep(0.0, 1.0, u)
+	if fade_out <= 0.01:
+		return
+
+	# Respiración profunda al recuperar el aliento + sacudida sutil de cabeza en la primera mitad
+	var breath_arc: float = sin(u * PI)
+	var head_shake: float = sin(u * PI * 3.0) * 13.5 * clampf(1.0 - u * 1.25, 0.0, 1.0)
+
+	p["pelvis_pos"] = (p.get("pelvis_pos", Vector3(0.0, 0.90, 0.0)) as Vector3) + Vector3(0.0, -0.048 * fade_out, 0.018 * fade_out)
+	p["waist"] = (p.get("waist", Vector3.ZERO) as Vector3) + Vector3(-9.5 * fade_out + 2.5 * breath_arc, 0.0, 0.0)
+	p["chest"] = (p.get("chest", Vector3.ZERO) as Vector3) + Vector3(-7.5 * fade_out + 3.5 * breath_arc, 0.0, 0.0)
+	p["clavicle_l"] = (p.get("clavicle_l", Vector3.ZERO) as Vector3) + Vector3(0.0, 0.0, -4.5 * breath_arc)
+	p["clavicle_r"] = (p.get("clavicle_r", Vector3.ZERO) as Vector3) + Vector3(0.0, 0.0, 4.5 * breath_arc)
+	p["neck"] = (p.get("neck", Vector3.ZERO) as Vector3) + Vector3(4.0 * fade_out, head_shake * 0.40, 0.0)
+	p["head"] = (p.get("head", Vector3.ZERO) as Vector3) + Vector3(5.0 * fade_out - 3.0 * breath_arc, head_shake * 0.60, -head_shake * 0.18)
+
+	# Los brazos empiezan abajo cerca del plexo/costillas y suben gradualmente en arco hacia la guardia
+	var arm_lower_w: float = 1.0 - smoothstep(0.18, 0.88, u)
+	if arm_lower_w > 0.01:
+		var low_sh_l: Vector3 = Vector3(32.0, -6.0, -13.0)
+		var low_el_l: Vector3 = Vector3(78.0, 0.0, 0.0)
+		var low_sh_r: Vector3 = Vector3(30.0, 6.0, 13.0)
+		var low_el_r: Vector3 = Vector3(76.0, 0.0, 0.0)
+		p["shoulder_l"] = (p.get("shoulder_l", Vector3.ZERO) as Vector3).lerp(low_sh_l, arm_lower_w * 0.85)
+		p["elbow_l"] = (p.get("elbow_l", Vector3.ZERO) as Vector3).lerp(low_el_l, arm_lower_w * 0.80)
+		p["shoulder_r"] = (p.get("shoulder_r", Vector3.ZERO) as Vector3).lerp(low_sh_r, arm_lower_w * 0.85)
+		p["elbow_r"] = (p.get("elbow_r", Vector3.ZERO) as Vector3).lerp(low_el_r, arm_lower_w * 0.80)
+
+	# Rodillas ligeramente más cargadas asentando el equilibrio en las botas
+	p["hip_l"] = (p.get("hip_l", Vector3.ZERO) as Vector3) + Vector3(8.0 * fade_out, 0.0, -2.0 * fade_out)
+	p["knee_l"] = (p.get("knee_l", Vector3.ZERO) as Vector3) + Vector3(-12.0 * fade_out, 0.0, 0.0)
+	p["hip_r"] = (p.get("hip_r", Vector3.ZERO) as Vector3) + Vector3(7.0 * fade_out, 0.0, 2.0 * fade_out)
+	p["knee_r"] = (p.get("knee_r", Vector3.ZERO) as Vector3) + Vector3(-11.0 * fade_out, 0.0, 0.0)
 
 
 func _pose_ko_floor() -> Dictionary:
@@ -4979,13 +5226,18 @@ func _apply_parry_deflection_overlay(p: Dictionary) -> void:
 	p[el_k] = (p.get(el_k, Vector3.ZERO) as Vector3).lerp(Vector3(64.0, 0.0, 0.0), env * 0.85)
 
 
-## Mirada viva hacia el rival durante el combate, esquives y juego de pies circular.
+## Mirada viva hacia el rival durante el combate, esquives, juego de pies y al levantarse del suelo.
 func _apply_head_look_at_overlay(p: Dictionary) -> void:
-	if _combat_state in [CombatEnums.CombatState.DEAD, CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.STUNNED]:
-		return
-	if absf(_look_cur_yaw_deg) < 0.25 and absf(_look_cur_pitch_deg) < 0.25:
+	if _combat_state in [CombatEnums.CombatState.DEAD, CombatEnums.CombatState.STUNNED]:
 		return
 	var scale_w: float = 0.45 if _combat_state in [CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.COUNTERING] else 1.0
+	if _combat_state == CombatEnums.CombatState.KNOCKED_DOWN:
+		var ru_look: float = _get_knockdown_rise_progress()
+		if ru_look < 0.30:
+			return
+		scale_w = clampf((ru_look - 0.30) / 0.50, 0.0, 0.72)
+	if absf(_look_cur_yaw_deg) < 0.25 and absf(_look_cur_pitch_deg) < 0.25:
+		return
 	p["neck"] = (p.get("neck", Vector3.ZERO) as Vector3) + Vector3(_look_cur_pitch_deg * 0.42 * scale_w, _look_cur_yaw_deg * 0.42 * scale_w, 0.0)
 	p["head"] = (p.get("head", Vector3.ZERO) as Vector3) + Vector3(_look_cur_pitch_deg * 0.58 * scale_w, _look_cur_yaw_deg * 0.58 * scale_w, 0.0)
 

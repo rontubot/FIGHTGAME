@@ -92,10 +92,24 @@ func release_attack_token(enemy: FighterBase, custom_cooldown: float = -1.0) -> 
 	if enemy == null:
 		return
 	var eid: int = enemy.get_instance_id()
+	var cd: float = custom_cooldown if custom_cooldown >= 0.0 else post_attack_cooldown_sec
+	var target_until: int = Time.get_ticks_msec() + int(cd * 1000.0)
+	_attack_cooldowns[eid] = maxi(int(_attack_cooldowns.get(eid, 0)), target_until)
 	if _token_holders.has(eid):
 		_token_holders.erase(eid)
-		var cd: float = custom_cooldown if custom_cooldown >= 0.0 else post_attack_cooldown_sec
-		_attack_cooldowns[eid] = Time.get_ticks_msec() + int(cd * 1000.0)
+		_roles[eid] = CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE
+		token_revoked.emit(enemy)
+		tokens_changed.emit(_token_holders.size(), max_attack_tokens, _registered_enemies.size())
+
+
+func set_enemy_attack_cooldown(enemy: FighterBase, cooldown_sec: float) -> void:
+	if enemy == null or cooldown_sec <= 0.0:
+		return
+	var eid: int = enemy.get_instance_id()
+	var target_until: int = Time.get_ticks_msec() + int(cooldown_sec * 1000.0)
+	_attack_cooldowns[eid] = maxi(int(_attack_cooldowns.get(eid, 0)), target_until)
+	if _token_holders.has(eid):
+		_token_holders.erase(eid)
 		_roles[eid] = CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE
 		token_revoked.emit(enemy)
 		tokens_changed.emit(_token_holders.size(), max_attack_tokens, _registered_enemies.size())
@@ -285,6 +299,8 @@ func _is_enemy_combat_capable(enemy: FighterBase) -> bool:
 	if enemy == null or not is_instance_valid(enemy) or enemy.combat_component == null:
 		return false
 	if not enemy.combat_component.is_alive():
+		return false
+	if enemy is EnemyAIController and (enemy as EnemyAIController).is_recovering_from_knockdown():
 		return false
 	return enemy.combat_component.current_state not in [
 		CombatEnums.CombatState.KNOCKED_DOWN,

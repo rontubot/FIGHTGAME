@@ -56,6 +56,7 @@ var _foot_step_l_y: float = 0.0
 var _foot_step_r_y: float = 0.0
 var _on_stair_steps: bool = false
 var _stair_step_sense_accum: float = 0.0
+var _knockdown_cue_stage: int = 0
 
 const STAIR_STEP_COLLISION_MASK: int = 129 # Capa 1 (suelo/rampas) | Capa 128 (escalones individuales reales)
 
@@ -274,6 +275,18 @@ func update_locomotion_animation(world_velocity: Vector3) -> void:
 	if stickman_animator != null:
 		stickman_animator.set_locomotion(local_vel, max_spd)
 		stickman_animator.set_body_angular_velocity(yaw_rate)
+		if combat_component != null and combat_component.current_state == CombatEnums.CombatState.KNOCKED_DOWN:
+			var kd_rem: float = combat_component.get_knockdown_remaining()
+			var kd_tot: float = combat_component.get_knockdown_total()
+			stickman_animator.set_knockdown_timing(kd_rem, kd_tot)
+			# Audios físicos sutiles al apoyar manos/rodillas para incorporarse y al plantar el pie para ponerse de pie
+			if kd_rem <= 1.28 and _knockdown_cue_stage < 1:
+				_knockdown_cue_stage = 1
+				SoundManager.play_sfx_3d(&"exert_light", global_position + Vector3(0.0, 0.72, 0.0), -3.5, _voice_pitch_mult * 0.88, 220)
+				SoundManager.play_sfx_3d(&"footstep_wet", global_position + Vector3(0.0, 0.08, 0.0), -6.5, 0.76, 120)
+			elif kd_rem <= 0.56 and _knockdown_cue_stage < 2:
+				_knockdown_cue_stage = 2
+				SoundManager.play_sfx_3d(&"footstep_wet", global_position + Vector3(0.0, 0.08, 0.0), -4.5, 0.88, 120)
 		_update_environment_motion_sensors(world_velocity, dt)
 		_update_head_look_at_target()
 
@@ -913,11 +926,21 @@ func _on_damage_status_changed(new_status: CombatEnums.DamageStatus) -> void:
 		stickman_animator.set_vital_condition(combat_component.get_stamina_ratio(), new_status, hp_r)
 
 
-func _on_combat_state_changed(_old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState) -> void:
+func _on_combat_state_changed(old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState) -> void:
 	if stickman_animator != null:
+		if new_state == CombatEnums.CombatState.KNOCKED_DOWN and combat_component != null:
+			_knockdown_cue_stage = 0
+			stickman_animator.set_knockdown_timing(combat_component.get_knockdown_remaining(), combat_component.get_knockdown_total())
 		stickman_animator.set_combat_state(new_state)
+		if old_state == CombatEnums.CombatState.KNOCKED_DOWN and new_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+			var recompose_dur: float = 0.62 if actor_group == &"player" else 1.22
+			stickman_animator.notify_standup_recompose(recompose_dur)
+			SoundManager.play_sfx_3d(&"exert_light", global_position + Vector3(0.0, 1.52, 0.0), -3.2, _voice_pitch_mult * 0.90, 220)
 
 	match new_state:
+		CombatEnums.CombatState.KNOCKED_DOWN:
+			SoundManager.play_sfx_3d(&"wall_slam", global_position + Vector3(0.0, 0.25, 0.0), -5.5, 0.76, 140)
+			SoundManager.play_sfx_3d(&"pain_heavy", global_position + Vector3(0.0, 0.85, 0.0), -1.5, _voice_pitch_mult * 0.94, 240)
 		CombatEnums.CombatState.STRUCTURE_BROKEN:
 			_apply_body_tint(Color(1.0, 0.85, 0.15, 1.0))
 			SoundManager.play_sfx_3d(&"pain_heavy", global_position + Vector3(0.0, 1.55, 0.0), 0.5, _voice_pitch_mult, 220)

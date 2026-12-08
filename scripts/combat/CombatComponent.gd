@@ -40,7 +40,7 @@ signal moveset_changed(new_moveset: MovesetResource)
 @export var max_lunge_step: float = 0.96
 @export var takedown_range: float = 2.5
 @export var takedown_duration: float = 0.55
-@export var knockdown_duration: float = 1.35
+@export var knockdown_duration: float = 2.65
 @export var structure_broken_duration: float = 3.2
 @export var wall_slam_stun_duration: float = 0.85
 @export var guard_hp_chip_ratio: float = 0.24
@@ -88,6 +88,7 @@ var last_balance_loss_dir: CombatEnums.BalanceLossDirection = CombatEnums.Balanc
 
 var _state_timer: float = 0.0
 var _stun_total_duration: float = 0.3
+var _knockdown_total_duration: float = 2.65
 var _combo_step_light: int = 0
 var _combo_step_heavy: int = 0
 var _combo_hits_landed: int = 0
@@ -748,8 +749,10 @@ func trigger_leg_stumble(stumble_dir: Vector3, severe_buckle: bool = false) -> v
 
 	# Si un NPC normal tiene dolor crítico de piernas y poco equilibrio, se tropieza y cae a la lona
 	if is_npc and not is_self_boss and severe_buckle and current_structure <= max_structure * 0.36:
+		var kd_dur: float = knockdown_duration * 0.88
+		_knockdown_total_duration = kd_dur
+		_state_timer = kd_dur
 		_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
-		_state_timer = knockdown_duration * 0.85
 		balance_lost.emit(CombatEnums.BalanceLossDirection.FORWARD, true)
 	else:
 		_set_state(CombatEnums.CombatState.STUNNED)
@@ -1491,8 +1494,18 @@ func apply_knockdown(duration: float = -1.0) -> void:
 	if not is_alive():
 		return
 	_cancel_active_attack()
+	var kd_dur: float = duration if duration > 0.0 else knockdown_duration
+	_knockdown_total_duration = maxf(1.25, kd_dur)
+	_state_timer = _knockdown_total_duration
 	_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
-	_state_timer = duration if duration > 0.0 else knockdown_duration
+
+
+func get_knockdown_remaining() -> float:
+	return maxf(0.0, _state_timer) if current_state == CombatEnums.CombatState.KNOCKED_DOWN else 0.0
+
+
+func get_knockdown_total() -> float:
+	return maxf(0.5, _knockdown_total_duration)
 
 
 func enter_evade_state(duration: float = 0.34) -> void:
@@ -3106,17 +3119,19 @@ func receive_hit(
 	if triggered_ko_knockdown and not is_self_boss and current_state != CombatEnums.CombatState.TAKEDOWN_VICTIM:
 		_cancel_active_attack()
 		_combo_hits_landed = 0
-		_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
+		_knockdown_total_duration = knockdown_duration
 		_state_timer = knockdown_duration
+		_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
 		balance_lost.emit(loss_dir, true)
 		return true
 
 	if current_state == CombatEnums.CombatState.KNOCKED_DOWN and not was_blocked:
-		# Al ser golpeado mientras está en la lona: acusa el castigo en el suelo (sin levantarse de golpe)
-		if attack_data.attack_id == &"low_rising_uppercut_r" and _state_timer < 0.45:
-			_state_timer = 1.05
+		# Al ser golpeado mientras está en la lona o intentando levantarse: vuelve a desplomarse antes de poder incorporarse
+		if attack_data.attack_id == &"low_rising_uppercut_r" and _state_timer < 1.45:
+			_state_timer = 1.95
 		else:
-			_state_timer = clampf(_state_timer + 0.30, 0.45, 1.40)
+			_state_timer = clampf(_state_timer + 0.55, 1.45, 2.45)
+		_knockdown_total_duration = maxf(_knockdown_total_duration, _state_timer)
 
 	# Sistema de Equilibrio estilo Sekiro: al agotarse la barra entra en Situación Crítica (`STRUCTURE_BROKEN`).
 	# En Jefes: no tienen ejecución [F]; tambalean brevemente (2.0s) y al reponerse siguen con equilibrio bajo (ataques suaves).
@@ -3126,8 +3141,9 @@ func receive_hit(
 		_cancel_active_attack()
 		_combo_hits_landed = 0
 		if (already_broken or enemy_heavy_fall) and not is_self_boss and current_state != CombatEnums.CombatState.TAKEDOWN_VICTIM:
-			_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
+			_knockdown_total_duration = knockdown_duration
 			_state_timer = knockdown_duration
+			_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
 			balance_lost.emit(loss_dir, true)
 		elif current_state != CombatEnums.CombatState.STRUCTURE_BROKEN:
 			_critical_slowmo_used = false
