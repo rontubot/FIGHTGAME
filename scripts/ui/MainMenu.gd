@@ -385,8 +385,11 @@ func _select_stage(index: int) -> void:
 	var scene_path: String = str(stage.get("scene_path", ""))
 	var playable: bool = unlocked and not scene_path.is_empty() and ResourceLoader.exists(scene_path)
 
-	# Acento atmosférico propio de cada escenario (Verde Neón Callejón / Ámbar Pasillo Daredevil / Azul Acero)
-	if stage_id.contains("daredevil"):
+	# Acento atmosférico propio de cada escenario (Verde Neón Callejón / Ámbar Pasillo / Carmesí Escalera / Azul Puerto)
+	if stage_id.contains("stairwell"):
+		_target_accent = Color(0.96, 0.24, 0.18, 1.0)
+		_target_secondary = Color(0.36, 0.08, 0.08, 1.0)
+	elif stage_id.contains("daredevil"):
 		_target_accent = Color(1.0, 0.66, 0.22, 1.0)
 		_target_secondary = Color(0.45, 0.24, 0.08, 1.0)
 	elif stage_id.contains("alley"):

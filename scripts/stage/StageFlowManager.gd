@@ -65,24 +65,28 @@ func _enter_phase_exploration() -> void:
 		_player.set_exploration_mode(true)
 		_player.transition_camera_spring(stage_config.exploration_spring_length, 0.35, -10.0)
 
-	# Posicionar a los 2 asaltantes iniciales CONVERSANDO entre sí (sin detectar aún al jugador)
+	# Posicionar a los asaltantes iniciales (en sigilo conversando, o ya cazando si el Stage lo configura)
 	_ignition_enemies.clear()
 	for entry: Dictionary in stage_config.ignition_spawns:
-		var enemy: EnemyAIController = _spawn_from_entry(entry, false)
+		var force_alert: bool = stage_config.ignition_already_alert or bool(entry.get("already_knows_target", false))
+		var enemy: EnemyAIController = _spawn_from_entry(entry, force_alert)
 		if enemy != null:
 			_ignition_enemies.append(enemy)
 			enemy.player_detected_threat.connect(_on_npc_detected_player)
 			enemy.confrontation_started.connect(_on_npc_confrontation_started)
 
-	# Emparejarlos para que se miren y gesticulen hablando entre sí
-	if _ignition_enemies.size() >= 2:
+	# Emparejarlos solo si arrancan conversando tranquilos (no cazando al jugador)
+	if not stage_config.ignition_already_alert and _ignition_enemies.size() >= 2:
 		_ignition_enemies[0].set_conversation_partner(_ignition_enemies[1])
 		_ignition_enemies[1].set_conversation_partner(_ignition_enemies[0])
 
+	var banner: String = stage_config.start_alert_banner
+	if banner.is_empty():
+		banner = "FASE 1: SIGILO / EXPLORACIÓN — [C] Sigilo | Los NPCs hablan adelante (no te ven aún)"
 	phase_changed.emit(
 		CombatEnums.StagePhase.EXPLORATION,
 		CombatEnums.StagePhase.EXPLORATION,
-		"FASE 1: SIGILO / EXPLORACIÓN — [C] Sigilo | Los NPCs hablan adelante (no te ven aún)"
+		banner
 	)
 
 
@@ -251,6 +255,9 @@ func _spawn_wave(wave: Dictionary) -> void:
 						return
 
 	wave_spawned.emit(wave_name, spawned_count)
+	var wave_banner: String = str(wave.get("banner_text", ""))
+	if not wave_banner.is_empty():
+		phase_changed.emit(current_phase, current_phase, wave_banner)
 
 
 func _spawn_from_entry(entry: Dictionary, start_active: bool) -> EnemyAIController:
@@ -264,12 +271,22 @@ func _spawn_from_entry(entry: Dictionary, start_active: bool) -> EnemyAIControll
 		push_warning("StageFlowManager: No existe EnemySpawner '%s'." % String(spawner_id))
 		return null
 
+	# Garantía sistémica de "cero enemigos saliendo de la nada":
+	# Si un refuerzo activo fuese a aparecer a plena vista del jugador, elegir automáticamente
+	# un punto de aparición alterno que esté físicamente oculto detrás de puerta, muro o escalera.
+	if start_active and _player != null and is_instance_valid(_player) and spawner.require_occlusion:
+		if not spawner.is_occluded_from_viewer(_player.global_position):
+			var alt: EnemySpawner = _find_occluded_fallback_spawner(spawner, entry)
+			if alt != null:
+				spawner = alt
+
 	var stats_path: String = str(entry.get("stats_path", "res://resources/stats_enemy_brawler.tres"))
 	var stats_res: CharacterStatsResource = _load_character_stats(stats_path, str(entry.get("archetype", "BRAWLER")))
 	var entry_is_boss: bool = bool(entry.get("is_boss", false))
 	var wait_for_henchmen: bool = bool(entry.get("boss_wait_for_henchmen", false))
-	var spawn_active: bool = false if (entry_is_boss and wait_for_henchmen) else start_active
-	var enemy: EnemyAIController = spawner.spawn_enemy(stats_res, _enemies_container, spawn_active)
+	var knows_target: bool = bool(entry.get("already_knows_target", false))
+	var spawn_active: bool = false if (entry_is_boss and wait_for_henchmen) else (start_active or knows_target)
+	var enemy: EnemyAIController = spawner.spawn_enemy(stats_res, _enemies_container, spawn_active, knows_target)
 	if enemy != null:
 		if enemy.combat_component != null:
 			enemy.combat_component.died.connect(_on_stage_enemy_died)
@@ -277,6 +294,36 @@ func _spawn_from_entry(entry: Dictionary, start_active: bool) -> EnemyAIControll
 			enemy.boss_duel_started.connect(_on_boss_duel_started)
 			enemy.configure_as_boss(wait_for_henchmen)
 	return enemy
+
+
+func _find_occluded_fallback_spawner(primary: EnemySpawner, entry: Dictionary) -> EnemySpawner:
+	if _player == null or not is_instance_valid(_player):
+		return null
+	var p_pos: Vector3 = _player.global_position
+	# 1. Revisar lista explícita `fallback_spawner_ids` en el JSON
+	var raw_fb: Variant = entry.get("fallback_spawner_ids", [])
+	if raw_fb is Array:
+		for fb_v: Variant in (raw_fb as Array):
+			var fb_sp: EnemySpawner = _spawners.get(StringName(str(fb_v)), null) as EnemySpawner
+			if fb_sp != null and fb_sp != primary and fb_sp.is_occluded_from_viewer(p_pos):
+				return fb_sp
+
+	# 2. Fallback automático: spawner oculto más cercano al primario (en el mismo piso o adyacente)
+	var best_sp: EnemySpawner = null
+	var best_d: float = 18.0
+	for sp_v: Variant in _spawners.values():
+		var cand: EnemySpawner = sp_v as EnemySpawner
+		if cand == null or cand == primary:
+			continue
+		if absf(cand.global_position.y - primary.global_position.y) > 4.2:
+			continue
+		if not cand.is_occluded_from_viewer(p_pos):
+			continue
+		var d: float = cand.global_position.distance_to(primary.global_position)
+		if d < best_d:
+			best_d = d
+			best_sp = cand
+	return best_sp
 
 
 func _load_character_stats(path: String, archetype_str: String) -> CharacterStatsResource:

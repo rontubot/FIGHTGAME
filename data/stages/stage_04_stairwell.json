@@ -1,0 +1,222 @@
+{
+  "stage_id": "stage_04_stairwell",
+  "stage_name": "Stage 4: La Escalera del Infierno (Dogs of Hell)",
+  "next_stage_scene": "",
+  "start_alert_banner": "PISO 3 — ASCENSOR CERRADO | Toma el arma a tu izquierda y avanza hacia las escaleras",
+  "ignition_already_alert": true,
+  "camera": {
+    "exploration_spring_length": 2.20,
+    "combat_spring_length": 2.40,
+    "escalation_spring_length": 2.55,
+    "transition_duration": 0.65
+  },
+  "combat_director": {
+    "ignition_max_tokens": 2,
+    "escalation_max_tokens": 3
+  },
+  "ignition_spawns": [],
+  "escalation_waves": [
+    {
+      "wave_name": "Piso 3 — Irrumpen los Dogs of Hell",
+      "banner_text": "PISO 3 — ¡LOS DOGS OF HELL SUBEN POR LA ESCALERA! Ya saben que estás aquí",
+      "trigger_zone_id": "trigger_beat1_corridor",
+      "trigger_when_alive_lte": 4,
+      "delay": 0.25,
+      "spawns": [
+        {
+          "spawner_id": "sp_f3_stair_ascent_1",
+          "fallback_spawner_ids": ["sp_f3_room_east", "sp_f3_room_west"],
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "already_knows_target": true
+        },
+        {
+          "spawner_id": "sp_f3_stair_ascent_2",
+          "fallback_spawner_ids": ["sp_f3_room_west", "sp_f3_room_east"],
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "already_knows_target": true
+        }
+      ]
+    },
+    {
+      "wave_name": "Piso 3 — Puertas de Apartamentos 3A y 3B",
+      "banner_text": "PISO 3 — ¡EMBOSCADA DESDE LAS PUERTAS LATERALES!",
+      "trigger_zone_id": "trigger_beat1_corridor",
+      "trigger_when_alive_lte": 1,
+      "delay": 0.65,
+      "spawns": [
+        {
+          "spawner_id": "sp_f3_room_east",
+          "fallback_spawner_ids": ["sp_f3_stair_ascent_1", "sp_f3_room_west"],
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "already_knows_target": true
+        },
+        {
+          "spawner_id": "sp_f3_room_west",
+          "fallback_spawner_ids": ["sp_f3_stair_ascent_2", "sp_f3_room_east"],
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "already_knows_target": true
+        }
+      ]
+    },
+    {
+      "wave_name": "Tramo 1 — Subida desde el Descansillo 2",
+      "banner_text": "TRAMO 1 — ¡MOTEROS SUBIENDO A TODA VELOCIDAD POR LA ESCALERA!",
+      "trigger_zone_id": "trigger_beat2_flight1",
+      "trigger_when_alive_lte": 3,
+      "delay": 0.30,
+      "spawns": [
+        {
+          "spawner_id": "sp_f2_stair_ascent_1",
+          "fallback_spawner_ids": ["sp_f2_room_west", "sp_f2_room_north"],
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "already_knows_target": true
+        },
+        {
+          "spawner_id": "sp_f2_stair_ascent_2",
+          "fallback_spawner_ids": ["sp_f2_room_north", "sp_f2_room_west"],
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "already_knows_target": true
+        }
+      ]
+    },
+    {
+      "wave_name": "Descansillo 2 — Convergencia en las Puertas",
+      "banner_text": "PISO 2 — ¡REFUERZOS PATEANDO LAS PUERTAS DEL DESCANSILLO!",
+      "trigger_zone_id": "trigger_beat2_landing2",
+      "trigger_when_alive_lte": 3,
+      "delay": 0.45,
+      "spawns": [
+        {
+          "spawner_id": "sp_f2_room_west",
+          "fallback_spawner_ids": ["sp_f2_room_north", "sp_f2_stair_ascent_1"],
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "already_knows_target": true
+        },
+        {
+          "spawner_id": "sp_f2_room_north",
+          "fallback_spawner_ids": ["sp_f2_room_west", "sp_f2_stair_ascent_2"],
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "already_knows_target": true
+        }
+      ]
+    },
+    {
+      "wave_name": "Tramo 2 — Pesados subiendo desde Piso 1",
+      "banner_text": "TRAMO 2 — ¡BLOQUEAN EL GIRO EN U DESDE EL PISO 1!",
+      "trigger_zone_id": "trigger_beat3_flight2",
+      "trigger_when_alive_lte": 3,
+      "delay": 0.30,
+      "spawns": [
+        {
+          "spawner_id": "sp_f1_stair_ascent_1",
+          "fallback_spawner_ids": ["sp_f1_room_east", "sp_f1_room_south"],
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_heavy.tres",
+          "already_knows_target": true
+        },
+        {
+          "spawner_id": "sp_f1_stair_ascent_2",
+          "fallback_spawner_ids": ["sp_f1_room_south", "sp_f1_room_east"],
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "already_knows_target": true
+        }
+      ]
+    },
+    {
+      "wave_name": "Descansillo 1 — Emboscada en el Cuarto de Servicio",
+      "banner_text": "PISO 1 — ¡NO QUEDA AIRE! SALEN MÁS DOGS OF HELL POR LOS COSTADOS",
+      "trigger_zone_id": "trigger_beat3_landing1",
+      "trigger_when_alive_lte": 3,
+      "delay": 0.45,
+      "spawns": [
+        {
+          "spawner_id": "sp_f1_room_east",
+          "fallback_spawner_ids": ["sp_f1_room_south", "sp_f1_stair_ascent_2"],
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "already_knows_target": true
+        },
+        {
+          "spawner_id": "sp_f1_room_south",
+          "fallback_spawner_ids": ["sp_f1_room_east", "sp_f1_stair_ascent_1"],
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "already_knows_target": true
+        }
+      ]
+    },
+    {
+      "wave_name": "Tramo 3 — Emboscada en la Entrada del Vestíbulo",
+      "banner_text": "TRAMO FINAL — ¡VIGÍAS SALIENDO DE LOS CUARTOS DE PLANTA BAJA!",
+      "trigger_zone_id": "trigger_beat4_flight3",
+      "trigger_when_alive_lte": 3,
+      "delay": 0.30,
+      "spawns": [
+        {
+          "spawner_id": "sp_f0_room_west",
+          "fallback_spawner_ids": ["sp_f0_room_east", "sp_f0_front_guard_l"],
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "already_knows_target": true
+        },
+        {
+          "spawner_id": "sp_f0_room_east",
+          "fallback_spawner_ids": ["sp_f0_room_west", "sp_f0_front_guard_r"],
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "already_knows_target": true
+        }
+      ]
+    },
+    {
+      "wave_name": "Planta Baja — Irrupción por la Entrada Principal",
+      "banner_text": "VESTÍBULO — ¡PATEAN LA PUERTA PRINCIPAL! Últimos moteros de los Dogs of Hell",
+      "trigger_zone_id": "trigger_beat4_lobby_climax",
+      "trigger_when_alive_lte": 3,
+      "delay": 0.35,
+      "spawns": [
+        {
+          "spawner_id": "sp_f0_front_guard_l",
+          "fallback_spawner_ids": ["sp_f0_room_west", "sp_f0_room_east"],
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "already_knows_target": true
+        },
+        {
+          "spawner_id": "sp_f0_front_guard_r",
+          "fallback_spawner_ids": ["sp_f0_room_east", "sp_f0_room_west"],
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_heavy.tres",
+          "already_knows_target": true
+        }
+      ]
+    },
+    {
+      "wave_name": "Clímax — El Perro Mayor (Capitán Dogs of Hell)",
+      "banner_text": "DUELO FINAL — ¡EL PERRO MAYOR IRRUMPE POR LA ENTRADA DEL EDIFICIO!",
+      "trigger_zone_id": "trigger_beat4_lobby_climax",
+      "trigger_when_alive_lte": 1,
+      "delay": 0.65,
+      "spawns": [
+        {
+          "spawner_id": "sp_f0_front_boss",
+          "fallback_spawner_ids": ["sp_f0_front_guard_l", "sp_f0_room_east"],
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_biker_boss.tres",
+          "is_boss": true,
+          "boss_wait_for_henchmen": false,
+          "already_knows_target": true
+        }
+      ]
+    }
+  ]
+}

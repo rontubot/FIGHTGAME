@@ -66,6 +66,8 @@ var _stuck_last_pos: Vector3 = Vector3.ZERO
 var _active_door_waypoint: Vector3 = Vector3.ZERO
 var _has_door_waypoint: bool = false
 var _door_nav_refresh_timer: float = 0.0
+var _entry_route: Array[Vector3] = []
+var _entry_route_timer: float = 0.0
 ## Sistema de Jefe Adaptativo y Duelo de Honor (espera a que acabes con sus secuaces salvo provocación)
 var _boss_anchor_pos: Vector3 = Vector3.ZERO
 var _boss_poll_timer: float = 0.0
@@ -157,6 +159,15 @@ func set_conversation_partner(partner: EnemyAIController) -> void:
 		look_dir.y = 0.0
 		if look_dir.length_squared() > 0.01:
 			rotate_visual_toward(look_dir, 1.0)
+
+
+## Asigna una secuencia de puntos de entrada (ej. salir de habitación por puerta, subir escalera o doblar esquina)
+## para que el NPC irrumpa fluidamente sin atascarse ni aparecer de la nada.
+func set_entry_route(points: Array[Vector3], max_duration: float = 6.5) -> void:
+	_entry_route.clear()
+	for pt: Vector3 in points:
+		_entry_route.append(pt)
+	_entry_route_timer = max_duration if not _entry_route.is_empty() else 0.0
 
 
 func configure_as_boss(wait_for_henchmen: bool) -> void:
@@ -1421,6 +1432,32 @@ func _has_clear_segment(from_world: Vector3, to_world: Vector3, extra_exclude: A
 ## 3) Si es una esquina, columna o pasillo -> usa abanico de 12 rayos con memoria de deslizamiento para rodear sin atorarse.
 func _compute_wall_aware_move_dir(goal_pos: Vector3, delta: float) -> Vector3:
 	_auto_open_blocking_doors_nearby()
+
+	# Priorizar ruta física de irrupción (salir por puerta cerrada o subir escalera ciega) antes de perseguir directo
+	if not _entry_route.is_empty():
+		_entry_route_timer = maxf(0.0, _entry_route_timer - delta)
+		var player_near_clear: bool = (
+			absf(goal_pos.y - global_position.y) <= 1.25
+			and global_position.distance_to(goal_pos) <= 2.9
+			and _has_clear_line_to_point(goal_pos)
+		)
+		if _entry_route_timer <= 0.0 or player_near_clear:
+			_entry_route.clear()
+		else:
+			while not _entry_route.is_empty():
+				var wp: Vector3 = _entry_route[0]
+				var d_xz: float = Vector2(wp.x - global_position.x, wp.z - global_position.z).length()
+				var d_y: float = absf(wp.y - global_position.y)
+				if d_xz <= 0.85 and d_y <= 1.85:
+					_entry_route.remove_at(0)
+				else:
+					break
+			if not _entry_route.is_empty():
+				var next_wp: Vector3 = _entry_route[0]
+				var to_wp: Vector3 = next_wp - global_position
+				to_wp.y = 0.0
+				var wp_dir: Vector3 = to_wp.normalized() if to_wp.length_squared() > 0.001 else Vector3.FORWARD
+				return _steer_around_walls(wp_dir, delta)
 
 	var direct_clear: bool = absf(goal_pos.y - global_position.y) <= 1.65 and _has_clear_line_to_point(goal_pos)
 	if direct_clear:

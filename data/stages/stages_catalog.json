@@ -33,6 +33,17 @@
       "scene_path": "res://scenes/stages/docks_stage_03.tscn",
       "config_path": "res://data/stages/stage_03_docks.json",
       "unlocked": true
+    },
+    {
+      "stage_id": "stage_04_stairwell",
+      "stage_number": 4,
+      "title": "La Escalera del Infierno",
+      "subtitle": "Descenso de 4 pisos en zigzag, luces rompibles y emboscada Dogs of Hell",
+      "description": "Recrea el plano secuencia vertical de Daredevil T2E3: sales del ascensor en el Piso 3 y desciendes 4 niveles por una escalera en zigzag mientras los Dogs of Hell suben desde los tramos inferiores y patean las puertas laterales hasta el duelo final en el vestíbulo.",
+      "difficulty": "BRUTAL",
+      "scene_path": "res://scenes/stages/daredevil_stairwell_stage_04.tscn",
+      "config_path": "res://data/stages/stage_04_stairwell.json",
+      "unlocked": true
     }
   ]
 }

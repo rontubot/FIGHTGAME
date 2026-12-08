@@ -1,7 +1,7 @@
 {
   "stage_id": "stage_03_docks",
   "stage_name": "Stage 3: Muelle Nocturno (S.S. Nocturno)",
-  "next_stage_scene": "",
+  "next_stage_scene": "res://scenes/stages/daredevil_stairwell_stage_04.tscn",
   "camera": {
     "exploration_spring_length": 2.45,
     "combat_spring_length": 2.65,
