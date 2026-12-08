@@ -52,6 +52,12 @@ var _env_crowd_weight: float = 0.0
 var _env_flinch_weight: float = 0.0
 var _env_flinch_side: float = 0.0
 var _env_floor_normal: Vector3 = Vector3.UP
+var _foot_step_l_y: float = 0.0
+var _foot_step_r_y: float = 0.0
+var _on_stair_steps: bool = false
+var _stair_step_sense_accum: float = 0.0
+
+const STAIR_STEP_COLLISION_MASK: int = 129 # Capa 1 (suelo/rampas) | Capa 128 (escalones individuales reales)
 
 
 func _ready() -> void:
@@ -453,6 +459,63 @@ func _update_environment_motion_sensors(world_velocity: Vector3, dt: float) -> v
 		_env_flinch_weight, _env_flinch_side
 	)
 
+	# Sensor independiente pie izquierdo / pie derecho contra escalones físicos reales (Capa 128) + suelo (Capa 1)
+	_stair_step_sense_accum += dt
+	var step_interval: float = 0.025 if actor_group == &"player" else 0.065
+	if _stair_step_sense_accum >= step_interval:
+		_stair_step_sense_accum = 0.0
+		var target_sl: float = 0.0
+		var target_sr: float = 0.0
+		var hit_real_step: bool = false
+		if is_on_floor() and stickman_animator.is_upright_grounded():
+			var world_s: World3D = get_world_3d()
+			var dss_s: PhysicsDirectSpaceState3D = world_s.direct_space_state if world_s != null else null
+			if dss_s != null:
+				var foot_l_xz: Vector3 = stickman_animator.ankle_l.global_position if stickman_animator.ankle_l != null else (global_position - visual_root.global_transform.basis.x * 0.14)
+				var foot_r_xz: Vector3 = stickman_animator.ankle_r.global_position if stickman_animator.ankle_r != null else (global_position + visual_root.global_transform.basis.x * 0.14)
+				var ray_top_y: float = global_position.y + 0.72
+				var ray_bot_y: float = global_position.y - 0.65
+
+				var ql: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+					Vector3(foot_l_xz.x, ray_top_y, foot_l_xz.z),
+					Vector3(foot_l_xz.x, ray_bot_y, foot_l_xz.z),
+					STAIR_STEP_COLLISION_MASK
+				)
+				ql.exclude = [get_rid()]
+				var hl: Dictionary = dss_s.intersect_ray(ql)
+				if not hl.is_empty():
+					var hit_pos_l: Vector3 = hl["position"] as Vector3
+					target_sl = clampf(hit_pos_l.y - global_position.y, -0.34, 0.36)
+					var col_l: Variant = hl.get("collider", null)
+					if col_l is Node and (col_l as Node).is_in_group(&"env_stair_step"):
+						hit_real_step = true
+
+				var qr: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+					Vector3(foot_r_xz.x, ray_top_y, foot_r_xz.z),
+					Vector3(foot_r_xz.x, ray_bot_y, foot_r_xz.z),
+					STAIR_STEP_COLLISION_MASK
+				)
+				qr.exclude = [get_rid()]
+				var hr: Dictionary = dss_s.intersect_ray(qr)
+				if not hr.is_empty():
+					var hit_pos_r: Vector3 = hr["position"] as Vector3
+					target_sr = clampf(hit_pos_r.y - global_position.y, -0.34, 0.36)
+					var col_r: Variant = hr.get("collider", null)
+					if col_r is Node and (col_r as Node).is_in_group(&"env_stair_step"):
+						hit_real_step = true
+
+		if not hit_real_step and absf(target_sl) < 0.04 and absf(target_sr) < 0.04:
+			target_sl = 0.0
+			target_sr = 0.0
+		_on_stair_steps = hit_real_step
+		var step_alpha: float = clampf(step_interval * 24.0, 0.15, 0.85)
+		_foot_step_l_y = lerpf(_foot_step_l_y, target_sl, step_alpha)
+		_foot_step_r_y = lerpf(_foot_step_r_y, target_sr, step_alpha)
+
+	stickman_animator.set_foot_step_ik(_foot_step_l_y, _foot_step_r_y, _on_stair_steps)
+	if humanoid_driver != null:
+		humanoid_driver.set_stair_step_heights(_foot_step_l_y, _foot_step_r_y, _on_stair_steps)
+
 
 ## Mantiene separación física realista entre cuerpos de luchadores vivos (de pie o en la lona)
 ## para que jamás se encimen ni se traspasen al golpear por abajo o al acercarse en combate cerrado.
@@ -625,6 +688,11 @@ func _on_attack_started(attack_data: AttackData, _target: Node3D) -> void:
 
 func _on_attack_phase_changed(attack_data: AttackData, phase: CombatEnums.CombatState, phase_duration: float) -> void:
 	if stickman_animator != null:
+		if attack_data != null:
+			var aim_pitch: float = float(attack_data.get_meta(&"strike_aim_pitch_deg", 0.0))
+			stickman_animator.set_strike_aim_pitch(aim_pitch)
+		elif phase == CombatEnums.CombatState.IDLE:
+			stickman_animator.set_strike_aim_pitch(0.0)
 		stickman_animator.notify_attack_phase(attack_data, phase, phase_duration)
 	if attack_data == null:
 		return
@@ -731,8 +799,9 @@ func _update_head_look_at_target() -> void:
 		stickman_animator.set_look_at_angles(0.0, 0.0)
 		return
 	var yaw_deg: float = clampf(rad_to_deg(atan2(-local_dir.x, maxf(0.1, -local_dir.z))), -22.0, 22.0)
-	var pitch_deg: float = clampf(rad_to_deg(asin(clampf(local_dir.y, -0.6, 0.6))), -10.0, 10.0)
+	var pitch_deg: float = clampf(rad_to_deg(asin(clampf(local_dir.y, -0.78, 0.78))), -34.0, 26.0)
 	stickman_animator.set_look_at_angles(yaw_deg, pitch_deg)
+	stickman_animator.set_guard_aim_pitch(pitch_deg)
 
 
 func _on_hit_received(_attacker: Node3D, attack_data: AttackData, hp_dmg: float, _st_dmg: float, was_blocked: bool) -> void:

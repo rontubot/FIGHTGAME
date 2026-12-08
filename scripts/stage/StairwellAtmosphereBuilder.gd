@@ -407,20 +407,37 @@ func _build_zigzag_flight(
 	base_mi.mesh = base_bm
 	ramp_body.add_child(base_mi)
 
-	# 18 escalones puramente visuales con cantonera metálica antideslizante
+	# 18 escalones con colisión física individual en Capa 128 (`env_stair_step`) para Foot-IK real escalón por escalón,
+	# manteniendo la rampa lisa en Capa 1 para movimiento fluido sin trabas de cápsula.
 	var step_count: int = 18
 	var step_dz: float = (z_bot - z_top) / float(step_count)
 	var step_dy: float = drop / float(step_count)
 	for s: int in range(step_count):
 		var sz: float = z_top + (float(s) + 0.5) * step_dz
 		var sy: float = y_top - (float(s) + 0.5) * step_dy
+		var step_size: Vector3 = Vector3(lane_w - 0.06, step_dy + 0.04, absf(step_dz) + 0.04)
+		var step_pos: Vector3 = Vector3(center_x, sy - step_dy * 0.35, sz)
+
+		var step_body: StaticBody3D = StaticBody3D.new()
+		step_body.name = "%s_Step_%02d" % [flight_name, s]
+		step_body.position = step_pos
+		step_body.collision_layer = 128
+		step_body.collision_mask = 0
+		step_body.add_to_group(&"env_stair_step")
+		root.add_child(step_body)
+
+		var s_col: CollisionShape3D = CollisionShape3D.new()
+		var s_sh: BoxShape3D = BoxShape3D.new()
+		s_sh.size = step_size
+		s_col.shape = s_sh
+		step_body.add_child(s_col)
+
 		var step_mi: MeshInstance3D = MeshInstance3D.new()
 		var sm: BoxMesh = BoxMesh.new()
-		sm.size = Vector3(lane_w - 0.06, step_dy + 0.04, absf(step_dz) + 0.04)
+		sm.size = step_size
 		sm.material = step_mat
 		step_mi.mesh = sm
-		step_mi.position = Vector3(center_x, sy - step_dy * 0.35, sz)
-		root.add_child(step_mi)
+		step_body.add_child(step_mi)
 
 		# Cantonera metálica en el borde de cada escalón
 		var edge_z: float = sz + signf(step_dz) * (absf(step_dz) * 0.46)

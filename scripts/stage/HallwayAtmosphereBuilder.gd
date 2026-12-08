@@ -287,20 +287,35 @@ func _build_walkable_stairwell(
 	base_mi.mesh = base_bm
 	ramp_body.add_child(base_mi)
 
-	# 18 escalones puramente visuales (sin collider propio para caminar/pelear con fluidez total)
+	# 18 escalones con colisión física individual en Capa 128 (`env_stair_step`) para Foot-IK escalón por escalón
 	var step_count: int = 18
 	var step_dz: float = run / float(step_count)
 	var step_dy: float = rise / float(step_count)
 	for s: int in range(step_count):
 		var sz: float = z_start - (float(s) + 0.5) * step_dz
 		var sy: float = y_start + (float(s) + 0.5) * step_dy
+		var step_size: Vector3 = Vector3(half_w * 2.0 - 0.08, step_dy + 0.04, step_dz + 0.04)
+
+		var step_body: StaticBody3D = StaticBody3D.new()
+		step_body.name = "%s_Step_%02d" % [stair_name, s]
+		step_body.position = Vector3(0.0, sy, sz)
+		step_body.collision_layer = 128
+		step_body.collision_mask = 0
+		step_body.add_to_group(&"env_stair_step")
+		stair_root.add_child(step_body)
+
+		var s_col: CollisionShape3D = CollisionShape3D.new()
+		var s_sh: BoxShape3D = BoxShape3D.new()
+		s_sh.size = step_size
+		s_col.shape = s_sh
+		step_body.add_child(s_col)
+
 		var step_mi: MeshInstance3D = MeshInstance3D.new()
 		var sm: BoxMesh = BoxMesh.new()
-		sm.size = Vector3(half_w * 2.0 - 0.08, step_dy + 0.04, step_dz + 0.04)
+		sm.size = step_size
 		sm.material = step_mat
 		step_mi.mesh = sm
-		step_mi.position = Vector3(0.0, sy, sz)
-		stair_root.add_child(step_mi)
+		step_body.add_child(step_mi)
 
 	# Pasamanos metálicos inclinados a ambos lados de la escalera
 	for side_sign: float in [-1.0, 1.0]:

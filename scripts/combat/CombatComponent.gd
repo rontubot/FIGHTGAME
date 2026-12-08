@@ -119,6 +119,8 @@ var _hit_victims_this_attack: Array[Node3D] = []
 var _prev_strike_socket_pos: Vector3 = Vector3.ZERO
 var _strike_query_sphere: SphereShape3D = null
 var _knockback_velocity: Vector3 = Vector3.ZERO
+var _active_strike_aim_world_pos: Vector3 = Vector3.ZERO
+var _active_strike_aim_pitch_deg: float = 0.0
 ## Resistencia localizada por zona anatómica del modelo 3D (Cara, Torso, Espalda, Brazos, Piernas)
 var body_integrity: Dictionary = {
 	CombatEnums.BodyPart.HEAD: 100.0,
@@ -2721,7 +2723,7 @@ func find_soft_lock_target(input_dir_world: Vector3, max_range: float) -> Node3D
 			continue
 
 		var to_cand: Vector3 = candidate.global_position - owner_body.global_position
-		if absf(to_cand.y) > 1.55:
+		if absf(to_cand.y) > 3.2:
 			continue
 		to_cand.y = 0.0
 		var dist: float = to_cand.length()
@@ -2871,7 +2873,16 @@ func receive_hit(
 			return false
 		var arms_avg: float = (get_body_part_ratio(CombatEnums.BodyPart.LEFT_ARM) + get_body_part_ratio(CombatEnums.BodyPart.RIGHT_ARM)) * 0.5
 		var arm_block_cost: float = guard_block_stamina_cost * lerpf(1.42, 1.0, clampf(arms_avg / 0.75, 0.0, 1.0)) * lerpf(1.0, 1.32, wound_diff_def)
-		if is_healthy_boss_hit or attack_data.guard_break or not consume_stamina(arm_block_cost):
+		# En peleas de escalera, si el atacante está en un escalón inferior (atacándote desde abajo al cuerpo),
+		# tu guardia baja las costillas y absorbe golpes normales/pesados de secuaces sin romperse injustamente.
+		var attacker_is_lower_on_stairs: bool = (
+			attacker != null
+			and is_instance_valid(attacker)
+			and owner_body != null
+			and (owner_body.global_position.y - attacker.global_position.y) >= 0.16
+		)
+		var eff_guard_break: bool = attack_data.guard_break and not (attacker_is_lower_on_stairs and not is_healthy_boss_hit)
+		if is_healthy_boss_hit or eff_guard_break or not consume_stamina(arm_block_cost):
 			# Un Jefe en buen estado NO se puede bloquear: rompe tu guardia y te obliga a esquivarlo
 			final_hp_damage = attack_data.hp_damage * (0.78 if is_healthy_boss_hit else 0.75)
 			final_structure_damage = attack_data.structure_damage * (1.50 if is_healthy_boss_hit else 1.45)
@@ -3240,6 +3251,21 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 
 	soft_lock_target = forced_target if (forced_target != null and is_instance_valid(forced_target)) else find_soft_lock_target(input_dir_world, prepared_attack.magnet_range)
 
+	# Calcular punto 3D exacto del objetivo según la altura del radar/ataque para inclinar golpes en escaleras
+	_active_strike_aim_world_pos = Vector3.ZERO
+	_active_strike_aim_pitch_deg = 0.0
+	if owner_body != null:
+		var shoulder_origin: Vector3 = owner_body.global_position + Vector3(0.0, 1.38, 0.0)
+		if soft_lock_target != null and is_instance_valid(soft_lock_target):
+			_active_strike_aim_world_pos = _compute_target_aim_zone_pos(soft_lock_target, prepared_attack.attack_height)
+			var delta_aim: Vector3 = _active_strike_aim_world_pos - shoulder_origin
+			var horiz_d: float = maxf(0.45, Vector2(delta_aim.x, delta_aim.z).length())
+			_active_strike_aim_pitch_deg = clampf(rad_to_deg(atan2(delta_aim.y, horiz_d)), -52.0, 38.0)
+		elif absf(input_dir_world.y) > 0.06:
+			var horiz_i: float = maxf(0.25, Vector2(input_dir_world.x, input_dir_world.z).length())
+			_active_strike_aim_pitch_deg = clampf(rad_to_deg(atan2(input_dir_world.y, horiz_i)), -48.0, 34.0)
+		prepared_attack.set_meta(&"strike_aim_pitch_deg", _active_strike_aim_pitch_deg)
+
 	var is_stationary_ko: bool = bool(prepared_attack.get_meta(&"stationary_ko_strike", false))
 	if soft_lock_target != null:
 		_face_target_instantly(soft_lock_target)
@@ -3415,7 +3441,23 @@ func _poll_physical_strike_contact() -> void:
 			y_bias = -0.26
 		elif active_attack.attack_height == CombatEnums.AttackHeight.HIGH:
 			y_bias = 0.06
-	var tip_offset: Vector3 = fwd * (0.48 if is_wep else (0.24 if (is_low_ground or is_low_kick) else 0.14)) + Vector3(0.0, y_bias, 0.0)
+	var tip_len: float = 0.48 if is_wep else (0.24 if (is_low_ground or is_low_kick) else 0.16)
+	var strike_dir_3d: Vector3 = fwd
+	var on_elevation_diff: bool = false
+	if soft_lock_target != null and is_instance_valid(soft_lock_target) and not is_low_ground:
+		var dy_elev: float = soft_lock_target.global_position.y - owner_body.global_position.y
+		if absf(dy_elev) > 0.14 or absf(_active_strike_aim_pitch_deg) > 8.0:
+			on_elevation_diff = true
+			var live_zone_pos: Vector3 = _compute_target_aim_zone_pos(soft_lock_target, active_attack.attack_height)
+			_active_strike_aim_world_pos = live_zone_pos
+			var to_zone: Vector3 = live_zone_pos - raw_socket_pos
+			if to_zone.length_squared() > 0.002:
+				strike_dir_3d = to_zone.normalized()
+	elif absf(_active_strike_aim_pitch_deg) > 6.0:
+		var p_rad: float = deg_to_rad(_active_strike_aim_pitch_deg)
+		strike_dir_3d = (fwd * cos(p_rad) + Vector3(0.0, sin(p_rad), 0.0)).normalized()
+
+	var tip_offset: Vector3 = strike_dir_3d * tip_len + Vector3(0.0, y_bias, 0.0)
 	var cur_pos: Vector3 = raw_socket_pos + tip_offset
 	var prev_pos: Vector3 = _prev_strike_socket_pos + tip_offset
 	_prev_strike_socket_pos = raw_socket_pos
@@ -3429,7 +3471,7 @@ func _poll_physical_strike_contact() -> void:
 
 	if _strike_query_sphere == null:
 		_strike_query_sphere = SphereShape3D.new()
-	_strike_query_sphere.radius = 0.25 if (is_wep or is_low_ground) else 0.165
+	_strike_query_sphere.radius = 0.26 if (is_wep or is_low_ground) else (0.225 if on_elevation_diff else 0.175)
 
 	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
 	var q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
@@ -3531,6 +3573,33 @@ func _poll_physical_strike_contact() -> void:
 
 	if hit_connected and env_component != null and current_moveset != null and current_moveset.is_weapon_moveset:
 		env_component.consume_weapon_durability(1)
+
+
+func _compute_target_aim_zone_pos(target: Node3D, height: CombatEnums.AttackHeight) -> Vector3:
+	if target == null or not is_instance_valid(target):
+		return Vector3.ZERO
+	var scale_y: float = 1.0
+	var driver: HumanoidSkeletonDriver = null
+	if target is FighterBase:
+		var fb: FighterBase = target as FighterBase
+		driver = fb.humanoid_driver
+		if fb.stats != null:
+			scale_y = clampf(fb.stats.visual_scale, 0.75, 1.45)
+	if driver != null and driver.skeleton != null:
+		match height:
+			CombatEnums.AttackHeight.HIGH:
+				return driver.get_bone_world_position("Head") + Vector3(0.0, 0.02 * scale_y, 0.0)
+			CombatEnums.AttackHeight.MID:
+				return driver.get_bone_world_position("Spine2")
+			_:
+				return (driver.get_bone_world_position("LeftUpLeg") + driver.get_bone_world_position("RightUpLeg")) * 0.5
+	match height:
+		CombatEnums.AttackHeight.HIGH:
+			return target.global_position + Vector3(0.0, 1.54 * scale_y, 0.0)
+		CombatEnums.AttackHeight.MID:
+			return target.global_position + Vector3(0.0, 1.12 * scale_y, 0.0)
+		_:
+			return target.global_position + Vector3(0.0, 0.56 * scale_y, 0.0)
 
 
 func _refine_part_front_or_back(victim: Node3D, raw_part: CombatEnums.BodyPart, contact_pos: Vector3) -> CombatEnums.BodyPart:

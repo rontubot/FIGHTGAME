@@ -238,6 +238,12 @@ var _env_flinch_side: float = 0.0
 ## Temporizador de reacción Euphoria multi-fase tras recibir un impacto
 var _stun_elapsed: float = 0.0
 var _impact_hit_zone: CombatEnums.HitZone = CombatEnums.HitZone.HEAD
+## Foot-IK real por escalón + inclinación vertical de golpes y guardia en desnivel (escaleras)
+var _foot_step_l_y: float = 0.0
+var _foot_step_r_y: float = 0.0
+var _on_stair_steps: bool = false
+var _strike_aim_pitch_deg: float = 0.0
+var _guard_aim_pitch_deg: float = 0.0
 
 
 func _ready() -> void:
@@ -371,7 +377,21 @@ func is_combat_dash_active() -> bool:
 
 func set_look_at_angles(yaw_deg: float, pitch_deg: float = 0.0) -> void:
 	_look_target_yaw_deg = clampf(yaw_deg, -24.0, 24.0)
-	_look_target_pitch_deg = clampf(pitch_deg, -12.0, 12.0)
+	_look_target_pitch_deg = clampf(pitch_deg, -28.0, 22.0)
+
+
+func set_foot_step_ik(left_dy: float, right_dy: float, on_steps: bool) -> void:
+	_foot_step_l_y = clampf(left_dy, -0.34, 0.36)
+	_foot_step_r_y = clampf(right_dy, -0.34, 0.36)
+	_on_stair_steps = on_steps
+
+
+func set_strike_aim_pitch(pitch_deg: float) -> void:
+	_strike_aim_pitch_deg = clampf(pitch_deg, -52.0, 38.0)
+
+
+func set_guard_aim_pitch(pitch_deg: float) -> void:
+	_guard_aim_pitch_deg = clampf(pitch_deg, -34.0, 24.0)
 
 
 ## Inyecta resistencia táctil real en el brazo y torso del atacante al conectar un golpe contra cuerpo o guardia.
@@ -1052,6 +1072,16 @@ func _process(delta: float) -> void:
 	if is_upright_grounded() and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING]:
 		_apply_expressive_kinetic_overlay(target_pose, move_ratio)
 		_apply_gta6_environment_motion_overlay(target_pose, move_ratio)
+	if is_upright_grounded() and _combat_state in [
+		CombatEnums.CombatState.IDLE,
+		CombatEnums.CombatState.MOVING,
+		CombatEnums.CombatState.GUARDING,
+		CombatEnums.CombatState.PLANTED_SLIP,
+		CombatEnums.CombatState.STARTUP,
+		CombatEnums.CombatState.ACTIVE,
+		CombatEnums.CombatState.RECOVERY,
+	]:
+		_apply_stair_foot_step_ik(target_pose, move_ratio)
 	if _parry_snap_timer > 0.0 and _combat_state not in [CombatEnums.CombatState.DEAD, CombatEnums.CombatState.KNOCKED_DOWN]:
 		_apply_parry_deflection_overlay(target_pose)
 	_apply_head_look_at_overlay(target_pose)
@@ -1191,10 +1221,12 @@ func _apply_gta6_environment_motion_overlay(p: Dictionary, move_ratio: float) ->
 	if absf(sp) > 0.04 or absf(sr) > 0.04:
 		var up_w: float = clampf(sp / 0.48, 0.0, 1.0)
 		var dn_w: float = clampf(-sp / 0.48, 0.0, 1.0)
-		var slope_pitch_deg: float = clampf(rad_to_deg(sp) * 0.72, -18.0, 18.0)
-		var slope_roll_deg: float = clampf(rad_to_deg(sr) * 0.55, -12.0, 12.0)
-		p["ankle_l"] = (p["ankle_l"] as Vector3) + Vector3(slope_pitch_deg, 0.0, slope_roll_deg)
-		p["ankle_r"] = (p["ankle_r"] as Vector3) + Vector3(slope_pitch_deg, 0.0, slope_roll_deg)
+		# En rampas lisas inclinamos tobillos a la pendiente; en escalones planos (`_on_stair_steps`) la suela apoya horizontal
+		if not _on_stair_steps:
+			var slope_pitch_deg: float = clampf(rad_to_deg(sp) * 0.72, -18.0, 18.0)
+			var slope_roll_deg: float = clampf(rad_to_deg(sr) * 0.55, -12.0, 12.0)
+			p["ankle_l"] = (p["ankle_l"] as Vector3) + Vector3(slope_pitch_deg, 0.0, slope_roll_deg)
+			p["ankle_r"] = (p["ankle_r"] as Vector3) + Vector3(slope_pitch_deg, 0.0, slope_roll_deg)
 		# Subiendo escalera: tronco se inclina hacia la pendiente, rodillas suben más alto
 		if up_w > 0.02:
 			p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.045 * up_w, -0.032 * up_w)
@@ -1270,6 +1302,58 @@ func _apply_gta6_environment_motion_overlay(p: Dictionary, move_ratio: float) ->
 		if not _has_weapon:
 			p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(10.0 * fw, 6.0 * fw, -6.0 * fw)
 			p["elbow_r"] = (p["elbow_r"] as Vector3) + Vector3(14.0 * fw, 0.0, 0.0)
+
+
+## Foot-IK analítico real escalón por escalón:
+## Baja la pelvis para que el pie inferior apoye firme en el escalón de abajo y flexiona cadera/rodilla del pie superior
+## con tobillo horizontal para escalar y pisar cada escalón de forma independiente (tanto quieto como caminando/peleando).
+func _apply_stair_foot_step_ik(p: Dictionary, move_ratio: float) -> void:
+	if not _on_stair_steps and absf(_foot_step_l_y) < 0.025 and absf(_foot_step_r_y) < 0.025:
+		return
+	var sl: float = _foot_step_l_y
+	var sr: float = _foot_step_r_y
+	var min_step: float = minf(sl, sr)
+	var pelvis_drop: float = minf(0.0, min_step) * 0.86
+	p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, pelvis_drop, 0.0)
+
+	var lift_l: float = clampf(sl - pelvis_drop, 0.0, 0.42)
+	var lift_r: float = clampf(sr - pelvis_drop, 0.0, 0.42)
+
+	# Al subir escalones en movimiento, elevar más la rodilla del pie en fase de avance para librar la contrahuella
+	var climb_clear_l: float = 0.0
+	var climb_clear_r: float = 0.0
+	if _on_stair_steps and move_ratio > 0.12 and _env_slope_pitch > 0.08:
+		var u_l: float = fposmod(_step_phase / TAU, 1.0)
+		var u_r: float = fposmod(u_l + 0.5, 1.0)
+		if u_l >= 0.56 and u_l <= 0.94:
+			climb_clear_l = sin(((u_l - 0.56) / 0.38) * PI) * 0.14 * move_ratio
+		if u_r >= 0.56 and u_r <= 0.94:
+			climb_clear_r = sin(((u_r - 0.56) / 0.38) * PI) * 0.14 * move_ratio
+
+	var tot_l: float = clampf(lift_l + climb_clear_l, 0.0, 0.46)
+	var tot_r: float = clampf(lift_r + climb_clear_r, 0.0, 0.46)
+
+	if tot_l > 0.008:
+		var hl: Vector3 = p["hip_l"] as Vector3
+		var kl: Vector3 = p["knee_l"] as Vector3
+		var al: Vector3 = p["ankle_l"] as Vector3
+		hl.x = clampf(hl.x + tot_l * 136.0, -35.0, 108.0)
+		kl.x = clampf(kl.x - tot_l * 212.0, -124.0, -4.0)
+		al.x = clampf(-(hl.x + kl.x) * 0.90, -28.0, 42.0)
+		p["hip_l"] = hl
+		p["knee_l"] = kl
+		p["ankle_l"] = al
+
+	if tot_r > 0.008:
+		var hr: Vector3 = p["hip_r"] as Vector3
+		var kr: Vector3 = p["knee_r"] as Vector3
+		var ar: Vector3 = p["ankle_r"] as Vector3
+		hr.x = clampf(hr.x + tot_r * 136.0, -35.0, 108.0)
+		kr.x = clampf(kr.x - tot_r * 212.0, -124.0, -4.0)
+		ar.x = clampf(-(hr.x + kr.x) * 0.90, -28.0, 42.0)
+		p["hip_r"] = hr
+		p["knee_r"] = kr
+		p["ankle_r"] = ar
 
 
 ## Simulación de inercia física real (resorte de 2º orden) para los brazos:
@@ -2613,6 +2697,8 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 				blended_w["waist"] = (blended_w["waist"] as Vector3) + Vector3(-5.0 * load_w, -sgn_w * 14.0 * load_w, -sgn_w * 7.0 * load_w)
 				blended_w["chest"] = (blended_w["chest"] as Vector3) + Vector3(-4.0 * load_w, -sgn_w * 14.0 * load_w, -sgn_w * 6.0 * load_w)
 				blended_w[sh_w] = (blended_w[sh_w] as Vector3) + Vector3(-16.0 * load_w, -sgn_w * 14.0 * load_w, sgn_w * 16.0 * load_w)
+			if not is_kick and not is_knee and not is_ground_pound and absf(_strike_aim_pitch_deg) > 2.5:
+				_apply_strike_elevation_pitch(blended_w, is_right_strike, ease_body * 0.65)
 			return blended_w
 
 		CombatEnums.CombatState.ACTIVE:
@@ -2742,6 +2828,10 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 					res[off_sh_k] = (res[off_sh_k] as Vector3) + Vector3(-droop * 16.0, 0.0, 0.0)
 					res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, -droop * 0.028, droop * 0.022)
 
+				# Inclinación 3D exacta del golpe hacia la altura del rival / radar del mouse (escaleras arriba o abajo)
+				if not is_ground_pound and absf(_strike_aim_pitch_deg) > 2.5:
+					_apply_strike_elevation_pitch(res, is_right_strike, clampf(0.42 + t_arm * 0.62, 0.0, 1.0))
+
 			return res
 
 		_:
@@ -2756,7 +2846,41 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 				rec[k] = (launch.get(k, Vector3.ZERO) as Vector3).lerp(return_base_pose.get(k, Vector3.ZERO) as Vector3, t_torso_ret)
 			for k: String in ["shoulder_l", "elbow_l", "wrist_l", "shoulder_r", "elbow_r", "wrist_r"]:
 				rec[k] = (launch.get(k, Vector3.ZERO) as Vector3).lerp(return_base_pose.get(k, Vector3.ZERO) as Vector3, t_arm_ret)
+			if not is_kick and not is_knee and not is_ground_pound and absf(_strike_aim_pitch_deg) > 2.5:
+				_apply_strike_elevation_pitch(rec, is_right_strike, (1.0 - t_arm_ret) * 0.65)
 			return rec
+
+
+## Inclina la columna, mirada y brazo golpeador en 3D hacia la altura exacta del rival (ej. golpear hacia abajo
+## en una escalera justo donde apunta el radar del mouse, o hacia arriba contra un enemigo en un escalón superior).
+func _apply_strike_elevation_pitch(p: Dictionary, is_right_strike: bool, weight: float) -> void:
+	var w: float = clampf(weight, 0.0, 1.0)
+	if w <= 0.01:
+		return
+	var pitch: float = clampf(_strike_aim_pitch_deg, -52.0, 38.0)
+	var sh_k: String = "shoulder_r" if is_right_strike else "shoulder_l"
+	var cl_k: String = "clavicle_r" if is_right_strike else "clavicle_l"
+
+	if pitch < 0.0:
+		# Golpeando HACIA ABAJO (tú en escalón superior, rival abajo): inclina tronco y dispara el puño en picada exacta
+		var down_ratio: float = clampf(-pitch / 45.0, 0.0, 1.0)
+		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.068 * down_ratio * w, -0.032 * down_ratio * w)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(pitch * 0.34 * w, 0.0, 0.0)
+		p["chest"] = (p["chest"] as Vector3) + Vector3(pitch * 0.30 * w, 0.0, 0.0)
+		p["neck"] = (p["neck"] as Vector3) + Vector3(pitch * 0.14 * w, 0.0, 0.0)
+		p["head"] = (p["head"] as Vector3) + Vector3(pitch * 0.22 * w, 0.0, 0.0)
+		p[cl_k] = (p[cl_k] as Vector3) + Vector3(pitch * 0.18 * w, 0.0, 0.0)
+		p[sh_k] = (p[sh_k] as Vector3) + Vector3(pitch * 0.88 * w, 0.0, 0.0)
+		p["hip_l"] = (p["hip_l"] as Vector3) + Vector3(12.0 * down_ratio * w, 0.0, 0.0)
+		p["knee_l"] = (p["knee_l"] as Vector3) + Vector3(-16.0 * down_ratio * w, 0.0, 0.0)
+	else:
+		# Golpeando HACIA ARRIBA (tú en escalón inferior, rival arriba): sube el torso y proyecta el puño hacia su rostro/guardia
+		p["waist"] = (p["waist"] as Vector3) + Vector3(pitch * 0.22 * w, 0.0, 0.0)
+		p["chest"] = (p["chest"] as Vector3) + Vector3(pitch * 0.24 * w, 0.0, 0.0)
+		p["neck"] = (p["neck"] as Vector3) + Vector3(pitch * 0.16 * w, 0.0, 0.0)
+		p["head"] = (p["head"] as Vector3) + Vector3(pitch * 0.18 * w, 0.0, 0.0)
+		p[cl_k] = (p[cl_k] as Vector3) + Vector3(pitch * 0.16 * w, 0.0, 0.0)
+		p[sh_k] = (p[sh_k] as Vector3) + Vector3(pitch * 0.86 * w, 0.0, 0.0)
 
 
 func _pose_high_guard(move_ratio: float) -> Dictionary:
@@ -2772,6 +2896,16 @@ func _pose_high_guard(move_ratio: float) -> Dictionary:
 	p["clavicle_r"] = Vector3(3.0, 6.0, 6.0)
 	p["shoulder_r"] = Vector3(74.0, 8.0, 5.0)
 	p["elbow_r"] = Vector3(122.0, 0.0, 0.0)
+	# Si el atacante está más ABAJO (escaleras): inclina y baja ligeramente los antebrazos para cubrir cuerpo y costillas
+	if _guard_aim_pitch_deg < -6.0:
+		var dn_g: float = clampf((-_guard_aim_pitch_deg - 6.0) / 26.0, 0.0, 1.0)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(-8.5 * dn_g, 0.0, 0.0)
+		p["chest"] = (p["chest"] as Vector3) + Vector3(-7.0 * dn_g, 0.0, 0.0)
+		p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3(-16.0 * dn_g, 0.0, 0.0)
+		p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(-16.0 * dn_g, 0.0, 0.0)
+		p["elbow_l"] = (p["elbow_l"] as Vector3) + Vector3(-10.0 * dn_g, 0.0, 0.0)
+		p["elbow_r"] = (p["elbow_r"] as Vector3) + Vector3(-10.0 * dn_g, 0.0, 0.0)
+		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.05 * dn_g, 0.0)
 	# Mantener inercia sutil al caminar cubierto + preparar la guardia contra los flancos rodeados
 	_apply_fluid_inertial_arms(p, 0.42)
 	_apply_adaptive_surround_guard(p, true)

@@ -11,8 +11,8 @@ signal stealth_state_changed(is_stealth: bool, stealth_target_ready: bool)
 
 @export_group("Immersive Over-the-Shoulder Camera")
 @export var mouse_sensitivity: float = 0.0028
-@export var min_pitch_deg: float = -44.0
-@export var max_pitch_deg: float = 26.0
+@export var min_pitch_deg: float = -58.0
+@export var max_pitch_deg: float = 30.0
 @export var body_follow_mouse_speed: float = 22.0
 @export var proximity_focus_assist_strength: float = 1.55
 @export var exploration_camera_distance: float = 2.42
@@ -120,11 +120,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(&"attack_light"):
 		_exit_stealth()
 		_update_mouse_aim_targeting()
-		combat_component.request_light_attack(aim_dir, int(_aim_selected_height), _aim_selected_target)
+		var strike_dir_l: Vector3 = (-camera_3d.global_transform.basis.z.normalized()) if camera_3d != null else aim_dir
+		combat_component.request_light_attack(strike_dir_l, int(_aim_selected_height), _aim_selected_target)
 	elif event.is_action_pressed(&"attack_heavy"):
 		_exit_stealth()
 		_update_mouse_aim_targeting()
-		combat_component.request_heavy_attack(aim_dir, int(_aim_selected_height), _aim_selected_target)
+		var strike_dir_h: Vector3 = (-camera_3d.global_transform.basis.z.normalized()) if camera_3d != null else aim_dir
+		combat_component.request_heavy_attack(strike_dir_h, int(_aim_selected_height), _aim_selected_target)
 	elif event.is_action_pressed(&"throw_weapon"):
 		# Ruedita del mouse: lanza el arma equipada (o un objeto cercano) hacia lo que estés apuntando
 		_exit_stealth()
@@ -669,7 +671,7 @@ func _update_mouse_aim_targeting() -> void:
 		if e_combat != null and not e_combat.is_alive():
 			continue
 		var diff_player: Vector3 = enemy.global_position - global_position
-		if absf(diff_player.y) > 2.0:
+		if absf(diff_player.y) > 3.2:
 			continue
 		var flat_dist: float = Vector2(diff_player.x, diff_player.z).length()
 		if flat_dist < 0.25 or flat_dist > max_aim_dist:

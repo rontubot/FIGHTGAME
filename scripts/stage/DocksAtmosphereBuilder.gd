@@ -495,19 +495,34 @@ func _build_smooth_ramp_with_steps(
 	base_mi.mesh = base_bm
 	ramp_body.add_child(base_mi)
 
-	# Escalones/listones puramente visuales (sin colisión propia -> caminata y combate 100% fluidos)
+	# Escalones con colisión física individual en Capa 128 (`env_stair_step`) para Foot-IK real escalón por escalón
 	var step_dz: float = run / float(step_count)
 	var step_dy: float = rise / float(step_count)
 	for s: int in range(step_count):
 		var sz: float = z_start - (float(s) + 0.5) * step_dz
 		var sy: float = y_start + (float(s) + 0.5) * step_dy
+		var step_size: Vector3 = Vector3(half_w * 2.0 - 0.08, maxf(0.06, step_dy * 0.85), step_dz * 0.88)
+
+		var step_body: StaticBody3D = StaticBody3D.new()
+		step_body.name = "%s_Step_%02d" % [ramp_name, s]
+		step_body.position = Vector3(0.0, sy, sz)
+		step_body.collision_layer = 128
+		step_body.collision_mask = 0
+		step_body.add_to_group(&"env_stair_step")
+		root.add_child(step_body)
+
+		var s_col: CollisionShape3D = CollisionShape3D.new()
+		var s_sh: BoxShape3D = BoxShape3D.new()
+		s_sh.size = step_size
+		s_col.shape = s_sh
+		step_body.add_child(s_col)
+
 		var smi: MeshInstance3D = MeshInstance3D.new()
 		var sbm: BoxMesh = BoxMesh.new()
-		sbm.size = Vector3(half_w * 2.0 - 0.08, maxf(0.06, step_dy * 0.85), step_dz * 0.88)
+		sbm.size = step_size
 		sbm.material = deck_mat
 		smi.mesh = sbm
-		smi.position = Vector3(0.0, sy, sz)
-		root.add_child(smi)
+		step_body.add_child(smi)
 
 	if with_side_rails:
 		var wall_h: float = rise + 1.45

@@ -88,7 +88,7 @@ func evaluate_threats() -> void:
 			continue
 
 		var to_enemy: Vector3 = enemy.global_position - origin
-		if absf(to_enemy.y) > 1.9:
+		if absf(to_enemy.y) > 3.2:
 			continue
 		to_enemy.y = 0.0
 		var dist: float = to_enemy.length()
@@ -182,7 +182,7 @@ func _evaluate_surround_context() -> void:
 		# Ignorar NPCs desprevenidos que no están en combate ni dentro de visión (respeta el sigilo)
 		var is_unaware: bool = bool(profile.get("is_unaware_for_stealth", false))
 		var to_enemy: Vector3 = enemy.global_position - origin
-		if absf(to_enemy.y) > 1.9:
+		if absf(to_enemy.y) > 3.2:
 			continue
 		to_enemy.y = 0.0
 		var dist: float = to_enemy.length()
