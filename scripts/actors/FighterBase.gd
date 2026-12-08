@@ -41,6 +41,17 @@ var _air_peak_fall_speed: float = 0.0
 var _last_hit_world_dir: Vector3 = Vector3.ZERO
 var _last_hit_impulse_strength: float = 1.0
 var _last_hit_bone_suffix: String = "Spine2"
+## Sensores ambientales GTA 6 / RAGE 9 (paredes cercanas, pendientes/escaleras, evasión de cuerpos y reflejo ante golpes)
+var _env_sense_accum: float = 0.0
+var _env_wall_l: float = 0.0
+var _env_wall_r: float = 0.0
+var _env_wall_f: float = 0.0
+var _env_wall_b: float = 0.0
+var _env_crowd_side: float = 0.0
+var _env_crowd_weight: float = 0.0
+var _env_flinch_weight: float = 0.0
+var _env_flinch_side: float = 0.0
+var _env_floor_normal: Vector3 = Vector3.UP
 
 
 func _ready() -> void:
@@ -257,6 +268,7 @@ func update_locomotion_animation(world_velocity: Vector3) -> void:
 	if stickman_animator != null:
 		stickman_animator.set_locomotion(local_vel, max_spd)
 		stickman_animator.set_body_angular_velocity(yaw_rate)
+		_update_environment_motion_sensors(world_velocity, dt)
 		_update_head_look_at_target()
 
 	if animation_tree != null and animation_tree.active:
@@ -323,6 +335,123 @@ func update_door_push_interaction(intended_world_vel: Vector3, delta: float) -> 
 		pushed = best_door.push_by_actor(global_position, intended_world_vel, delta)
 	var push_effort: float = clampf(intended_world_vel.length() / 2.2, 0.25, 1.0) if pushed else 0.15
 	stickman_animator.set_door_push_pose(brace_w, arm_side, push_effort)
+
+
+## Sistema nervioso ambiental estilo GTA 6 / RAGE 9:
+## - Detecta inclinación real del suelo/escaleras (`get_floor_normal`).
+## - Raycasts ligeros a ~15 Hz hacia paredes/obstáculos Izq/Der/Frente/Atrás para rozar/apoyar brazo y evitar clipping.
+## - Detecta cercanía de otros cuerpos al caminar para hacer "shoulder-dip" fluido al pasar.
+## - Detecta golpes entrantes inminentes (< 2.45m) para micro-reflejo humano de protección.
+func _update_environment_motion_sensors(world_velocity: Vector3, dt: float) -> void:
+	if visual_root == null or stickman_animator == null or not is_inside_tree():
+		return
+	var target_fn: Vector3 = get_floor_normal() if is_on_floor() else Vector3.UP
+	if target_fn.length_squared() < 0.01:
+		target_fn = Vector3.UP
+	_env_floor_normal = _env_floor_normal.lerp(target_fn.normalized(), clampf(dt * 12.0, 0.0, 1.0)).normalized()
+	if humanoid_driver != null:
+		humanoid_driver.set_floor_normal(_env_floor_normal)
+
+	var basis_inv: Basis = visual_root.global_transform.basis.inverse()
+	var local_fn: Vector3 = (basis_inv * _env_floor_normal).normalized()
+	# +slope_pitch = subiendo escalera/cuesta (normal apunta hacia +Z atrás), -slope_pitch = bajando
+	var slope_pitch: float = clampf(asin(clampf(local_fn.z, -0.75, 0.75)), -0.65, 0.65)
+	var slope_roll: float = clampf(asin(clampf(-local_fn.x, -0.60, 0.60)), -0.50, 0.50)
+
+	_env_sense_accum += dt
+	var sense_interval: float = 0.065 if actor_group == &"player" else 0.11
+	if _env_sense_accum >= sense_interval:
+		_env_sense_accum = 0.0
+		var world3d: World3D = get_world_3d()
+		var dss: PhysicsDirectSpaceState3D = world3d.direct_space_state if world3d != null else null
+		var ref_basis: Basis = visual_root.global_transform.basis
+		var right_w: Vector3 = ref_basis.x
+		right_w.y = 0.0
+		right_w = right_w.normalized() if right_w.length_squared() > 0.001 else Vector3.RIGHT
+		var fwd_w: Vector3 = -ref_basis.z
+		fwd_w.y = 0.0
+		fwd_w = fwd_w.normalized() if fwd_w.length_squared() > 0.001 else Vector3.FORWARD
+
+		var wl: float = 0.0
+		var wr: float = 0.0
+		var wf: float = 0.0
+		var wb: float = 0.0
+		if dss != null:
+			var chest_orig: Vector3 = global_position + Vector3(0.0, 1.06, 0.0)
+			var probe_r: float = 0.96
+			var dirs: Array[Vector3] = [-right_w, right_w, fwd_w, -fwd_w]
+			var vals: Array[float] = [0.0, 0.0, 0.0, 0.0]
+			for di: int in range(4):
+				var qp: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(chest_orig, chest_orig + dirs[di] * probe_r, 1)
+				qp.exclude = [get_rid()]
+				var hit: Dictionary = dss.intersect_ray(qp)
+				if not hit.is_empty():
+					var dist_h: float = chest_orig.distance_to(hit["position"] as Vector3)
+					vals[di] = clampf((probe_r - dist_h) / (probe_r - 0.34), 0.0, 1.0)
+			wl = vals[0]
+			wr = vals[1]
+			wf = vals[2]
+			wb = vals[3]
+		_env_wall_l = wl
+		_env_wall_r = wr
+		_env_wall_f = wf
+		_env_wall_b = wb
+
+		# Evasión fluida de hombros al pasar cerca de otros personajes + reflejo ante golpes inminentes
+		var best_crowd_w: float = 0.0
+		var best_crowd_side: float = 0.0
+		var best_flinch_w: float = 0.0
+		var best_flinch_side: float = 0.0
+		var speed_h: float = Vector2(world_velocity.x, world_velocity.z).length()
+		var tree: SceneTree = get_tree()
+		if tree != null:
+			for grp: StringName in [&"player", &"enemies"]:
+				for node: Node in tree.get_nodes_in_group(grp):
+					if node == self or not (node is FighterBase):
+						continue
+					var other: FighterBase = node as FighterBase
+					if other.combat_component == null or not other.combat_component.is_alive():
+						continue
+					var diff: Vector3 = other.global_position - global_position
+					if absf(diff.y) > 1.4:
+						continue
+					var d_flat: float = Vector2(diff.x, diff.z).length()
+					if d_flat > 2.55 or d_flat < 0.15:
+						continue
+					var local_d: Vector3 = basis_inv * diff
+					# 1. Shoulder-dip al pasar caminando pegado a otro cuerpo
+					if speed_h > 0.35 and d_flat < 1.38 and local_d.z < 0.25 and local_d.z > -1.30:
+						var cw: float = clampf((1.38 - d_flat) / 0.72, 0.0, 1.0)
+						if cw > best_crowd_w:
+							best_crowd_w = cw
+							best_crowd_side = -1.0 if local_d.x < 0.0 else 1.0
+					# 2. Micro-reflejo humano al percibir un golpe enemigo entrando muy cerca
+					if grp == opponent_group and d_flat < 2.45:
+						var o_st: CombatEnums.CombatState = other.combat_component.current_state
+						if o_st == CombatEnums.CombatState.STARTUP or o_st == CombatEnums.CombatState.ACTIVE:
+							var other_fwd: Vector3 = -other.visual_root.global_transform.basis.z if other.visual_root != null else Vector3.FORWARD
+							other_fwd.y = 0.0
+							var to_me: Vector3 = (-diff)
+							to_me.y = 0.0
+							if other_fwd.length_squared() > 0.001 and to_me.length_squared() > 0.001:
+								if other_fwd.normalized().dot(to_me.normalized()) > 0.48:
+									var fw: float = clampf((2.45 - d_flat) / 1.35, 0.25, 1.0)
+									if o_st == CombatEnums.CombatState.ACTIVE:
+										fw = minf(1.0, fw * 1.25)
+									if fw > best_flinch_w:
+										best_flinch_w = fw
+										best_flinch_side = clampf(local_d.x / maxf(0.35, d_flat), -1.0, 1.0)
+		_env_crowd_weight = best_crowd_w
+		_env_crowd_side = best_crowd_side
+		_env_flinch_weight = best_flinch_w
+		_env_flinch_side = best_flinch_side
+
+	stickman_animator.set_environment_motion_context(
+		_env_wall_l, _env_wall_r, _env_wall_f, _env_wall_b,
+		slope_pitch, slope_roll,
+		_env_crowd_side, _env_crowd_weight,
+		_env_flinch_weight, _env_flinch_side
+	)
 
 
 ## Mantiene separación física realista entre cuerpos de luchadores vivos (de pie o en la lona)

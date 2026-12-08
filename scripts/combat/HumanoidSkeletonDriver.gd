@@ -65,6 +65,8 @@ var _toe_rest_y_char: float = 0.03
 var _foot_rest_fwd_l: Vector3 = Vector3(0.0, 0.0, -1.0)
 var _foot_rest_fwd_r: Vector3 = Vector3(0.0, 0.0, -1.0)
 var _ground_offset_y: float = 0.0
+var _floor_normal_world: Vector3 = Vector3.UP
+var _floor_normal_smooth: Vector3 = Vector3.UP
 
 ## Huesos de dedos y puntas de pie con ejes anatómicos exactos calculados desde el rest-pose del modelo 3D
 var _finger_entries_l: Array[Dictionary] = []
@@ -694,15 +696,26 @@ func _compute_local_basis_to_visual(node: Node3D) -> Basis:
 	return acc.orthonormalized()
 
 
+func set_floor_normal(world_normal: Vector3) -> void:
+	if world_normal.length_squared() > 0.01:
+		_floor_normal_world = world_normal.normalized()
+	else:
+		_floor_normal_world = Vector3.UP
+
+
 func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void:
 	if _hips_bone_idx < 0 or _foot_bone_l < 0 or _foot_bone_r < 0:
 		return
+
+	_floor_normal_smooth = _floor_normal_smooth.lerp(_floor_normal_world, 1.0 - exp(-14.0 * dt)).normalized()
 
 	var target_corr_y: float = 0.0
 	if _stickman.is_parkour_airborne() or _stickman.is_airborne_free():
 		# En vuelo de parkour / voltereta / salto libre: desactivar anclaje al piso para que los pies despeguen limpios
 		_ground_offset_y = lerpf(_ground_offset_y, 0.0, 1.0 - exp(-22.0 * dt))
 	elif _stickman.is_upright_grounded():
+		# La adaptación de tobillos a pendientes/escaleras ocurre en espacio local exacto del personaje
+		# dentro de ProceduralStickmanAnimator._apply_gta6_environment_motion_overlay (evita torsión de ejes Mixamo).
 		var fl_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_foot_bone_l).origin
 		var fr_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_foot_bone_r).origin
 		target_corr_y = maxf(_foot_rest_y_char - fl_char.y, _foot_rest_y_char - fr_char.y)
