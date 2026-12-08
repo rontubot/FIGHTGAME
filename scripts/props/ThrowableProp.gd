@@ -27,15 +27,23 @@ var _needs_ground_settle: bool = false
 var _ground_settle_timer: float = 0.0
 var _is_broken: bool = false
 var _visual_mesh: MeshInstance3D = null
+var _fighter_sensor: Area3D = null
+var _foot_kick_cooldown: float = 0.0
 var _evaded_by: Array[Node] = []
 var _notified_targets: Array[Node3D] = []
 
 
 func _ready() -> void:
 	add_to_group(&"env_throwable")
+	# Colisión sólida SOLO contra Mundo (1) y otros Props (8): JAMÁS bloquea ni dispara al jugador/enemigos al pisarlo
+	collision_layer = 8
+	collision_mask = 9
+	linear_damp = 0.65
+	angular_damp = 1.4
 	contact_monitor = true
 	max_contacts_reported = 6
 	body_entered.connect(_on_body_entered)
+	_setup_fighter_hit_sensor()
 
 	if has_meta(&"throw_damage"):
 		throw_damage = float(get_meta(&"throw_damage"))
@@ -65,22 +73,36 @@ func _physics_process(delta: float) -> void:
 		_launch_grace_timer = maxf(0.0, _launch_grace_timer - delta)
 	if _rethrow_cooldown > 0.0:
 		_rethrow_cooldown = maxf(0.0, _rethrow_cooldown - delta)
+	if _foot_kick_cooldown > 0.0:
+		_foot_kick_cooldown = maxf(0.0, _foot_kick_cooldown - delta)
 
 	if is_thrown:
 		_armed_timer -= delta
-		if _armed_timer <= 0.0 or (_launch_grace_timer <= 0.0 and linear_velocity.length() < 2.2):
+		if _fighter_sensor != null:
+			for b: Node3D in _fighter_sensor.get_overlapping_bodies():
+				if b != thrower and not _evaded_by.has(b) and b.has_method(&"receive_hit"):
+					_on_body_entered(b)
+					break
+		if is_thrown and (_armed_timer <= 0.0 or (_launch_grace_timer <= 0.0 and linear_velocity.length() < 2.2)):
 			_end_flight(true)
-	elif _needs_ground_settle:
-		# Debe caer bien al suelo y quedar prácticamente quieto durante 0.55s antes de poder relanzarse
-		var speed_now: float = linear_velocity.length()
-		var settled_now: bool = speed_now < 0.45 and absf(linear_velocity.y) < 0.25 and _is_resting_on_ground()
-		if settled_now:
-			_ground_settle_timer += delta
-			if _ground_settle_timer >= 0.55:
-				_needs_ground_settle = false
+	else:
+		# Si un luchador camina encima del vaso/objeto en el suelo, el objeto rueda suavemente sin afectar al personaje
+		if _foot_kick_cooldown <= 0.0 and not freeze and _fighter_sensor != null:
+			for b: Node3D in _fighter_sensor.get_overlapping_bodies():
+				if b is CharacterBody3D:
+					_nudge_prop_from_footstep(b as CharacterBody3D)
+					break
+		if _needs_ground_settle:
+			# Debe caer bien al suelo y quedar prácticamente quieto durante 0.55s antes de poder relanzarse
+			var speed_now: float = linear_velocity.length()
+			var settled_now: bool = speed_now < 0.45 and absf(linear_velocity.y) < 0.25 and _is_resting_on_ground()
+			if settled_now:
+				_ground_settle_timer += delta
+				if _ground_settle_timer >= 0.55:
+					_needs_ground_settle = false
+					_ground_settle_timer = 0.0
+			else:
 				_ground_settle_timer = 0.0
-		else:
-			_ground_settle_timer = 0.0
 
 
 ## True solo si el objeto está entero, apoyado y quieto en el suelo y fuera de cooldown (jamás relanzable en el aire).
@@ -126,6 +148,9 @@ func launch_toward(target_world_pos: Vector3, source_actor: Node3D, speed_multip
 	var launch_dir: Vector3 = (dir + Vector3(0.0, arc_lift, 0.0)).normalized()
 
 	freeze = false
+	continuous_cd = true
+	linear_damp = 0.12
+	angular_damp = 0.25
 	linear_velocity = launch_dir * (throw_speed * speed_multiplier)
 	if is_kick_launch:
 		angular_velocity = Vector3(randf_range(9.0, 15.0), randf_range(-5.0, 5.0), randf_range(-10.0, 10.0))
@@ -266,9 +291,59 @@ func _on_body_entered(body: Node) -> void:
 		_finish_impact(true)
 
 
+func _setup_fighter_hit_sensor() -> void:
+	if _fighter_sensor != null:
+		return
+	_fighter_sensor = Area3D.new()
+	_fighter_sensor.name = "FighterHitSensor"
+	_fighter_sensor.collision_layer = 0
+	_fighter_sensor.collision_mask = 6 # Capa 2 (Player) + Capa 3 (Enemy)
+	_fighter_sensor.monitoring = true
+	_fighter_sensor.monitorable = false
+	add_child(_fighter_sensor)
+
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var sph: SphereShape3D = SphereShape3D.new()
+	sph.radius = 0.26
+	col.shape = sph
+	col.position = Vector3(0.0, 0.21, 0.0)
+	_fighter_sensor.add_child(col)
+	_fighter_sensor.body_entered.connect(_on_fighter_sensor_entered)
+
+
+func _on_fighter_sensor_entered(body: Node) -> void:
+	if _is_broken:
+		return
+	if is_thrown:
+		_on_body_entered(body)
+	elif body is CharacterBody3D and not freeze:
+		_nudge_prop_from_footstep(body as CharacterBody3D)
+
+
+func _nudge_prop_from_footstep(mover: CharacterBody3D) -> void:
+	if _foot_kick_cooldown > 0.0 or is_thrown or freeze:
+		return
+	var mv: Vector3 = Vector3(mover.velocity.x, 0.0, mover.velocity.z)
+	var spd: float = mv.length()
+	if spd < 0.35:
+		return
+	var away: Vector3 = global_position - mover.global_position
+	away.y = 0.0
+	var push_dir: Vector3 = (mv / spd) * 0.65 + (away.normalized() if away.length_squared() > 0.001 else (mv / spd)) * 0.35
+	push_dir = (push_dir.normalized() + Vector3(0.0, 0.16, 0.0)).normalized()
+	var kick_str: float = clampf(spd * 0.82, 0.9, 3.6)
+	sleeping = false
+	apply_central_impulse(push_dir * kick_str)
+	apply_torque_impulse(Vector3(randf_range(-1.8, 1.8), randf_range(-1.8, 1.8), randf_range(-1.8, 1.8)))
+	_foot_kick_cooldown = 0.14
+
+
 func _end_flight(require_settle: bool = true) -> void:
 	is_thrown = false
 	is_claimed = false
+	continuous_cd = false
+	linear_damp = 0.65
+	angular_damp = 1.4
 	if require_settle:
 		_needs_ground_settle = true
 		_ground_settle_timer = 0.0

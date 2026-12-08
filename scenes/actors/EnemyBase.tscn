@@ -17,7 +17,7 @@ height = 1.8
 
 [node name="EnemyBase" type="CharacterBody3D" groups=["enemies"]]
 collision_layer = 4
-collision_mask = 15
+collision_mask = 7
 script = ExtResource("1_enemy_script")
 stats = ExtResource("2_brawler_stats")
 actor_group = &"enemies"

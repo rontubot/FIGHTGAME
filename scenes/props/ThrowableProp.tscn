@@ -19,8 +19,10 @@ height = 0.42
 
 [node name="ThrowableProp" type="RigidBody3D" groups=["env_throwable"]]
 collision_layer = 8
-collision_mask = 7
+collision_mask = 9
 mass = 1.6
+linear_damp = 0.65
+angular_damp = 1.4
 script = ExtResource("1_throwable")
 display_name = "Glass Bottle"
 metadata/throw_damage = 18.0

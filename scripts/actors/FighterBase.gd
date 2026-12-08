@@ -46,6 +46,10 @@ var _last_hit_bone_suffix: String = "Spine2"
 func _ready() -> void:
 	floor_max_angle = deg_to_rad(52.0)
 	floor_snap_length = 0.22
+	# Evitar que pisar props pequeños (botellas/vasos/tablas) o cuerpos dinámicos lance jamás al luchador al vacío
+	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_DO_NOTHING
+	platform_floor_layers = 1
+	collision_mask = collision_mask & (~8)
 	add_to_group(actor_group)
 	_cache_visual_nodes()
 	_cache_sockets()
