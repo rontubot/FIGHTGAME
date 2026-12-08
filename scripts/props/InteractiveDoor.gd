@@ -51,26 +51,43 @@ func ensure_built() -> void:
 	var frame_mat: Material = null
 	var wood_mat: Material = null
 	if gritty_sh != null:
+		var prefix: String = "dock_concrete" if is_metal_door else "wainscot_wood"
+		var alb: Texture2D = load("res://assets/textures/pbr/%s_albedo.jpg" % prefix) as Texture2D
+		var nrm: Texture2D = load("res://assets/textures/pbr/%s_normal.png" % prefix) as Texture2D
+		var orm: Texture2D = load("res://assets/textures/pbr/%s_orm.png" % prefix) as Texture2D
+
 		var fm: ShaderMaterial = ShaderMaterial.new()
 		fm.shader = gritty_sh
 		fm.set_shader_parameter(&"surface_mode", 2 if is_metal_door else 1)
-		fm.set_shader_parameter(&"base_color", frame_color.darkened(0.20))
-		fm.set_shader_parameter(&"wear_color", Color(0.08, 0.055, 0.04, 1.0))
-		fm.set_shader_parameter(&"rust_grime", 0.65)
+		if alb != null and nrm != null and orm != null:
+			fm.set_shader_parameter(&"albedo_tex", alb)
+			fm.set_shader_parameter(&"normal_tex", nrm)
+			fm.set_shader_parameter(&"orm_tex", orm)
+			fm.set_shader_parameter(&"use_textures", true)
+		fm.set_shader_parameter(&"base_color", frame_color.lightened(0.35))
+		fm.set_shader_parameter(&"wear_color", Color(0.10, 0.07, 0.05, 1.0))
+		fm.set_shader_parameter(&"uv_scale", 0.65)
+		fm.set_shader_parameter(&"rust_grime", 0.55)
 		fm.set_shader_parameter(&"wetness", 0.35 if is_metal_door else 0.14)
-		fm.set_shader_parameter(&"base_roughness", 0.70)
+		fm.set_shader_parameter(&"base_roughness", 0.68)
 		fm.set_shader_parameter(&"base_metallic", 0.65 if is_metal_door else 0.05)
 		frame_mat = fm
 
 		var wm: ShaderMaterial = ShaderMaterial.new()
 		wm.shader = gritty_sh
 		wm.set_shader_parameter(&"surface_mode", 2 if is_metal_door else 1)
-		wm.set_shader_parameter(&"base_color", door_color.darkened(0.24))
-		wm.set_shader_parameter(&"wear_color", Color(0.11, 0.06, 0.035, 1.0))
-		wm.set_shader_parameter(&"uv_scale", 1.15)
-		wm.set_shader_parameter(&"rust_grime", 0.68)
+		if alb != null and nrm != null and orm != null:
+			wm.set_shader_parameter(&"albedo_tex", alb)
+			wm.set_shader_parameter(&"normal_tex", nrm)
+			wm.set_shader_parameter(&"orm_tex", orm)
+			wm.set_shader_parameter(&"use_textures", true)
+			wm.set_shader_parameter(&"normal_strength", 1.35)
+		wm.set_shader_parameter(&"base_color", Color(0.82, 0.74, 0.66, 1.0) if not is_metal_door else Color(0.42, 0.48, 0.50, 1.0))
+		wm.set_shader_parameter(&"wear_color", Color(0.14, 0.08, 0.05, 1.0))
+		wm.set_shader_parameter(&"uv_scale", 0.70)
+		wm.set_shader_parameter(&"rust_grime", 0.55)
 		wm.set_shader_parameter(&"wetness", 0.40 if is_metal_door else 0.16)
-		wm.set_shader_parameter(&"base_roughness", 0.56 if is_metal_door else 0.66)
+		wm.set_shader_parameter(&"base_roughness", 0.54 if is_metal_door else 0.64)
 		wm.set_shader_parameter(&"base_metallic", 0.62 if is_metal_door else 0.04)
 		wood_mat = wm
 	else:

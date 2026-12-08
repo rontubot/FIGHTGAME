@@ -77,7 +77,7 @@ func _process(delta: float) -> void:
 				SoundManager.trigger_neon_flicker_buzz(_neon_light.global_position)
 		else:
 			_neon_flicker_played = false
-		_neon_light.light_energy = maxf(2.6, 4.8 + hum + flicker)
+		_neon_light.light_energy = maxf(4.6, 7.6 + hum + flicker)
 
 	# Relámpago lejano ocasional iluminando dramáticamente el callejón bajo tormenta
 	if _lightning_light != null:
@@ -280,10 +280,10 @@ func _build_birra_verde_storefront() -> void:
 	_neon_light = OmniLight3D.new()
 	_neon_light.name = "BirraVerdeNeonLight"
 	_neon_light.position = Vector3(-3.65, 3.65, 1.6)
-	_neon_light.light_color = Color(0.24, 1.0, 0.46, 1.0)
-	_neon_light.light_energy = 4.8
-	_neon_light.omni_range = 14.5
-	_neon_light.omni_attenuation = 1.35
+	_neon_light.light_color = Color(0.26, 1.0, 0.50, 1.0)
+	_neon_light.light_energy = 7.6
+	_neon_light.omni_range = 17.5
+	_neon_light.omni_attenuation = 1.22
 	_neon_light.shadow_enabled = true
 	_neon_light.shadow_bias = 0.032
 	_neon_light.shadow_normal_bias = 0.44
@@ -337,10 +337,10 @@ func _build_back_streetlight_and_horizon() -> void:
 	var back_light: OmniLight3D = OmniLight3D.new()
 	back_light.name = "StreetlightBackKey"
 	back_light.position = Vector3(1.85, 6.65, -13.8)
-	back_light.light_color = Color(0.72, 0.86, 1.0, 1.0)
-	back_light.light_energy = 7.2
-	back_light.omni_range = 26.0
-	back_light.omni_attenuation = 1.25
+	back_light.light_color = Color(0.76, 0.88, 1.0, 1.0)
+	back_light.light_energy = 9.5
+	back_light.omni_range = 28.0
+	back_light.omni_attenuation = 1.18
 	back_light.shadow_enabled = true
 	back_light.shadow_bias = 0.036
 	back_light.shadow_normal_bias = 0.46
@@ -351,6 +351,31 @@ func _build_back_streetlight_and_horizon() -> void:
 	back_light.distance_fade_shadow = 24.0
 	back_light.distance_fade_length = 8.0
 	lamp_root.add_child(back_light)
+
+	# Faroles murales físicos 3D alineados con StreetLampSouth, StreetLampCenter y StreetLampNorth + halo en la lluvia
+	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 4.75, 11.2), 1.0, Color(1.0, 0.80, 0.48, 1.0), pole_mat)
+	_add_wall_streetlamp(lamp_root, Vector3(4.95, 4.75, -1.5), -1.0, Color(0.74, 0.90, 1.0, 1.0), pole_mat)
+	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 5.05, -11.8), 1.0, Color(1.0, 0.76, 0.44, 1.0), pole_mat)
+
+	# Lámpara roja/ámbar de salida de emergencia en muro Este cerca del inicio (z = 7.6) para iluminar la zona inicial
+	var exit_box_mat: StandardMaterial3D = StandardMaterial3D.new()
+	exit_box_mat.albedo_color = Color(1.0, 0.36, 0.24, 1.0)
+	exit_box_mat.emission_enabled = true
+	exit_box_mat.emission = Color(1.0, 0.28, 0.16, 1.0)
+	exit_box_mat.emission_energy_multiplier = 4.6
+	_add_box(lamp_root, Vector3(4.90, 3.15, 7.6), Vector3(0.18, 0.36, 0.92), pole_mat)
+	var exit_glow: MeshInstance3D = _add_box(lamp_root, Vector3(4.80, 3.15, 7.6), Vector3(0.06, 0.24, 0.76), exit_box_mat)
+	exit_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var exit_light: OmniLight3D = OmniLight3D.new()
+	exit_light.name = "AlleyExitWarmFill"
+	exit_light.position = Vector3(3.85, 3.05, 7.6)
+	exit_light.light_color = Color(1.0, 0.56, 0.34, 1.0)
+	exit_light.light_energy = 4.2
+	exit_light.omni_range = 13.5
+	exit_light.omni_attenuation = 1.2
+	exit_light.shadow_enabled = false
+	lamp_root.add_child(exit_light)
 
 	# Haz cónico suave translúcido bajo la farola para simular dispersión en lluvia (jamás proyecta sombra sólida)
 	var cone_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -376,11 +401,39 @@ func _build_back_streetlight_and_horizon() -> void:
 
 	var far_warm: OmniLight3D = OmniLight3D.new()
 	far_warm.position = Vector3(3.8, 2.8, -6.8)
-	far_warm.light_color = Color(1.0, 0.68, 0.34, 1.0)
-	far_warm.light_energy = 1.65
-	far_warm.omni_range = 7.5
+	far_warm.light_color = Color(1.0, 0.72, 0.38, 1.0)
+	far_warm.light_energy = 4.2
+	far_warm.omni_range = 12.5
+	far_warm.omni_attenuation = 1.2
 	far_warm.shadow_enabled = false
 	lamp_root.add_child(far_warm)
+
+
+func _add_wall_streetlamp(parent_node: Node3D, wall_pos: Vector3, inward_sign: float, glow_col: Color, metal_mat: Material) -> void:
+	# Base mural + brazo metálico + pantalla industrial + foco brillante + cono suave de lluvia iluminada
+	_add_box(parent_node, wall_pos + Vector3(inward_sign * 0.06, 0.0, 0.0), Vector3(0.12, 0.34, 0.24), metal_mat)
+	_add_box(parent_node, wall_pos + Vector3(inward_sign * 0.62, 0.14, 0.0), Vector3(1.15, 0.07, 0.07), metal_mat)
+	var head_x: float = wall_pos.x + inward_sign * 1.15
+	var hood: MeshInstance3D = _add_cylinder(parent_node, Vector3(head_x, wall_pos.y + 0.02, wall_pos.z), 0.12, 0.30, 0.16, metal_mat)
+	hood.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var bulb_m: StandardMaterial3D = StandardMaterial3D.new()
+	bulb_m.albedo_color = Color(1.0, 0.98, 0.94, 1.0)
+	bulb_m.emission_enabled = true
+	bulb_m.emission = glow_col
+	bulb_m.emission_energy_multiplier = 7.5
+	var bulb: MeshInstance3D = _add_sphere(parent_node, Vector3(head_x, wall_pos.y - 0.10, wall_pos.z), 0.14, bulb_m)
+	bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var halo_m: StandardMaterial3D = StandardMaterial3D.new()
+	halo_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo_m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	halo_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	halo_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	halo_m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	halo_m.albedo_color = Color(glow_col.r, glow_col.g, glow_col.b, 0.075)
+	var cone: MeshInstance3D = _add_cylinder(parent_node, Vector3(head_x, wall_pos.y - 2.35, wall_pos.z), 0.20, 2.35, 4.4, halo_m)
+	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _build_urban_wet_props() -> void:
@@ -388,12 +441,12 @@ func _build_urban_wet_props() -> void:
 	props_root.name = "UrbanWetProps"
 	add_child(props_root)
 
-	var trash_can_mat: Material = _make_gritty_alley_mat(2, Color(0.09, 0.11, 0.125, 1.0), Color(0.16, 0.08, 0.045, 1.0), 1.4, 0.72, 0.65, 0.38, 0.62)
+	var trash_can_mat: Material = _make_gritty_alley_mat(2, Color(0.28, 0.32, 0.36, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.72, 0.65, 0.65, 0.38, 0.62)
 	var trash_bag_mat: StandardMaterial3D = _make_wet_mat(Color(0.03, 0.035, 0.04, 1.0), 0.16, 0.14)
-	var dumpster_mat: Material = _make_gritty_alley_mat(0, Color(0.075, 0.125, 0.095, 1.0), Color(0.18, 0.085, 0.04, 1.0), 1.1, 0.76, 0.62, 0.44, 0.58)
-	var cardboard_mat: Material = _make_gritty_alley_mat(1, Color(0.17, 0.125, 0.082, 1.0), Color(0.07, 0.05, 0.035, 1.0), 1.3, 0.65, 0.55, 0.72, 0.02)
-	var wood_pallet_mat: Material = _make_gritty_alley_mat(1, Color(0.14, 0.095, 0.06, 1.0), Color(0.06, 0.04, 0.028, 1.0), 1.2, 0.72, 0.58, 0.62, 0.04)
-	var pipe_mat: Material = _make_gritty_alley_mat(2, Color(0.10, 0.11, 0.12, 1.0), Color(0.18, 0.085, 0.045, 1.0), 1.4, 0.68, 0.60, 0.34, 0.78)
+	var dumpster_mat: Material = _make_gritty_alley_mat(0, Color(0.24, 0.38, 0.28, 1.0), Color(0.22, 0.11, 0.055, 1.0), 0.55, 0.68, 0.62, 0.44, 0.58)
+	var cardboard_mat: Material = _make_gritty_alley_mat(1, Color(0.62, 0.48, 0.34, 1.0), Color(0.18, 0.12, 0.08, 1.0), 0.78, 0.55, 0.55, 0.74, 0.02)
+	var wood_pallet_mat: Material = _make_gritty_alley_mat(1, Color(0.68, 0.56, 0.44, 1.0), Color(0.16, 0.11, 0.07, 1.0), 0.75, 0.60, 0.58, 0.64, 0.04)
+	var pipe_mat: Material = _make_gritty_alley_mat(2, Color(0.26, 0.28, 0.30, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.75, 0.64, 0.60, 0.34, 0.78)
 
 	# LADO IZQUIERDO: 2 botes de basura + bolsas negras mojadas
 	_add_cylinder(props_root, Vector3(-4.35, 0.46, 6.8), 0.32, 0.27, 0.92, trash_can_mat)
@@ -464,6 +517,16 @@ func _make_gritty_alley_mat(mode: int, base_col: Color, wear_col: Color, uv_sc: 
 	var sm: ShaderMaterial = ShaderMaterial.new()
 	sm.shader = sh
 	sm.set_shader_parameter(&"surface_mode", mode)
+	var prefix: String = "wainscot_wood" if mode == 1 else "dock_concrete"
+	var alb: Texture2D = load("res://assets/textures/pbr/%s_albedo.jpg" % prefix) as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/%s_normal.png" % prefix) as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/%s_orm.png" % prefix) as Texture2D
+	if alb != null and nrm != null and orm != null:
+		sm.set_shader_parameter(&"albedo_tex", alb)
+		sm.set_shader_parameter(&"normal_tex", nrm)
+		sm.set_shader_parameter(&"orm_tex", orm)
+		sm.set_shader_parameter(&"use_textures", true)
+		sm.set_shader_parameter(&"normal_strength", 1.35)
 	sm.set_shader_parameter(&"base_color", base_col)
 	sm.set_shader_parameter(&"wear_color", wear_col)
 	sm.set_shader_parameter(&"uv_scale", uv_sc)

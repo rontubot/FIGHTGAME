@@ -81,17 +81,17 @@ func _build_three_floor_tenement() -> void:
 	doors_root.name = "InteractiveDoors"
 	add_child(doors_root)
 
-	# Paleta icónica Daredevil S1E2 más oscura y opresiva con Parallax Occlusion y reflejos gastados
-	var floor_mat: Material = _make_hallway_parallax_mat(0, Color(0.115, 0.088, 0.064, 1.0), Color(0.062, 0.046, 0.034, 1.0), 1.05, 0.022, 0.34, 0.72)
-	var concrete_mat: Material = _make_gritty_surface_mat(3, Color(0.14, 0.135, 0.128, 1.0), Color(0.075, 0.068, 0.06, 1.0), 0.95, 0.68, 0.22, 0.72, 0.04)
-	var ceil_mat: StandardMaterial3D = _make_mat(Color(0.095, 0.088, 0.076, 1.0), 0.90, 0.0, 0.0)
-	var upper_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.22, 0.21, 0.145, 1.0), Color(0.13, 0.125, 0.088, 1.0), 0.74, 0.016, 0.84, 0.08)
-	var floor2_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.18, 0.19, 0.15, 1.0), Color(0.11, 0.12, 0.09, 1.0), 0.74, 0.016, 0.85, 0.08)
-	var lower_wainscot_mat: Material = _make_hallway_parallax_mat(2, Color(0.12, 0.092, 0.068, 1.0), Color(0.060, 0.045, 0.034, 1.0), 1.0, 0.026, 0.54, 0.36)
-	var room_wall_mat: StandardMaterial3D = _make_mat(Color(0.13, 0.125, 0.105, 1.0), 0.88, 0.0, 0.0)
+	# Paleta icónica Daredevil S1E2 con texturas fotorealistas PBR 1024x1024, Parallax Occlusion y normales triplanares
+	var floor_mat: Material = _make_hallway_parallax_mat(0, Color(0.76, 0.70, 0.62, 1.0), Color(0.52, 0.46, 0.40, 1.0), 0.58, 0.022, 0.44, 0.62)
+	var concrete_mat: Material = _make_gritty_surface_mat(3, Color(0.68, 0.66, 0.63, 1.0), Color(0.24, 0.22, 0.19, 1.0), 0.34, 0.55, 0.20, 0.74, 0.04)
+	var ceil_mat: Material = _make_hallway_parallax_mat(1, Color(0.42, 0.40, 0.34, 1.0), Color(0.28, 0.26, 0.22, 1.0), 0.42, 0.010, 0.90, 0.05)
+	var upper_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.78, 0.74, 0.62, 1.0), Color(0.52, 0.49, 0.40, 1.0), 0.42, 0.018, 0.84, 0.08)
+	var floor2_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.64, 0.72, 0.64, 1.0), Color(0.44, 0.50, 0.44, 1.0), 0.42, 0.018, 0.85, 0.08)
+	var lower_wainscot_mat: Material = _make_hallway_parallax_mat(2, Color(0.76, 0.68, 0.60, 1.0), Color(0.48, 0.42, 0.36, 1.0), 0.66, 0.024, 0.54, 0.34)
+	var room_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.52, 0.50, 0.44, 1.0), Color(0.36, 0.34, 0.30, 1.0), 0.42, 0.010, 0.88, 0.05)
 	var brick_boss_mat: Material = _make_attic_brick_mat()
-	var pillar_mat: Material = _make_gritty_surface_mat(3, Color(0.17, 0.16, 0.14, 1.0), Color(0.09, 0.08, 0.07, 1.0), 1.1, 0.74, 0.18, 0.78, 0.06)
-	var rail_mat: Material = _make_gritty_surface_mat(2, Color(0.12, 0.13, 0.135, 1.0), Color(0.18, 0.09, 0.05, 1.0), 1.2, 0.60, 0.20, 0.44, 0.82)
+	var pillar_mat: Material = _make_gritty_surface_mat(3, Color(0.72, 0.69, 0.64, 1.0), Color(0.28, 0.25, 0.22, 1.0), 0.42, 0.62, 0.16, 0.78, 0.05)
+	var rail_mat: Material = _make_gritty_surface_mat(2, Color(0.28, 0.30, 0.32, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.65, 0.58, 0.22, 0.44, 0.82)
 
 	# =========================================================================
 	# PISO 1 (y = 0.0, z = +11.0 .. -17.0): Pasillo clásico Daredevil
@@ -574,10 +574,10 @@ func _build_building_props_and_radiators() -> void:
 	props_root.name = "HallwayDetailProps"
 	add_child(props_root)
 
-	var iron_mat: Material = _make_gritty_surface_mat(2, Color(0.13, 0.14, 0.13, 1.0), Color(0.20, 0.095, 0.05, 1.0), 1.4, 0.72, 0.22, 0.48, 0.76)
-	var brass_mat: StandardMaterial3D = _make_mat(Color(0.48, 0.36, 0.16, 1.0), 0.36, 0.85, 0.0)
-	var wood_crate_mat: Material = _make_gritty_surface_mat(1, Color(0.19, 0.135, 0.088, 1.0), Color(0.08, 0.055, 0.035, 1.0), 1.15, 0.66, 0.14, 0.82, 0.04)
-	var frame_iron_mat: Material = _make_gritty_surface_mat(2, Color(0.09, 0.095, 0.10, 1.0), Color(0.16, 0.08, 0.045, 1.0), 1.4, 0.65, 0.18, 0.54, 0.78)
+	var iron_mat: Material = _make_gritty_surface_mat(2, Color(0.32, 0.34, 0.32, 1.0), Color(0.24, 0.12, 0.06, 1.0), 0.72, 0.65, 0.22, 0.48, 0.76)
+	var brass_mat: StandardMaterial3D = _make_mat(Color(0.56, 0.42, 0.20, 1.0), 0.36, 0.85, 0.0)
+	var wood_crate_mat: Material = _make_gritty_surface_mat(1, Color(0.76, 0.66, 0.56, 1.0), Color(0.18, 0.12, 0.08, 1.0), 0.68, 0.56, 0.14, 0.78, 0.04)
+	var frame_iron_mat: Material = _make_gritty_surface_mat(2, Color(0.24, 0.26, 0.28, 1.0), Color(0.20, 0.10, 0.055, 1.0), 0.72, 0.62, 0.18, 0.54, 0.78)
 	var y2: float = FLOOR_STEP_Y
 	var y3: float = FLOOR_STEP_Y * 2.0
 
@@ -940,6 +940,16 @@ func _make_hallway_parallax_mat(
 	var sm: ShaderMaterial = ShaderMaterial.new()
 	sm.shader = sh
 	sm.set_shader_parameter(&"surface_mode", mode)
+	var prefix: String = "hallway_wood" if mode == 0 else ("wainscot_wood" if mode == 2 else "tenement_plaster")
+	var alb: Texture2D = load("res://assets/textures/pbr/%s_albedo.jpg" % prefix) as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/%s_normal.png" % prefix) as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/%s_orm.png" % prefix) as Texture2D
+	if alb != null and nrm != null and orm != null:
+		sm.set_shader_parameter(&"albedo_tex", alb)
+		sm.set_shader_parameter(&"normal_tex", nrm)
+		sm.set_shader_parameter(&"orm_tex", orm)
+		sm.set_shader_parameter(&"use_textures", true)
+		sm.set_shader_parameter(&"normal_strength", 1.38 if mode != 1 else 1.25)
 	sm.set_shader_parameter(&"base_color_a", col_a)
 	sm.set_shader_parameter(&"base_color_b", col_b)
 	sm.set_shader_parameter(&"uv_scale", uv_sc)
@@ -955,12 +965,19 @@ func _make_attic_brick_mat() -> Material:
 		return _make_mat(Color(0.24, 0.14, 0.12, 1.0), 0.85, 0.04, 0.03)
 	var sm: ShaderMaterial = ShaderMaterial.new()
 	sm.shader = sh
-	sm.set_shader_parameter(&"brick_color_a", Color(0.25, 0.145, 0.12, 1.0))
-	sm.set_shader_parameter(&"brick_color_b", Color(0.16, 0.095, 0.082, 1.0))
-	sm.set_shader_parameter(&"mortar_color", Color(0.08, 0.075, 0.07, 1.0))
-	sm.set_shader_parameter(&"brick_scale", Vector2(2.6, 5.2))
-	sm.set_shader_parameter(&"wetness", 0.16)
-	sm.set_shader_parameter(&"parallax_depth", 0.022 if not _is_low_perf else 0.012)
+	var alb: Texture2D = load("res://assets/textures/pbr/brick_albedo.jpg") as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/brick_normal.png") as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/brick_orm.png") as Texture2D
+	if alb != null and nrm != null and orm != null:
+		sm.set_shader_parameter(&"albedo_tex", alb)
+		sm.set_shader_parameter(&"normal_tex", nrm)
+		sm.set_shader_parameter(&"orm_tex", orm)
+		sm.set_shader_parameter(&"use_textures", true)
+		sm.set_shader_parameter(&"texture_scale", 0.72)
+		sm.set_shader_parameter(&"normal_strength", 1.45)
+	sm.set_shader_parameter(&"wall_tint", Color(0.84, 0.74, 0.68, 1.0))
+	sm.set_shader_parameter(&"wetness", 0.18)
+	sm.set_shader_parameter(&"parallax_depth", 0.024 if not _is_low_perf else 0.012)
 	return sm
 
 
@@ -980,6 +997,16 @@ func _make_gritty_surface_mat(
 	var sm: ShaderMaterial = ShaderMaterial.new()
 	sm.shader = sh
 	sm.set_shader_parameter(&"surface_mode", mode)
+	var prefix: String = "wainscot_wood" if mode == 1 else "dock_concrete"
+	var alb: Texture2D = load("res://assets/textures/pbr/%s_albedo.jpg" % prefix) as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/%s_normal.png" % prefix) as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/%s_orm.png" % prefix) as Texture2D
+	if alb != null and nrm != null and orm != null:
+		sm.set_shader_parameter(&"albedo_tex", alb)
+		sm.set_shader_parameter(&"normal_tex", nrm)
+		sm.set_shader_parameter(&"orm_tex", orm)
+		sm.set_shader_parameter(&"use_textures", true)
+		sm.set_shader_parameter(&"normal_strength", 1.35)
 	sm.set_shader_parameter(&"base_color", base_col)
 	sm.set_shader_parameter(&"wear_color", wear_col)
 	sm.set_shader_parameter(&"uv_scale", uv_sc)

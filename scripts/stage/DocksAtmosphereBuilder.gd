@@ -95,17 +95,17 @@ func _build_ocean_and_pier_architecture() -> void:
 	doors_root.name = "InteractiveDoors"
 	add_child(doors_root)
 
-	# Materiales húmedos oscuros y peligrosos de puerto nocturno: océano animado, acero corrugado oxidado y cajas gastadas
+	# Materiales fotorealistas PBR 1024x1024 de puerto nocturno: océano animado, asfalto mojado, hormigón de muelle y acero oxidado
 	var water_mat: Material = _make_dark_ocean_mat()
-	var asphalt_mat: Material = _make_wet_asphalt_shader_mat(Color(0.065, 0.072, 0.084, 1.0), Color(0.018, 0.024, 0.034, 1.0), 0.58, 0.42)
-	var pier_concrete_mat: Material = _make_wet_asphalt_shader_mat(Color(0.105, 0.112, 0.122, 1.0), Color(0.032, 0.038, 0.048, 1.0), 0.46, 0.36)
-	var wood_crate_mat: Material = _make_gritty_dock_mat(1, Color(0.20, 0.14, 0.088, 1.0), Color(0.08, 0.055, 0.035, 1.0), 1.15, 0.72, 0.42, 0.76, 0.04)
-	var steel_dark_mat: Material = _make_gritty_dock_mat(2, Color(0.09, 0.105, 0.12, 1.0), Color(0.17, 0.085, 0.045, 1.0), 1.2, 0.70, 0.55, 0.42, 0.78)
-	var cont_red: Material = _make_gritty_dock_mat(0, Color(0.26, 0.075, 0.068, 1.0), Color(0.16, 0.075, 0.038, 1.0), 0.92, 0.74, 0.56, 0.54, 0.52)
-	var cont_blue: Material = _make_gritty_dock_mat(0, Color(0.07, 0.135, 0.23, 1.0), Color(0.15, 0.078, 0.04, 1.0), 0.92, 0.72, 0.56, 0.52, 0.52)
-	var cont_green: Material = _make_gritty_dock_mat(0, Color(0.08, 0.165, 0.11, 1.0), Color(0.16, 0.08, 0.04, 1.0), 0.92, 0.74, 0.54, 0.56, 0.48)
-	var cont_rust: Material = _make_gritty_dock_mat(0, Color(0.18, 0.115, 0.075, 1.0), Color(0.12, 0.055, 0.03, 1.0), 0.92, 0.84, 0.52, 0.66, 0.44)
-	var shed_mat: Material = _make_gritty_dock_mat(0, Color(0.12, 0.135, 0.15, 1.0), Color(0.15, 0.08, 0.045, 1.0), 1.05, 0.70, 0.52, 0.58, 0.48)
+	var asphalt_mat: Material = _make_wet_asphalt_shader_mat(Color(0.70, 0.74, 0.80, 1.0), Color(0.24, 0.28, 0.35, 1.0), 0.50, 0.44, "asphalt", 0.38)
+	var pier_concrete_mat: Material = _make_wet_asphalt_shader_mat(Color(0.76, 0.78, 0.82, 1.0), Color(0.28, 0.32, 0.38, 1.0), 0.42, 0.38, "dock_concrete", 0.34)
+	var wood_crate_mat: Material = _make_gritty_dock_mat(1, Color(0.76, 0.64, 0.50, 1.0), Color(0.20, 0.14, 0.09, 1.0), 0.68, 0.58, 0.42, 0.74, 0.04)
+	var steel_dark_mat: Material = _make_gritty_dock_mat(2, Color(0.28, 0.32, 0.36, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.55, 0.62, 0.55, 0.42, 0.78)
+	var cont_red: Material = _make_gritty_dock_mat(0, Color(0.68, 0.20, 0.18, 1.0), Color(0.24, 0.11, 0.055, 1.0), 0.42, 0.66, 0.56, 0.54, 0.52)
+	var cont_blue: Material = _make_gritty_dock_mat(0, Color(0.18, 0.36, 0.58, 1.0), Color(0.22, 0.11, 0.055, 1.0), 0.42, 0.64, 0.56, 0.52, 0.52)
+	var cont_green: Material = _make_gritty_dock_mat(0, Color(0.20, 0.42, 0.28, 1.0), Color(0.24, 0.12, 0.06, 1.0), 0.42, 0.66, 0.54, 0.56, 0.48)
+	var cont_rust: Material = _make_gritty_dock_mat(0, Color(0.46, 0.28, 0.18, 1.0), Color(0.20, 0.09, 0.045, 1.0), 0.42, 0.76, 0.52, 0.66, 0.44)
+	var shed_mat: Material = _make_gritty_dock_mat(0, Color(0.32, 0.36, 0.40, 1.0), Color(0.20, 0.11, 0.06, 1.0), 0.48, 0.64, 0.52, 0.58, 0.48)
 
 	# 1. Océano nocturno reflectante bajo todo el puerto y el barco
 	var water_mi: MeshInstance3D = MeshInstance3D.new()
@@ -874,16 +874,26 @@ func _make_mat(col: Color, rough: float, met: float, clearcoat_val: float) -> St
 	return m
 
 
-func _make_wet_asphalt_shader_mat(dry_col: Color, wet_col: Color, puddles: float, ripples: float) -> Material:
+func _make_wet_asphalt_shader_mat(dry_col: Color, wet_col: Color, puddles: float, ripples: float, tex_prefix: String = "asphalt", tex_scale: float = 0.38) -> Material:
 	var sh: Shader = load("res://shaders/wet_asphalt_puddles.gdshader") as Shader
 	if sh == null:
 		return _make_mat(dry_col, 0.28, 0.06, 0.55)
 	var sm: ShaderMaterial = ShaderMaterial.new()
 	sm.shader = sh
+	var alb: Texture2D = load("res://assets/textures/pbr/%s_albedo.jpg" % tex_prefix) as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/%s_normal.png" % tex_prefix) as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/%s_orm.png" % tex_prefix) as Texture2D
+	if alb != null and nrm != null and orm != null:
+		sm.set_shader_parameter(&"albedo_tex", alb)
+		sm.set_shader_parameter(&"normal_tex", nrm)
+		sm.set_shader_parameter(&"orm_tex", orm)
+		sm.set_shader_parameter(&"use_textures", true)
+		sm.set_shader_parameter(&"texture_scale", tex_scale)
+		sm.set_shader_parameter(&"normal_strength", 1.45)
 	sm.set_shader_parameter(&"asphalt_dry_color", dry_col)
 	sm.set_shader_parameter(&"asphalt_wet_color", wet_col)
 	sm.set_shader_parameter(&"puddle_coverage", puddles)
-	sm.set_shader_parameter(&"puddle_sharpness", 6.8)
+	sm.set_shader_parameter(&"puddle_sharpness", 6.2)
 	sm.set_shader_parameter(&"rain_ripple_strength", ripples)
 	sm.set_shader_parameter(&"rain_speed", 2.75)
 	sm.set_shader_parameter(&"parallax_depth", 0.022 if not _is_low_perf else 0.012)
@@ -897,6 +907,16 @@ func _make_gritty_dock_mat(mode: int, base_col: Color, wear_col: Color, uv_sc: f
 	var sm: ShaderMaterial = ShaderMaterial.new()
 	sm.shader = sh
 	sm.set_shader_parameter(&"surface_mode", mode)
+	var prefix: String = "wainscot_wood" if mode == 1 else "dock_concrete"
+	var alb: Texture2D = load("res://assets/textures/pbr/%s_albedo.jpg" % prefix) as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/%s_normal.png" % prefix) as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/%s_orm.png" % prefix) as Texture2D
+	if alb != null and nrm != null and orm != null:
+		sm.set_shader_parameter(&"albedo_tex", alb)
+		sm.set_shader_parameter(&"normal_tex", nrm)
+		sm.set_shader_parameter(&"orm_tex", orm)
+		sm.set_shader_parameter(&"use_textures", true)
+		sm.set_shader_parameter(&"normal_strength", 1.35)
 	sm.set_shader_parameter(&"base_color", base_col)
 	sm.set_shader_parameter(&"wear_color", wear_col)
 	sm.set_shader_parameter(&"uv_scale", uv_sc)
