@@ -3289,7 +3289,13 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 		if not is_stationary_ko:
 			# Acercamiento real a distancia física realista sin solaparse ni atravesar el cuerpo del rival
 			var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
-			var desired_dist: float = 1.18 if is_wep else 0.96
+			var target_c: CombatComponent = _get_combat_component(soft_lock_target)
+			var target_stunned: bool = target_c != null and target_c.current_state in [
+				CombatEnums.CombatState.STUNNED,
+				CombatEnums.CombatState.STRUCTURE_BROKEN,
+				CombatEnums.CombatState.WALL_SLAMMED,
+			]
+			var desired_dist: float = (1.08 if target_stunned else 1.18) if is_wep else (0.84 if target_stunned else 0.94)
 			if prepared_attack.has_meta(&"ground_strike_lunge_dist"):
 				desired_dist = float(prepared_attack.get_meta(&"ground_strike_lunge_dist", desired_dist))
 			_perform_magnetic_lunge(soft_lock_target, desired_dist, minf(0.18, prepared_attack.startup_time))
@@ -3457,13 +3463,20 @@ func _poll_physical_strike_contact() -> void:
 			y_bias = -0.26
 		elif active_attack.attack_height == CombatEnums.AttackHeight.HIGH:
 			y_bias = 0.06
-	var tip_len: float = 0.48 if is_wep else (0.24 if (is_low_ground or is_low_kick) else 0.16)
+	var tip_len: float = 0.48 if is_wep else (0.24 if (is_low_ground or is_low_kick) else 0.17)
 	var strike_dir_3d: Vector3 = fwd
 	var on_elevation_diff: bool = false
+	var target_is_stunned: bool = false
 	if soft_lock_target != null and is_instance_valid(soft_lock_target) and not is_low_ground:
+		var sl_c: CombatComponent = _get_combat_component(soft_lock_target)
+		target_is_stunned = sl_c != null and sl_c.current_state in [
+			CombatEnums.CombatState.STUNNED,
+			CombatEnums.CombatState.STRUCTURE_BROKEN,
+			CombatEnums.CombatState.WALL_SLAMMED,
+		]
 		var dy_elev: float = soft_lock_target.global_position.y - owner_body.global_position.y
-		if absf(dy_elev) > 0.14 or absf(_active_strike_aim_pitch_deg) > 8.0:
-			on_elevation_diff = true
+		if absf(dy_elev) > 0.14 or absf(_active_strike_aim_pitch_deg) > 8.0 or target_is_stunned:
+			on_elevation_diff = absf(dy_elev) > 0.14 or absf(_active_strike_aim_pitch_deg) > 8.0
 			var live_zone_pos: Vector3 = _compute_target_aim_zone_pos(soft_lock_target, active_attack.attack_height)
 			_active_strike_aim_world_pos = live_zone_pos
 			var to_zone: Vector3 = live_zone_pos - raw_socket_pos
@@ -3472,6 +3485,9 @@ func _poll_physical_strike_contact() -> void:
 	elif absf(_active_strike_aim_pitch_deg) > 6.0:
 		var p_rad: float = deg_to_rad(_active_strike_aim_pitch_deg)
 		strike_dir_3d = (fwd * cos(p_rad) + Vector3(0.0, sin(p_rad), 0.0)).normalized()
+
+	if target_is_stunned and not is_wep and not is_low_ground:
+		tip_len = maxf(tip_len, 0.22)
 
 	var tip_offset: Vector3 = strike_dir_3d * tip_len + Vector3(0.0, y_bias, 0.0)
 	var cur_pos: Vector3 = raw_socket_pos + tip_offset
@@ -3487,7 +3503,7 @@ func _poll_physical_strike_contact() -> void:
 
 	if _strike_query_sphere == null:
 		_strike_query_sphere = SphereShape3D.new()
-	_strike_query_sphere.radius = 0.26 if (is_wep or is_low_ground) else (0.225 if on_elevation_diff else 0.175)
+	_strike_query_sphere.radius = 0.26 if (is_wep or is_low_ground) else (0.23 if (on_elevation_diff or target_is_stunned) else 0.185)
 
 	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
 	var q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
@@ -3809,26 +3825,35 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 		return
 
 	# Distancia física mínima garantizada (> 2 radios de cápsula = 0.76m) para jamás atravesar al rival ni al golpear por abajo
-	var safe_dist: float = maxf(desired_distance, 0.90)
+	var target_c: CombatComponent = _get_combat_component(target)
+	var target_is_kd: bool = target_c != null and target_c.current_state == CombatEnums.CombatState.KNOCKED_DOWN
+	var target_is_stunned: bool = target_c != null and target_c.current_state in [
+		CombatEnums.CombatState.STUNNED,
+		CombatEnums.CombatState.STRUCTURE_BROKEN,
+		CombatEnums.CombatState.WALL_SLAMMED,
+	]
+	var min_safe: float = 0.90 if target_is_kd else (0.80 if target_is_stunned else 0.84)
+	var safe_dist: float = maxf(desired_distance, min_safe)
 	var dir: Vector3 = offset / current_dist
 	var dest: Vector3 = owner_body.global_position
 
-	if current_dist < safe_dist - 0.06:
+	if current_dist < safe_dist - 0.08 and not target_is_stunned:
 		# Si ya está pegado de más al rival: micro-reacomodo suave hacia atrás a la distancia realista de golpeo
-		var back_step: float = minf(safe_dist - current_dist, 0.34)
+		var back_step: float = minf(safe_dist - current_dist, 0.26)
 		dest = owner_body.global_position - dir * back_step
 	elif current_dist > safe_dist:
 		var leg_lunge_scale: float = lerpf(0.62, 1.0, clampf(get_body_part_ratio(CombatEnums.BodyPart.LEGS) / 0.75, 0.0, 1.0))
 		var stam_lunge_scale: float = lerpf(1.0, 0.52, get_stamina_fatigue_factor())
-		var raw_step: float = minf(current_dist - safe_dist, magnetic_lunge_speed * stam_lunge_scale * maxf(0.08, duration))
-		var move_dist: float = minf(raw_step, max_lunge_step * leg_lunge_scale * stam_lunge_scale)
+		var stun_reach_bonus: float = 1.28 if target_is_stunned else 1.0
+		var raw_step: float = minf(current_dist - safe_dist, magnetic_lunge_speed * stam_lunge_scale * stun_reach_bonus * maxf(0.09, duration))
+		var move_dist: float = minf(raw_step, max_lunge_step * stun_reach_bonus * leg_lunge_scale * stam_lunge_scale)
 		if move_dist < 0.04:
 			return
 		dest = owner_body.global_position + dir * move_dist
 	else:
 		return
 
-	# Garantizar separación mínima (>= 0.88m) contra TODOS los luchadores vivos cercanos (no traspasar a terceros ni caídos)
+	# Garantizar separación mínima (>= 0.80m frente al objetivo aturdido, >= 0.88m con terceros) sin traspasar cuerpos
 	var tree: SceneTree = get_tree()
 	if tree != null:
 		for grp: StringName in [&"enemies", &"player"]:
@@ -3844,7 +3869,7 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 				var sep: Vector3 = dest - other_pos
 				sep.y = 0.0
 				var sep_len: float = sep.length()
-				var min_keep: float = 0.90 if (other_c != null and other_c.current_state == CombatEnums.CombatState.KNOCKED_DOWN) else 0.88
+				var min_keep: float = 0.90 if (other_c != null and other_c.current_state == CombatEnums.CombatState.KNOCKED_DOWN) else (0.80 if (node == target and target_is_stunned) else 0.86)
 				if sep_len < min_keep:
 					var push_dir: Vector3 = (sep / sep_len) if sep_len > 0.001 else -dir
 					dest = Vector3(other_pos.x + push_dir.x * min_keep, owner_body.global_position.y, other_pos.z + push_dir.z * min_keep)

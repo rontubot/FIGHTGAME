@@ -537,10 +537,11 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		update_locomotion_animation(velocity)
 	elif combat_component.can_stagger_move():
-		# Paso tambaleante realista hacia atrás tras recibir golpe fuerte
+		# Breve tambaleo en el sitio sin alejarse corriendo fuera del alcance de combos del jugador
+		var retreat_spd: float = 0.34 if (dist_to_player < 1.05 and combat_component.current_state == CombatEnums.CombatState.STUNNED) else 0.0
 		var retreat_dir: Vector3 = -dir_to_player
-		velocity.x = move_toward(velocity.x, retreat_dir.x * 1.15, 10.0 * delta)
-		velocity.z = move_toward(velocity.z, retreat_dir.z * 1.15, 10.0 * delta)
+		velocity.x = move_toward(velocity.x, retreat_dir.x * retreat_spd, 14.0 * delta)
+		velocity.z = move_toward(velocity.z, retreat_dir.z * retreat_spd, 14.0 * delta)
 		move_and_slide()
 		update_locomotion_animation(velocity)
 	else:

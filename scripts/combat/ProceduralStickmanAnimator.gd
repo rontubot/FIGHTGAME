@@ -4756,20 +4756,21 @@ func _pose_structure_broken() -> Dictionary:
 			p["hip_r"] = Vector3(42.0, -8.0, 10.0)
 			p["knee_r"] = Vector3(-68.0, 0.0, 0.0)
 		_:
-			p["pelvis_pos"] = Vector3(sin(_time * 3.8) * 0.05, 0.78, 0.14)
-			p["pelvis"] = Vector3(0.0, sway * 0.5, sway * 0.4)
-			p["waist"] = Vector3(12.0, 0.0, sway * 0.5)
-			p["chest"] = Vector3(14.0, 0.0, sway * 0.6)
-			p["neck"] = Vector3(10.0, sway * 0.5, 0.0)
-			p["head"] = Vector3(12.0, sway, 0.0)
-			p["shoulder_l"] = Vector3(32.0, -12.0, -22.0)
-			p["elbow_l"] = Vector3(58.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(32.0, 12.0, 22.0)
-			p["elbow_r"] = Vector3(58.0, 0.0, 0.0)
-			p["hip_l"] = Vector3(34.0, 8.0, -10.0)
-			p["knee_l"] = Vector3(-56.0, 0.0, 0.0)
-			p["hip_r"] = Vector3(14.0, -8.0, 10.0)
-			p["knee_r"] = Vector3(-52.0, 0.0, 0.0)
+			# Tambaleo crítico realista ("rocked"): rodillas flojas, hombros caídos y cabeza colgando expuesta (sin doblarse hacia atrás fuera de alcance)
+			p["pelvis_pos"] = Vector3(sin(_time * 3.8) * 0.04, 0.77, 0.03)
+			p["pelvis"] = Vector3(-4.0, sway * 0.45, sway * 0.35)
+			p["waist"] = Vector3(-6.0, 0.0, sway * 0.45)
+			p["chest"] = Vector3(-8.0, 0.0, sway * 0.55)
+			p["neck"] = Vector3(6.0, sway * 0.45, 0.0)
+			p["head"] = Vector3(8.0, sway * 0.85, 0.0)
+			p["shoulder_l"] = Vector3(26.0, -8.0, -18.0)
+			p["elbow_l"] = Vector3(54.0, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(26.0, 8.0, 18.0)
+			p["elbow_r"] = Vector3(54.0, 0.0, 0.0)
+			p["hip_l"] = Vector3(38.0, 8.0, -10.0)
+			p["knee_l"] = Vector3(-60.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(24.0, -8.0, 10.0)
+			p["knee_r"] = Vector3(-54.0, 0.0, 0.0)
 	return p
 
 
@@ -4830,17 +4831,19 @@ func _pose_hit_stun_grounded(move_ratio: float = 0.0) -> Dictionary:
 			p["elbow_r"] = Vector3(106.0, 0.0, 0.0)
 			_apply_true_directional_legs(p, step_recovery, 40.0, 24.0, -62.0, -56.0, 13.0, 16.0, 12.0)
 		_:
-			# Golpe frontal al rostro/mentón: latigazo seco de cabeza atrás y peso sobre los talones
-			p["pelvis_pos"] = Vector3(lat * 0.06 * severity, 0.85 - knee_buckle * torso_wave, 0.11 * severity * torso_wave)
-			p["waist"] = Vector3(15.0 * severity * torso_wave, -lat * 10.0 * severity, -lat * 6.0 * severity)
-			p["chest"] = Vector3(18.0 * severity * torso_wave, -lat * 14.0 * severity, -lat * 8.0 * severity)
-			p["neck"] = Vector3(18.0 * severity * head_snap * head_mult, -lat * 14.0 * severity * head_snap, 0.0)
-			p["head"] = Vector3(24.0 * severity * head_snap * head_mult, -lat * 18.0 * severity * head_snap, 0.0)
-			p["shoulder_l"] = Vector3(52.0, -16.0, 16.0)
-			p["elbow_l"] = Vector3(108.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(52.0, 16.0, -16.0)
-			p["elbow_r"] = Vector3(108.0, 0.0, 0.0)
-			_apply_true_directional_legs(p, step_recovery, 30.0, -14.0, -48.0, -48.0, 15.0, 19.0, 12.0)
+			# Golpe frontal al rostro/mentón: latigazo seco de cabeza atrás y peso hundido, manteniendo el torso dentro de alcance de combo
+			var back_z: float = minf(0.055, 0.045 * severity) * torso_wave
+			var spine_tilt: float = minf(9.0, 7.5 * severity) * torso_wave
+			p["pelvis_pos"] = Vector3(lat * 0.045 * severity, 0.84 - knee_buckle * torso_wave, back_z)
+			p["waist"] = Vector3(spine_tilt * 0.85, -lat * 9.0 * severity, -lat * 5.0 * severity)
+			p["chest"] = Vector3(spine_tilt * 1.10, -lat * 12.0 * severity, -lat * 7.0 * severity)
+			p["neck"] = Vector3(minf(18.0, 14.0 * severity * head_mult) * head_snap, -lat * 13.0 * severity * head_snap, 0.0)
+			p["head"] = Vector3(minf(24.0, 18.0 * severity * head_mult) * head_snap, -lat * 16.0 * severity * head_snap, 0.0)
+			p["shoulder_l"] = Vector3(48.0, -12.0, -12.0)
+			p["elbow_l"] = Vector3(102.0, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(48.0, 12.0, 12.0)
+			p["elbow_r"] = Vector3(102.0, 0.0, 0.0)
+			_apply_true_directional_legs(p, step_recovery, 30.0, -10.0, -48.0, -44.0, 14.0, 18.0, 12.0)
 
 	# REFLEJO EUPHORIA WALL-CATCH: si pierde el equilibrio cerca de un muro, extiende el brazo cercano para apoyarse
 	if _env_wall_l > 0.34:
@@ -4859,11 +4862,11 @@ func _pose_hit_stun_grounded(move_ratio: float = 0.0) -> Dictionary:
 
 func _pose_wall_slammed() -> Dictionary:
 	var p: Dictionary = _pose_real_boxer_stance(0.0)
-	p["pelvis_pos"] = Vector3(0.0, 0.74, 0.08)
-	p["waist"] = Vector3(14.0, 0.0, 0.0)
-	p["chest"] = Vector3(18.0, 0.0, 0.0)
-	p["neck"] = Vector3(-18.0, 0.0, 0.0)
-	p["head"] = Vector3(-22.0, 0.0, 0.0)
+	p["pelvis_pos"] = Vector3(0.0, 0.76, 0.03)
+	p["waist"] = Vector3(7.0, 0.0, 0.0)
+	p["chest"] = Vector3(9.0, 0.0, 0.0)
+	p["neck"] = Vector3(-14.0, 0.0, 0.0)
+	p["head"] = Vector3(-18.0, 0.0, 0.0)
 	p["shoulder_l"] = Vector3(20.0, -24.0, -56.0)
 	p["elbow_l"] = Vector3(24.0, 0.0, 0.0)
 	p["shoulder_r"] = Vector3(20.0, 24.0, 56.0)
