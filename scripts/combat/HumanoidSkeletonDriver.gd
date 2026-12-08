@@ -47,6 +47,24 @@ var _ragdoll_nudge_cooldown: float = 0.0
 ## Sombra de contacto suave bajo pies / cuerpo ragdoll (elimina sensación de flotación en todos los Stages y en WebGL2)
 var _contact_shadow_mesh: MeshInstance3D = null
 var _contact_shadow_mat: ShaderMaterial = null
+## Sistema procedural de sangre, cortes y moretones anclados a huesos reales (`character_wound_overlay.gdshader`)
+var _wound_target_surfaces: Array[Dictionary] = []
+var _wound_overlay_mat: ShaderMaterial = null
+var _wound_overlay_attached: bool = false
+var _wound_marks: Array[Dictionary] = []
+var _wound_mark_cursor: int = 0
+var _wound_zone_head: float = 0.0
+var _wound_zone_torso: float = 0.0
+var _wound_zone_larm: float = 0.0
+var _wound_zone_rarm: float = 0.0
+var _wound_knuckle_l: float = 0.0
+var _wound_knuckle_r: float = 0.0
+var _wound_bone_head: int = -1
+var _wound_bone_torso: int = -1
+var _wound_bone_larm: int = -1
+var _wound_bone_rarm: int = -1
+var _wound_bone_lhand: int = -1
+var _wound_bone_rhand: int = -1
 
 ## Mapeo jerárquico padre -> hijo: cada entrada enlaza un hueso del Skeleton3D con un joint del rig procedural
 var _bone_links: Array[Dictionary] = []
@@ -567,6 +585,7 @@ func _process(delta: float) -> void:
 		if not _ragdoll_frozen:
 			_sync_ragdoll_to_skeleton()
 			_update_contact_shadow()
+			_update_wound_overlay_uniforms()
 		return
 
 	# Respaldo de seguridad: si el luchador murió sin activar ragdoll aún, activarlo de inmediato
@@ -689,6 +708,8 @@ func _process(delta: float) -> void:
 	# 4. Solver de contacto exacto pies-suelo: mantiene el pie de apoyo plantado al milímetro en el asfalto
 	_apply_exact_foot_grounding(dt, base_hips_pose_pos)
 	_update_contact_shadow()
+	if _wound_overlay_attached:
+		_update_wound_overlay_uniforms()
 
 
 func _compute_local_basis_to_visual(node: Node3D) -> Basis:
@@ -1422,6 +1443,9 @@ func _configure_character_meshes_and_materials(root_node: Node) -> void:
 					var cached_mat: StandardMaterial3D = mat_cache.get(cache_key, null) as StandardMaterial3D
 					if cached_mat != null:
 						mi.set_surface_override_material(surf_i, cached_mat)
+						var c_name_low: String = cached_mat.resource_name.to_lower()
+						if not is_hair and not is_eyelash and not c_name_low.contains("hair") and not c_name_low.contains("lash"):
+							_wound_target_surfaces.append({"mesh": mi, "surf": surf_i})
 						continue
 
 					var dup: StandardMaterial3D = (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
@@ -1464,6 +1488,8 @@ func _configure_character_meshes_and_materials(root_node: Node) -> void:
 					if SettingsManager != null:
 						SettingsManager.runtime_material_cache[cache_key] = dup
 					mi.set_surface_override_material(surf_i, dup)
+					if not surf_is_hair and not surf_is_lash:
+						_wound_target_surfaces.append({"mesh": mi, "surf": surf_i})
 	for child: Node in root_node.get_children():
 		_configure_character_meshes_and_materials(child)
 
@@ -1538,3 +1564,165 @@ func _update_contact_shadow() -> void:
 	_contact_shadow_mesh.rotation = Vector3.ZERO
 	_contact_shadow_mesh.scale = Vector3(scale_spread, 1.0, scale_spread)
 	_contact_shadow_mat.set_shader_parameter(&"opacity", 0.52 * height_fade)
+
+
+## Registra un impacto limpio (moretón, raspadura y corte sangrante) anclado exactamente al hueso real impactado.
+func record_wound_impact(part: CombatEnums.BodyPart, world_impact_pos: Vector3, severity: float = 0.65) -> void:
+	if skeleton == null or _wound_target_surfaces.is_empty():
+		return
+	_ensure_wound_overlay_attached()
+	if _wound_overlay_mat == null:
+		return
+
+	var sev: float = clampf(severity, 0.28, 1.0)
+	var bone_suffix: String = "Spine2"
+	match part:
+		CombatEnums.BodyPart.HEAD:
+			bone_suffix = "Head"
+			_wound_zone_head = clampf(_wound_zone_head + sev * 0.42, 0.0, 1.0)
+		CombatEnums.BodyPart.LEFT_ARM:
+			bone_suffix = "LeftForeArm"
+			_wound_zone_larm = clampf(_wound_zone_larm + sev * 0.40, 0.0, 1.0)
+		CombatEnums.BodyPart.RIGHT_ARM:
+			bone_suffix = "RightForeArm"
+			_wound_zone_rarm = clampf(_wound_zone_rarm + sev * 0.40, 0.0, 1.0)
+		CombatEnums.BodyPart.LEGS:
+			bone_suffix = "LeftUpLeg" if randf() < 0.5 else "RightUpLeg"
+		_:
+			bone_suffix = "Spine2"
+			_wound_zone_torso = clampf(_wound_zone_torso + sev * 0.36, 0.0, 1.0)
+
+	var bi: int = _find_bone_by_suffix(bone_suffix)
+	if bi < 0:
+		bi = _find_bone_by_suffix("Spine2")
+	if bi < 0:
+		return
+
+	var bone_world_xf: Transform3D = skeleton.global_transform * skeleton.get_bone_global_pose(bi)
+	var bone_center: Vector3 = bone_world_xf.origin
+	var use_pos: Vector3 = world_impact_pos
+	if use_pos.length_squared() < 0.001 or use_pos.distance_to(bone_center) > 0.32:
+		var dir_off: Vector3 = (world_impact_pos - bone_center) if world_impact_pos.length_squared() > 0.001 else Vector3(randf_range(-0.06, 0.06), randf_range(-0.04, 0.05), 0.08)
+		var max_r: float = 0.095 if part == CombatEnums.BodyPart.HEAD else 0.16
+		if dir_off.length() > max_r:
+			dir_off = dir_off.normalized() * max_r
+		use_pos = bone_center + dir_off
+
+	var local_pos: Vector3 = bone_world_xf.affine_inverse() * use_pos
+	var entry: Dictionary = {
+		"bone_idx": bi,
+		"local_pos": local_pos,
+		"severity": sev,
+	}
+	if _wound_marks.size() < 6:
+		_wound_marks.append(entry)
+	else:
+		_wound_marks[_wound_mark_cursor % 6] = entry
+		_wound_mark_cursor = (_wound_mark_cursor + 1) % 6
+	_update_wound_overlay_uniforms()
+
+
+## Sincroniza el nivel de desgaste/moretones general de una parte corporal según su integridad real.
+func set_body_part_wound_ratio(part: CombatEnums.BodyPart, damage_ratio: float) -> void:
+	var dmg: float = clampf(damage_ratio, 0.0, 1.0)
+	if dmg < 0.12 and not _wound_overlay_attached:
+		return
+	if dmg >= 0.12:
+		_ensure_wound_overlay_attached()
+	match part:
+		CombatEnums.BodyPart.HEAD:
+			_wound_zone_head = maxf(_wound_zone_head, dmg)
+		CombatEnums.BodyPart.TORSO, CombatEnums.BodyPart.BACK:
+			_wound_zone_torso = maxf(_wound_zone_torso, dmg)
+		CombatEnums.BodyPart.LEFT_ARM:
+			_wound_zone_larm = maxf(_wound_zone_larm, dmg)
+		CombatEnums.BodyPart.RIGHT_ARM:
+			_wound_zone_rarm = maxf(_wound_zone_rarm, dmg)
+	if _wound_overlay_attached:
+		_update_wound_overlay_uniforms()
+
+
+## Ensangrenta progresivamente los nudillos del luchador tras conectar golpes limpios a puño limpio.
+func record_knuckle_blood(is_right_hand: bool, amount: float = 0.24) -> void:
+	if skeleton == null or _wound_target_surfaces.is_empty():
+		return
+	_ensure_wound_overlay_attached()
+	if is_right_hand:
+		_wound_knuckle_r = clampf(_wound_knuckle_r + amount, 0.0, 1.0)
+	else:
+		_wound_knuckle_l = clampf(_wound_knuckle_l + amount, 0.0, 1.0)
+	_update_wound_overlay_uniforms()
+
+
+func _ensure_wound_overlay_attached() -> void:
+	if _wound_overlay_attached:
+		return
+	_wound_overlay_attached = true
+	var sh: Shader = load("res://shaders/character_wound_overlay.gdshader") as Shader
+	if sh == null:
+		return
+
+	_wound_bone_head = _find_bone_by_suffix("Head")
+	_wound_bone_torso = _find_bone_by_suffix("Spine2")
+	_wound_bone_larm = _find_bone_by_suffix("LeftForeArm")
+	_wound_bone_rarm = _find_bone_by_suffix("RightForeArm")
+	_wound_bone_lhand = _find_bone_by_suffix("LeftHand")
+	_wound_bone_rhand = _find_bone_by_suffix("RightHand")
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = sh
+	var push_scale: float = 1.0
+	if not _wound_target_surfaces.is_empty():
+		var first_mi: MeshInstance3D = (_wound_target_surfaces[0] as Dictionary).get("mesh", null) as MeshInstance3D
+		if first_mi != null and is_instance_valid(first_mi):
+			push_scale = maxf(0.008, first_mi.global_transform.basis.get_scale().x)
+	mat.set_shader_parameter(&"normal_push", clampf(0.0016 / push_scale, 0.0008, 0.22))
+	_wound_overlay_mat = mat
+
+	# Duplicar solo los materiales del luchador herido para que sus cortes/moretones sean 100% individuales
+	for surf_entry: Dictionary in _wound_target_surfaces:
+		var mi: MeshInstance3D = surf_entry.get("mesh", null) as MeshInstance3D
+		var surf_i: int = int(surf_entry.get("surf", 0))
+		if mi == null or not is_instance_valid(mi):
+			continue
+		var cur_m: Material = mi.get_active_material(surf_i)
+		if cur_m != null:
+			var unique_m: Material = cur_m.duplicate() as Material
+			unique_m.next_pass = _wound_overlay_mat
+			mi.set_surface_override_material(surf_i, unique_m)
+
+
+func _update_wound_overlay_uniforms() -> void:
+	if _wound_overlay_mat == null or skeleton == null:
+		return
+	var skel_xf: Transform3D = skeleton.global_transform
+	if _wound_bone_head >= 0:
+		var hp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_head)).origin
+		_wound_overlay_mat.set_shader_parameter(&"zone_head", Vector4(hp.x, hp.y, hp.z, _wound_zone_head))
+	if _wound_bone_torso >= 0:
+		var tp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_torso)).origin
+		_wound_overlay_mat.set_shader_parameter(&"zone_torso", Vector4(tp.x, tp.y, tp.z, _wound_zone_torso))
+	if _wound_bone_larm >= 0:
+		var lap: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_larm)).origin
+		_wound_overlay_mat.set_shader_parameter(&"zone_larm", Vector4(lap.x, lap.y, lap.z, _wound_zone_larm))
+	if _wound_bone_rarm >= 0:
+		var rap: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_rarm)).origin
+		_wound_overlay_mat.set_shader_parameter(&"zone_rarm", Vector4(rap.x, rap.y, rap.z, _wound_zone_rarm))
+	if _wound_bone_lhand >= 0:
+		var lhp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_lhand)).origin
+		_wound_overlay_mat.set_shader_parameter(&"zone_lhand", Vector4(lhp.x, lhp.y, lhp.z, _wound_knuckle_l))
+	if _wound_bone_rhand >= 0:
+		var rhp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_rhand)).origin
+		_wound_overlay_mat.set_shader_parameter(&"zone_rhand", Vector4(rhp.x, rhp.y, rhp.z, _wound_knuckle_r))
+
+	for i: int in range(6):
+		var pname: StringName = StringName("mark_%d" % i)
+		if i < _wound_marks.size():
+			var m: Dictionary = _wound_marks[i]
+			var bi: int = int(m["bone_idx"])
+			var lp: Vector3 = m["local_pos"] as Vector3
+			var sev: float = float(m["severity"])
+			var wp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(bi)) * lp
+			_wound_overlay_mat.set_shader_parameter(pname, Vector4(wp.x, wp.y, wp.z, sev))
+		else:
+			_wound_overlay_mat.set_shader_parameter(pname, Vector4.ZERO)

@@ -57,6 +57,7 @@ var _foot_step_r_y: float = 0.0
 var _on_stair_steps: bool = false
 var _stair_step_sense_accum: float = 0.0
 var _knockdown_cue_stage: int = 0
+var _blood_drip_timer: float = 2.2
 
 const STAIR_STEP_COLLISION_MASK: int = 129 # Capa 1 (suelo/rampas) | Capa 128 (escalones individuales reales)
 
@@ -289,6 +290,20 @@ func update_locomotion_animation(world_velocity: Vector3) -> void:
 				SoundManager.play_sfx_3d(&"footstep_wet", global_position + Vector3(0.0, 0.08, 0.0), -4.5, 0.88, 120)
 		_update_environment_motion_sensors(world_velocity, dt)
 		_update_head_look_at_target()
+
+	# Goteo pasivo de sangre al piso/escaleras cuando el luchador está gravemente herido (< 55% HP)
+	if combat_component != null and combat_component.is_alive():
+		var hp_r_drip: float = combat_component.current_hp / maxf(1.0, combat_component.max_hp)
+		if hp_r_drip < 0.55:
+			_blood_drip_timer -= dt
+			if _blood_drip_timer <= 0.0:
+				_blood_drip_timer = lerpf(1.35, 3.40, clampf(hp_r_drip / 0.55, 0.0, 1.0))
+				var drip_origin: Vector3 = global_position + Vector3(0.0, 1.25, 0.0)
+				if humanoid_driver != null and humanoid_driver.skeleton != null:
+					drip_origin = humanoid_driver.get_bone_world_position("Head")
+				var tree_d: SceneTree = get_tree()
+				if tree_d != null and tree_d.current_scene != null and get_world_3d() != null:
+					CombatComponent.spawn_blood_splatter_on_surface(tree_d.current_scene, get_world_3d(), drip_origin, Vector3.ZERO, false, false, randf_range(0.16, 0.28))
 
 	if animation_tree != null and animation_tree.active:
 		var blend_vec: Vector2 = Vector2(
@@ -735,9 +750,15 @@ func _on_attack_phase_changed(attack_data: AttackData, phase: CombatEnums.Combat
 				SoundManager.play_sfx_3d(&"exert_light", chest_pos + Vector3(0.0, 0.25, 0.0), 0.0, _voice_pitch_mult, 140)
 
 
-func _on_body_part_damaged_visual(part: CombatEnums.BodyPart, integrity: float, max_integrity: float, _impact_pos: Vector3) -> void:
+func _on_body_part_damaged_visual(part: CombatEnums.BodyPart, integrity: float, max_integrity: float, impact_pos: Vector3) -> void:
+	var integ_ratio: float = clampf(integrity / maxf(1.0, max_integrity), 0.0, 1.0)
 	if stickman_animator != null:
-		stickman_animator.set_body_part_integrity(part, integrity / maxf(1.0, max_integrity))
+		stickman_animator.set_body_part_integrity(part, integ_ratio)
+	if humanoid_driver != null:
+		var dmg_ratio: float = 1.0 - integ_ratio
+		var mark_sev: float = clampf(0.42 + dmg_ratio * 0.58 + (0.14 if part == CombatEnums.BodyPart.HEAD else 0.0), 0.40, 1.0)
+		humanoid_driver.record_wound_impact(part, impact_pos, mark_sev)
+		humanoid_driver.set_body_part_wound_ratio(part, dmg_ratio)
 
 
 func _on_pain_state_changed_visual(part: CombatEnums.BodyPart, pain_value: float, _category: CombatEnums.PainCategory, _overall_pain: float) -> void:
@@ -746,10 +767,14 @@ func _on_pain_state_changed_visual(part: CombatEnums.BodyPart, pain_value: float
 
 
 func _on_attack_landed(_target: Node3D, attack_data: AttackData, was_blocked: bool) -> void:
-	if stickman_animator == null or attack_data == null:
+	if attack_data == null:
 		return
 	var is_heavy: bool = attack_data.attack_type == CombatEnums.AttackType.HEAVY or attack_data.is_ko_finisher
-	stickman_animator.notify_strike_connected(was_blocked, is_heavy, attack_data.hitbox_socket)
+	if stickman_animator != null:
+		stickman_animator.notify_strike_connected(was_blocked, is_heavy, attack_data.hitbox_socket)
+	# Nudillos ensangrentados tras conectar puñetazos limpios a mano limpia
+	if not was_blocked and humanoid_driver != null and attack_data.hitbox_socket in [&"hand_l", &"hand_r"]:
+		humanoid_driver.record_knuckle_blood(attack_data.hitbox_socket == &"hand_r", 0.24 if is_heavy else 0.14)
 
 
 func _apply_strike_impulse_to_nearby_corpses(attack_data: AttackData) -> void:
@@ -949,6 +974,8 @@ func _on_combat_state_changed(old_state: CombatEnums.CombatState, new_state: Com
 			trigger_physical_hit_reaction([&"Spine", &"Head"], 0.35)
 			SoundManager.play_sfx_3d(&"wall_slam", global_position + Vector3(0.0, 1.2, 0.0), 0.0, 1.0, 100)
 			SoundManager.play_sfx_3d(&"pain_heavy", global_position + Vector3(0.0, 1.55, 0.0), 0.5, _voice_pitch_mult, 220)
+			if get_tree() != null and get_tree().current_scene != null and get_world_3d() != null:
+				CombatComponent.spawn_blood_splatter_on_surface(get_tree().current_scene, get_world_3d(), global_position + Vector3(0.0, 1.25, 0.0), _last_hit_world_dir, true, false)
 		CombatEnums.CombatState.COUNTER_WHIFF:
 			SoundManager.play_sfx_3d(&"whoosh_light", global_position + Vector3(0.0, 1.3, 0.0), -1.0, 0.92, 100)
 		CombatEnums.CombatState.GUARDING:
@@ -1005,8 +1032,12 @@ func _on_fighter_died(_victim: Node3D) -> void:
 	velocity = Vector3.ZERO
 	if stickman_animator != null:
 		stickman_animator.set_combat_state(CombatEnums.CombatState.DEAD)
+	if get_tree() != null and get_tree().current_scene != null and get_world_3d() != null:
+		var ko_pool_pos: Vector3 = global_position + _last_hit_world_dir * 0.45 + Vector3(0.0, 0.55, 0.0)
+		CombatComponent.spawn_blood_splatter_on_surface(get_tree().current_scene, get_world_3d(), ko_pool_pos, _last_hit_world_dir, true, true, randf_range(0.82, 1.15))
 	if humanoid_driver != null:
 		humanoid_driver.set_weapon_visible(false)
+		humanoid_driver.record_wound_impact(CombatEnums.BodyPart.HEAD, global_position + Vector3(0.0, 1.52, 0.0), 1.0)
 		humanoid_driver.activate_ragdoll_physics(_last_hit_world_dir, _last_hit_impulse_strength, _last_hit_bone_suffix)
 	elif stickman_animator == null and visual_root != null:
 		var tween: Tween = create_tween()

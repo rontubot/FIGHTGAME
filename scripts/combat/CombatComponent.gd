@@ -3595,7 +3595,10 @@ func _poll_physical_strike_contact() -> void:
 			hit_connected = true
 			var v_combat: CombatComponent = _get_combat_component(victim)
 			var was_blocked: bool = v_combat != null and v_combat.is_guarding()
-			_spawn_contact_impact_fx(contact_pos, struck_part, was_blocked)
+			var is_heavy_hit: bool = active_attack.attack_type in [CombatEnums.AttackType.HEAVY, CombatEnums.AttackType.COUNTER] or active_attack.is_ko_finisher
+			var v_hp_r: float = (v_combat.current_hp / maxf(1.0, v_combat.max_hp)) if v_combat != null else 1.0
+			var is_ko_now: bool = (v_combat != null and not v_combat.is_alive()) or active_attack.is_ko_finisher
+			_spawn_contact_impact_fx(contact_pos, struck_part, was_blocked, hit_dir, is_heavy_hit, is_ko_now, v_hp_r)
 			if not was_blocked:
 				_combo_hits_landed += 1
 				var is_raw_ko_hit: bool = bool(active_attack.get_meta(&"stationary_ko_strike", false))
@@ -3721,8 +3724,9 @@ static func _get_impact_fx_meshes() -> Dictionary:
 		return {}
 	if SettingsManager.impact_fx_meshes.is_empty():
 		SettingsManager.impact_fx_meshes[&"block"] = _make_impact_quad(Color(0.75, 0.90, 1.0, 0.85))
-		SettingsManager.impact_fx_meshes[&"head"] = _make_impact_quad(Color(1.0, 0.88, 0.72, 0.90))
-		SettingsManager.impact_fx_meshes[&"body"] = _make_impact_quad(Color(0.92, 0.86, 0.76, 0.82))
+		SettingsManager.impact_fx_meshes[&"head"] = _make_impact_quad(Color(0.56, 0.015, 0.018, 0.94))
+		SettingsManager.impact_fx_meshes[&"body"] = _make_impact_quad(Color(0.46, 0.012, 0.015, 0.90))
+		SettingsManager.impact_fx_meshes[&"blood_heavy"] = _make_impact_quad(Color(0.36, 0.008, 0.010, 0.96))
 	return SettingsManager.impact_fx_meshes
 
 
@@ -3744,20 +3748,20 @@ static func _ensure_impact_fx_pool(tree_root: Node) -> Array[CPUParticles3D]:
 	tree_root.add_child(pool_holder)
 
 	var created: Array[CPUParticles3D] = []
-	for i: int in range(6):
+	for i: int in range(8):
 		var p: CPUParticles3D = CPUParticles3D.new()
 		p.name = "PooledImpactFX_%d" % i
 		p.one_shot = true
-		p.explosiveness = 0.95
-		p.amount = 10
-		p.lifetime = 0.24
+		p.explosiveness = 0.96
+		p.amount = 14
+		p.lifetime = 0.34
 		p.direction = Vector3(0.0, 0.35, 0.0)
-		p.spread = 115.0
-		p.initial_velocity_min = 1.6
-		p.initial_velocity_max = 3.8
-		p.gravity = Vector3(0.0, -7.5, 0.0)
-		p.scale_amount_min = 0.6
-		p.scale_amount_max = 1.25
+		p.spread = 52.0
+		p.initial_velocity_min = 2.0
+		p.initial_velocity_max = 5.2
+		p.gravity = Vector3(0.0, -11.5, 0.0)
+		p.scale_amount_min = 0.45
+		p.scale_amount_max = 1.35
 		p.mesh = body_mesh
 		p.emitting = false
 		pool_holder.add_child(p)
@@ -3765,7 +3769,154 @@ static func _ensure_impact_fx_pool(tree_root: Node) -> Array[CPUParticles3D]:
 	return created
 
 
-func _spawn_contact_impact_fx(world_pos: Vector3, part: CombatEnums.BodyPart, was_blocked: bool) -> void:
+static func _ensure_blood_splatter_pool(tree_root: Node) -> Array[MeshInstance3D]:
+	var holder: Node = tree_root.get_node_or_null("PooledBloodSplatterRoot")
+	if holder != null:
+		var existing: Array[MeshInstance3D] = []
+		for ch: Node in holder.get_children():
+			if ch is MeshInstance3D:
+				existing.append(ch as MeshInstance3D)
+		if not existing.is_empty():
+			return existing
+
+	var sh: Shader = load("res://shaders/blood_splatter.gdshader") as Shader
+	if sh == null:
+		return []
+
+	holder = Node.new()
+	holder.name = "PooledBloodSplatterRoot"
+	holder.set_meta(&"splatter_cursor", 0)
+	tree_root.add_child(holder)
+
+	var created: Array[MeshInstance3D] = []
+	var max_decals: int = 18 if OS.has_feature("web") else 28
+	for i: int in range(max_decals):
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.name = "BloodSplatter_%d" % i
+		var pm: PlaneMesh = PlaneMesh.new()
+		pm.size = Vector2(1.0, 1.0)
+		var mat: ShaderMaterial = ShaderMaterial.new()
+		mat.shader = sh
+		mat.set_shader_parameter(&"seed", float(i) * 3.17 + 1.0)
+		mat.set_shader_parameter(&"spread", 1.0)
+		mat.set_shader_parameter(&"opacity", 0.90)
+		mat.set_shader_parameter(&"is_puddle", 0.0)
+		pm.material = mat
+		mi.mesh = pm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		holder.add_child(mi)
+		created.append(mi)
+	return created
+
+
+## Estampa salpicaduras o charcos de sangre brillantes sobre pisos, escalones y paredes cercanas (pool reciclable).
+static func spawn_blood_splatter_on_surface(
+	tree_root: Node,
+	world_3d: World3D,
+	origin_pos: Vector3,
+	spray_dir: Vector3,
+	is_heavy: bool = false,
+	is_puddle: bool = false,
+	custom_scale: float = -1.0
+) -> void:
+	if tree_root == null or world_3d == null:
+		return
+	var pool: Array[MeshInstance3D] = _ensure_blood_splatter_pool(tree_root)
+	if pool.is_empty():
+		return
+	var holder: Node = tree_root.get_node_or_null("PooledBloodSplatterRoot")
+	var space: PhysicsDirectSpaceState3D = world_3d.direct_space_state
+	if space == null:
+		return
+
+	# 1. Proyección hacia el piso / escalón (Capa 1 + Capa 128 escalones reales)
+	var floor_orig: Vector3 = origin_pos + Vector3(randf_range(-0.18, 0.18), 0.12, randf_range(-0.18, 0.18))
+	if not is_puddle and spray_dir.length_squared() > 0.01:
+		var flat_s: Vector3 = Vector3(spray_dir.x, 0.0, spray_dir.z).normalized()
+		floor_orig += flat_s * randf_range(0.16, 0.58)
+	var q_floor: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		floor_orig,
+		floor_orig + Vector3(0.0, -2.4, 0.0),
+		129
+	)
+	var hit_f: Dictionary = space.intersect_ray(q_floor)
+	if not hit_f.is_empty():
+		var f_pos: Vector3 = hit_f["position"] as Vector3
+		var f_nrm: Vector3 = (hit_f["normal"] as Vector3).normalized()
+		var sz_f: float = custom_scale if custom_scale > 0.0 else (randf_range(0.75, 1.05) if is_puddle else (randf_range(0.42, 0.68) if is_heavy else randf_range(0.24, 0.42)))
+		_place_blood_decal_from_pool(tree_root, holder, pool, f_pos + f_nrm * 0.014, f_nrm, sz_f, is_puddle)
+
+	# 2. En impactos fuertes o a la cabeza, también salpicar sangre sobre la pared/puerta detrás del rival
+	if is_heavy and not is_puddle and spray_dir.length_squared() > 0.01:
+		var s_dir: Vector3 = spray_dir.normalized()
+		var q_wall: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+			origin_pos,
+			origin_pos + s_dir * 2.15,
+			1
+		)
+		var hit_w: Dictionary = space.intersect_ray(q_wall)
+		if not hit_w.is_empty():
+			var w_pos: Vector3 = hit_w["position"] as Vector3
+			var w_nrm: Vector3 = (hit_w["normal"] as Vector3).normalized()
+			if absf(w_nrm.y) < 0.55:
+				var sz_w: float = randf_range(0.45, 0.78)
+				_place_blood_decal_from_pool(tree_root, holder, pool, w_pos + w_nrm * 0.015, w_nrm, sz_w, false)
+
+
+static func _place_blood_decal_from_pool(
+	tree_root: Node,
+	holder: Node,
+	pool: Array[MeshInstance3D],
+	world_pos: Vector3,
+	normal: Vector3,
+	size_m: float,
+	is_puddle: bool
+) -> void:
+	var cursor: int = int(holder.get_meta(&"splatter_cursor", 0)) if holder != null else 0
+	var decal: MeshInstance3D = pool[cursor % pool.size()]
+	if holder != null:
+		holder.set_meta(&"splatter_cursor", (cursor + 1) % pool.size())
+	if decal == null or not is_instance_valid(decal):
+		return
+
+	var up_n: Vector3 = normal.normalized()
+	var ref_z: Vector3 = Vector3.FORWARD if absf(up_n.z) < 0.85 else Vector3.RIGHT
+	var x_axis: Vector3 = up_n.cross(ref_z).normalized()
+	var z_axis: Vector3 = x_axis.cross(up_n).normalized()
+	var rot_basis: Basis = Basis(x_axis, up_n, z_axis).orthonormalized().rotated(up_n, randf_range(0.0, TAU))
+
+	decal.global_transform = Transform3D(rot_basis, world_pos)
+	decal.scale = Vector3(size_m, 1.0, size_m)
+	decal.visible = true
+
+	var pm: PlaneMesh = decal.mesh as PlaneMesh
+	var mat: ShaderMaterial = pm.material as ShaderMaterial if pm != null else null
+	if mat != null:
+		mat.set_shader_parameter(&"seed", randf_range(0.5, 99.0))
+		mat.set_shader_parameter(&"is_puddle", 1.0 if is_puddle else 0.0)
+		mat.set_shader_parameter(&"opacity", 0.94 if is_puddle else randf_range(0.76, 0.94))
+		if is_puddle:
+			# Charco de sangre que se extiende progresivamente bajo el cuerpo derribado/KO
+			mat.set_shader_parameter(&"spread", 0.16)
+			var tw: Tween = tree_root.create_tween()
+			tw.tween_method(func(v: float) -> void:
+				if is_instance_valid(decal) and mat != null:
+					mat.set_shader_parameter(&"spread", v)
+			, 0.16, 1.0, 3.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		else:
+			mat.set_shader_parameter(&"spread", 1.0)
+
+
+func _spawn_contact_impact_fx(
+	world_pos: Vector3,
+	part: CombatEnums.BodyPart,
+	was_blocked: bool,
+	hit_dir: Vector3 = Vector3.FORWARD,
+	is_heavy: bool = false,
+	is_ko: bool = false,
+	victim_hp_ratio: float = 1.0
+) -> void:
 	var tree_root: Node = get_tree().current_scene
 	if tree_root == null:
 		return
@@ -3779,13 +3930,36 @@ func _spawn_contact_impact_fx(world_pos: Vector3, part: CombatEnums.BodyPart, wa
 		pool_holder.set_meta(&"fx_cursor", (cursor + 1) % pool.size())
 	if not is_instance_valid(particles):
 		return
+
 	var meshes: Dictionary = _get_impact_fx_meshes()
+	var spray_d: Vector3 = Vector3(hit_dir.x, 0.34, hit_dir.z).normalized() if hit_dir.length_squared() > 0.01 else Vector3(0.0, 0.38, 0.0)
 	if was_blocked:
 		particles.mesh = meshes.get(&"block", null) as QuadMesh
-	elif part == CombatEnums.BodyPart.HEAD:
-		particles.mesh = meshes.get(&"head", null) as QuadMesh
+		particles.direction = Vector3(0.0, 0.35, 0.0)
+		particles.spread = 115.0
+		particles.initial_velocity_min = 1.4
+		particles.initial_velocity_max = 3.2
+		particles.scale_amount_min = 0.55
+		particles.scale_amount_max = 1.05
 	else:
-		particles.mesh = meshes.get(&"body", null) as QuadMesh
+		var severe_bleed: bool = is_heavy or is_ko or part == CombatEnums.BodyPart.HEAD or victim_hp_ratio < 0.65
+		if is_ko or is_heavy:
+			particles.mesh = meshes.get(&"blood_heavy", null) as QuadMesh
+		elif part == CombatEnums.BodyPart.HEAD:
+			particles.mesh = meshes.get(&"head", null) as QuadMesh
+		else:
+			particles.mesh = meshes.get(&"body", null) as QuadMesh
+		particles.direction = spray_d
+		particles.spread = 42.0 if severe_bleed else 68.0
+		particles.initial_velocity_min = 2.6 if severe_bleed else 1.5
+		particles.initial_velocity_max = 6.2 if (is_heavy or is_ko) else (4.6 if severe_bleed else 3.2)
+		particles.scale_amount_min = 0.50 if severe_bleed else 0.35
+		particles.scale_amount_max = 1.55 if (is_heavy or is_ko) else (1.18 if severe_bleed else 0.85)
+
+		# Salpicar sangre en piso/escalones y paredes cercanas en golpes limpios a cabeza, pesados o rivales heridos
+		if severe_bleed and owner_body != null and owner_body.get_world_3d() != null:
+			spawn_blood_splatter_on_surface(tree_root, owner_body.get_world_3d(), world_pos, hit_dir, is_heavy or is_ko, false)
+
 	particles.global_position = world_pos
 	particles.restart()
 	particles.emitting = true
