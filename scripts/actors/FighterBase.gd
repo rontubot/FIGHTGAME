@@ -506,17 +506,17 @@ func _on_attack_phase_changed(attack_data: AttackData, phase: CombatEnums.Combat
 	var fat_db_drop: float = -3.4 * stam_fat
 	var fat_pitch_drop: float = lerpf(1.0, 0.84, stam_fat)
 	if phase == CombatEnums.CombatState.STARTUP and is_raw_ko:
-		# Aviso sonoro sutil de carga pesada cuando alguien prepara un golpe de nocaut lento en frío
-		SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), -3.0, _voice_pitch_mult * 0.86, 260)
+		# Aviso sutil de carga de aire antes de soltar el golpe de nocaut pesado
+		SoundManager.play_sfx_3d(&"exert_light", chest_pos + Vector3(0.0, 0.25, 0.0), -4.5, _voice_pitch_mult * 0.88, 260)
 	elif phase == CombatEnums.CombatState.ACTIVE:
 		_apply_strike_impulse_to_nearby_corpses(attack_data)
 		var is_heavy: bool = attack_data.attack_type == CombatEnums.AttackType.HEAVY or attack_data.is_ko_finisher
 		if is_raw_ko:
-			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.2 + fat_db_drop * 0.65, 0.84 * fat_pitch_drop, 65)
-			SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 1.0, _voice_pitch_mult * 0.90, 180)
+			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.5 + fat_db_drop * 0.65, 0.84 * fat_pitch_drop, 65)
+			SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 0.5, _voice_pitch_mult * 0.92, 180)
 		elif is_combo_ko:
-			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.2 + fat_db_drop * 0.75, 1.15 * fat_pitch_drop, 65)
-			SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 0.5, _voice_pitch_mult * 1.07, 160)
+			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.5 + fat_db_drop * 0.75, 1.15 * fat_pitch_drop, 65)
+			SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 0.0, _voice_pitch_mult * 1.05, 160)
 		else:
 			SoundManager.play_sfx_3d(&"whoosh_heavy" if is_heavy else &"whoosh_light", chest_pos, fat_db_drop, fat_pitch_drop, 65)
 			if is_heavy or stam_fat >= 0.62:
