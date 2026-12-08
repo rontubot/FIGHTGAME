@@ -231,7 +231,7 @@
 			"files": [
 				"res://audio/vocals/breath_tired.ogg"
 			],
-			"volume_db": -26.0,
+			"volume_db": -14.0,
 			"pitch_min": 0.86,
 			"pitch_max": 0.94,
 			"max_distance": 8.0
@@ -240,8 +240,8 @@
 			"files": [
 				"res://audio/vocals/breath_tired.ogg"
 			],
-			"volume_db": -19.5,
-			"pitch_min": 0.96,
+			"volume_db": -7.5,
+			"pitch_min": 0.95,
 			"pitch_max": 1.04,
 			"max_distance": 10.0
 		},
@@ -249,14 +249,14 @@
 			"files": [
 				"res://audio/vocals/breath_tired.ogg"
 			],
-			"volume_db": -17.5,
-			"pitch_min": 1.01,
-			"pitch_max": 1.08,
+			"volume_db": -4.0,
+			"pitch_min": 1.00,
+			"pitch_max": 1.09,
 			"max_distance": 10.0
 		},
 		"ear_ring": {
 			"file": "",
-			"volume_db": -18.0,
+			"volume_db": -9.5,
 			"pitch_min": 0.96,
 			"pitch_max": 1.04
 		},
@@ -264,17 +264,17 @@
 			"files": [
 				"res://audio/vocals/heartbeat_lub.wav"
 			],
-			"volume_db": -2.5,
-			"pitch_min": 1.0,
-			"pitch_max": 1.0
+			"volume_db": 2.5,
+			"pitch_min": 0.98,
+			"pitch_max": 1.02
 		},
 		"heartbeat_dub": {
 			"files": [
 				"res://audio/vocals/heartbeat_dub.wav"
 			],
-			"volume_db": -1.5,
-			"pitch_min": 1.0,
-			"pitch_max": 1.0
+			"volume_db": 3.5,
+			"pitch_min": 0.98,
+			"pitch_max": 1.02
 		},
 		"exert_light": {
 			"files": [

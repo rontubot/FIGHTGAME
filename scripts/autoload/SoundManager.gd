@@ -21,6 +21,7 @@ var _pool_2d: Array[AudioStreamPlayer] = []
 var _pool_3d: Array[AudioStreamPlayer3D] = []
 var _breath_player: AudioStreamPlayer = null
 var _breath_fade_tween: Tween = null
+var _heartbeat_player: AudioStreamPlayer = null
 var _audio_3d_root: Node3D = null
 
 ## Capas de atmósfera (Callejón lluvioso / Pasillo Daredevil)
@@ -153,6 +154,8 @@ func stop_alley_ambience() -> void:
 		_neon_hum_player.stop()
 	if _car_player != null and _car_player.playing:
 		_car_player.stop()
+	if _heartbeat_player != null and _heartbeat_player.playing:
+		_heartbeat_player.stop()
 	stop_breath(0.0)
 
 
@@ -168,11 +171,26 @@ func set_wounded_audio_intensity(severity: float) -> void:
 	_wounded_duck_weight = clampf(severity, 0.0, 1.0)
 	if not _alley_active:
 		return
-	var duck_db: float = -8.5 * _wounded_duck_weight
+	var duck_db: float = -13.0 * _wounded_duck_weight
 	if _rain_player != null:
 		_rain_player.volume_db = _rain_base_db + duck_db
 	if _alley_amb_player != null:
 		_alley_amb_player.volume_db = _amb_base_db + duck_db
+
+
+## Canal dedicado para latidos cardíacos del protagonista (nunca compite ni se corta con otros SFX 2D).
+func play_heartbeat(sound_id: StringName, volume_offset_db: float = 0.0, pitch_scale_mult: float = 1.0) -> void:
+	if _heartbeat_player == null:
+		return
+	var stream: AudioStream = _pick_stream(sound_id)
+	if stream == null:
+		return
+	_heartbeat_player.stream = stream
+	_heartbeat_player.volume_db = _get_meta_float(sound_id, "volume_db", 2.5) + volume_offset_db
+	var pmin: float = _get_meta_float(sound_id, "pitch_min", 0.98)
+	var pmax: float = _get_meta_float(sound_id, "pitch_max", 1.02)
+	_heartbeat_player.pitch_scale = clampf(randf_range(pmin, pmax) * pitch_scale_mult, 0.80, 1.25)
+	_heartbeat_player.play()
 
 
 ## Canal monofónico dedicado para la respiración del protagonista:
@@ -345,6 +363,10 @@ func _build_pools() -> void:
 	_breath_player = AudioStreamPlayer.new()
 	_breath_player.name = "ProtagonistBreathPlayer"
 	add_child(_breath_player)
+
+	_heartbeat_player = AudioStreamPlayer.new()
+	_heartbeat_player.name = "ProtagonistHeartbeatPlayer"
+	add_child(_heartbeat_player)
 
 	var is_web: bool = OS.has_feature("web")
 	var pool_2d_cnt: int = POOL_2D_SIZE_WEB if is_web else POOL_2D_SIZE

@@ -247,11 +247,11 @@ func _update_impact_blur_overlay(delta: float) -> void:
 	if injury_sev <= 0.001 and _low_hp_pulse_weight < 0.006:
 		_low_hp_pulse_weight = 0.0
 
-	# Sincronización 1:1 con el latido cardíaco del protagonista (punto medio dramático y legible en combate)
+	# Sincronización 1:1 intensa con el latido cardíaco del protagonista (desenfoque, pulso y túnel dramáticos)
 	var beat_drive: float = clampf(hb_pulse * _low_hp_pulse_weight, 0.0, 1.0)
-	var eff_blur: float = clampf(maxf(_blur_intensity, _low_hp_pulse_weight * 0.19 + beat_drive * 0.27), 0.0, 0.92)
-	var eff_chrom: float = clampf(maxf(_blur_chromatic, _low_hp_pulse_weight * 0.0032 + beat_drive * 0.009), 0.0, 0.028)
-	var eff_vig: float = clampf(maxf(_blur_vignette, _low_hp_pulse_weight * 0.41 + beat_drive * 0.35), 0.0, 0.88)
+	var eff_blur: float = clampf(maxf(_blur_intensity, _low_hp_pulse_weight * 0.42 + beat_drive * 0.38), 0.0, 0.96)
+	var eff_chrom: float = clampf(maxf(_blur_chromatic, _low_hp_pulse_weight * 0.0065 + beat_drive * 0.014), 0.0, 0.032)
+	var eff_vig: float = clampf(maxf(_blur_vignette, _low_hp_pulse_weight * 0.56 + beat_drive * 0.36), 0.0, 0.94)
 
 	var has_active_fx: bool = eff_blur > 0.003 or eff_vig > 0.003 or _low_hp_pulse_weight > 0.003
 	if _impact_blur_rect != null:
@@ -278,8 +278,8 @@ func _on_player_hit_received_blur(_attacker: Node3D, attack_data: AttackData, hp
 	var chrom: float = clampf(0.005 + strength * 0.016, 0.005, 0.028)
 	var vig: float = clampf(0.32 + strength * 0.56, 0.30, 0.94)
 	trigger_impact_vision_blur(strength, chrom, vig)
-	if is_heavy and injury_sev >= 0.35:
-		SoundManager.play_sfx(&"ear_ring", lerpf(-8.0, -3.0, injury_sev), randf_range(0.96, 1.04), 2200)
+	if is_heavy and injury_sev >= 0.22:
+		SoundManager.play_sfx(&"ear_ring", lerpf(-4.5, 1.5, injury_sev), randf_range(0.96, 1.04), 2000)
 
 
 func _on_player_wall_slam_blur(_victim: Node3D, _wall_node: Node, _hp_bonus: float, _st_bonus: float) -> void:

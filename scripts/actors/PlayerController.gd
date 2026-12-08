@@ -857,32 +857,34 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 	var overall_pain: float = combat_component.get_overall_pain_ratio()
 	var stam_r: float = combat_component.get_stamina_ratio()
 
-	# La salud baja real (HP < 46%) activa progresivamente latidos, desenfoque y túnel visual:
-	# con salud media (40–46%) es muy sutil y solo se intensifica claramente al acercarse a estado crítico (< 28%).
+	# Estado herido real sincronizado con la postura herida (< 65% HP o dolor fuerte en cabeza/torso):
+	# activa progresivamente latidos cardíacos, respiración agitada, desenfoque y túnel visual.
 	var target_sev: float = 0.0
-	if hp_r < 0.46:
-		var lin: float = clampf((0.46 - hp_r) / 0.46, 0.0, 1.0)
-		var hp_gate: float = clampf((0.46 - hp_r) / 0.16, 0.0, 1.0)
-		target_sev = pow(lin, 1.32)
+	if hp_r < 0.65:
+		var lin: float = clampf((0.65 - hp_r) / 0.65, 0.0, 1.0)
+		var hp_gate: float = clampf((0.65 - hp_r) / 0.14, 0.0, 1.0)
+		target_sev = pow(lin, 0.92)
 		var body_amp: float = 0.0
-		if overall_pain >= 0.35:
-			body_amp = maxf(body_amp, clampf((overall_pain - 0.35) / 0.65, 0.0, 1.0) * 0.16)
-		if head_r < 0.55:
-			body_amp = maxf(body_amp, clampf((0.55 - head_r) / 0.55, 0.0, 1.0) * 0.18)
-		if torso_r < 0.48:
-			body_amp = maxf(body_amp, clampf((0.48 - torso_r) / 0.48, 0.0, 1.0) * 0.12)
-		target_sev = clampf(target_sev + body_amp * hp_gate, 0.0, 0.92)
-		if target_sev > 0.12 and stam_r < 0.25:
-			target_sev = minf(0.95, target_sev + (0.25 - stam_r) * 0.24 * hp_gate)
+		if overall_pain >= 0.25:
+			body_amp = maxf(body_amp, clampf((overall_pain - 0.25) / 0.75, 0.0, 1.0) * 0.20)
+		if head_r < 0.65:
+			body_amp = maxf(body_amp, clampf((0.65 - head_r) / 0.65, 0.0, 1.0) * 0.22)
+		if torso_r < 0.60:
+			body_amp = maxf(body_amp, clampf((0.60 - torso_r) / 0.60, 0.0, 1.0) * 0.16)
+		target_sev = clampf(target_sev + body_amp * hp_gate, 0.0, 1.0)
+		if target_sev > 0.10 and stam_r < 0.30:
+			target_sev = minf(1.0, target_sev + (0.30 - stam_r) * 0.25 * hp_gate)
+	elif head_r < 0.45 or overall_pain >= 0.55:
+		target_sev = clampf(maxf((0.45 - head_r) * 0.75, (overall_pain - 0.55) * 0.85), 0.0, 0.42)
 
-	_injury_intensity = lerpf(_injury_intensity, target_sev, clampf(delta * (5.2 if target_sev < _injury_intensity else 4.2), 0.0, 1.0))
+	_injury_intensity = lerpf(_injury_intensity, target_sev, clampf(delta * (5.2 if target_sev < _injury_intensity else 4.8), 0.0, 1.0))
 	if target_sev <= 0.001 and _injury_intensity < 0.008:
 		_injury_intensity = 0.0
 	SoundManager.set_wounded_audio_intensity(_injury_intensity)
 
-	if _injury_intensity > 0.08:
-		# Ritmo cardíaco real "tuc - TUC ... tuc - TUC" (68 BPM herido -> 116 BPM crítico) con grabación humana real CC0
-		var bpm: float = lerpf(68.0, 116.0, _injury_intensity)
+	if _injury_intensity > 0.05:
+		# Ritmo cardíaco real "tuc - TUC ... tuc - TUC" (68 BPM herido -> 122 BPM crítico) en canal dedicado
+		var bpm: float = lerpf(68.0, 122.0, _injury_intensity)
 		var beat_period: float = 60.0 / bpm
 		_cardiac_phase += delta / beat_period
 		if _cardiac_phase >= 1.0:
@@ -890,19 +892,19 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 			_cardiac_lub_fired = false
 			_cardiac_dub_fired = false
 
-		var s2_phase: float = lerpf(0.28, 0.34, _injury_intensity)
+		var s2_phase: float = lerpf(0.27, 0.33, _injury_intensity)
 		if not _cardiac_lub_fired and _cardiac_phase >= 0.0:
 			_cardiac_lub_fired = true
-			_heartbeat_pulse = 0.86
-			var lub_db: float = lerpf(-8.0, -0.8, _injury_intensity)
-			SoundManager.play_sfx(&"heartbeat_lub", lub_db, 1.0, 150)
+			_heartbeat_pulse = 0.88
+			var lub_db: float = lerpf(-3.8, 3.0, _injury_intensity)
+			SoundManager.play_heartbeat(&"heartbeat_lub", lub_db, 1.0)
 		elif not _cardiac_dub_fired and _cardiac_phase >= s2_phase:
 			_cardiac_dub_fired = true
 			_heartbeat_pulse = 1.0
-			var dub_db: float = lerpf(-7.0, 0.0, _injury_intensity)
-			SoundManager.play_sfx(&"heartbeat_dub", dub_db, 1.0, 120)
+			var dub_db: float = lerpf(-2.8, 3.8, _injury_intensity)
+			SoundManager.play_heartbeat(&"heartbeat_dub", dub_db, 1.0)
 
-		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, lerpf(3.4, 5.2, _injury_intensity) * delta)
+		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, lerpf(3.0, 4.6, _injury_intensity) * delta)
 	else:
 		_cardiac_phase = 0.0
 		_cardiac_lub_fired = false
@@ -920,10 +922,10 @@ func _update_protagonist_breathing(delta: float) -> void:
 	var effort: float = maxf(sev, stam_fat)
 
 	# Si está sano y con buen aire (sin esprintar), mantener silencio limpio sin ruido de fondo innecesario
-	if effort < 0.24 and not is_sprinting:
-		if SoundManager.is_breath_playing() and effort < 0.12:
+	if effort < 0.10 and not is_sprinting:
+		if SoundManager.is_breath_playing() and effort < 0.06:
 			SoundManager.stop_breath(0.35)
-		_breath_timer = minf(_breath_timer, 0.6)
+		_breath_timer = minf(_breath_timer, 0.35)
 		return
 
 	# Jamás encimar dos grabaciones de respiración: esperar a que termine la toma humana actual antes de contar la pausa
@@ -934,17 +936,17 @@ func _update_protagonist_breathing(delta: float) -> void:
 	if _breath_timer > 0.0:
 		return
 
-	var rest_calm_slow: float = 1.35 if combat_component.is_resting_recovery_active() else 1.0
-	if sev >= 0.26 or stam_fat >= 0.56:
-		# Grabación humana real de jadeo cansado (suave, íntima y debajo de los latidos, jamás ruido sintético fuerte)
-		var exhaust_vol: float = lerpf(-3.0, 1.2, effort)
-		var pitch_m: float = _voice_pitch_mult * randf_range(0.96, 1.03)
+	var rest_calm_slow: float = 1.25 if combat_component.is_resting_recovery_active() else 1.0
+	if sev >= 0.16 or stam_fat >= 0.45:
+		# Jadeo / respiración agitada humana claramente audible y sincronizada con la gravedad de las heridas
+		var exhaust_vol: float = lerpf(-1.5, 4.2, effort)
+		var pitch_m: float = _voice_pitch_mult * randf_range(0.95, 1.05)
 		SoundManager.play_breath(&"breath_exhausted", exhaust_vol, pitch_m)
-		_breath_timer = lerpf(1.35, 0.50, effort) * rest_calm_slow
+		_breath_timer = lerpf(0.88, 0.22, effort) * rest_calm_slow
 	else:
-		var heavy_vol: float = lerpf(-3.5, 0.5, maxf(effort, 0.25 if is_sprinting else 0.0))
-		SoundManager.play_breath(&"breath_heavy", heavy_vol, _voice_pitch_mult * randf_range(0.95, 1.02))
-		_breath_timer = lerpf(2.20, 1.05, effort) * rest_calm_slow
+		var heavy_vol: float = lerpf(-2.5, 2.2, maxf(effort, 0.28 if is_sprinting else 0.0))
+		SoundManager.play_breath(&"breath_heavy", heavy_vol, _voice_pitch_mult * randf_range(0.95, 1.03))
+		_breath_timer = lerpf(1.45, 0.65, effort) * rest_calm_slow
 
 
 func _update_camera_shake(delta: float) -> void:
