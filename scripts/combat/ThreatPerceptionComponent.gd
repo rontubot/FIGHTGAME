@@ -456,8 +456,18 @@ func _has_line_of_sight(target: Node3D, target_crouched: bool = false) -> bool:
 	# Si el objetivo está agachado en sigilo, las mesas/obstáculos (0.90m) bloquean la vista real
 	var target_h: float = 0.68 if target_crouched else 1.28
 	var to_pos: Vector3 = target.global_position + Vector3(0.0, target_h, 0.0)
+	var excl: Array[RID] = [owner_body.get_rid()]
+	if target is CollisionObject3D:
+		excl.append((target as CollisionObject3D).get_rid())
+	var tree: SceneTree = owner_body.get_tree()
+	if tree != null:
+		for d_node: Node in tree.get_nodes_in_group(&"env_door"):
+			if d_node is InteractiveDoor:
+				var door: InteractiveDoor = d_node as InteractiveDoor
+				if door.door_body != null and door.is_open:
+					excl.append(door.door_body.get_rid())
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from_pos, to_pos, 1)
-	query.exclude = [owner_body.get_rid()]
+	query.exclude = excl
 	var hit: Dictionary = space.intersect_ray(query)
 	return hit.is_empty()
 

@@ -309,6 +309,66 @@ func burst_open_for_spawn() -> void:
 	door_toggled.emit(self, true)
 
 
+## Apertura decidida de puerta por un NPC que la atraviesa rumbo a `target_pos`:
+## empuja la hoja completamente fuera de su trayectoria para jamás quedar atascado ni rebotar.
+func npc_open_through(actor_pos: Vector3, target_pos: Vector3, aggressive: bool = false) -> void:
+	if hinge_pivot == null:
+		return
+	var local_actor: Vector3 = to_local(actor_pos)
+	var local_target: Vector3 = to_local(target_pos)
+	var swing_dir: float = -1.0 if (local_target.z - local_actor.z) >= 0.0 else 1.0
+	var desired_ang: float = 98.0 * swing_dir
+	var angle_diff: float = desired_ang - _current_angle_deg
+	if absf(angle_diff) > 12.0:
+		var spd: float = 520.0 if aggressive else 340.0
+		_angular_vel_deg = clampf(signf(angle_diff) * spd, -560.0, 560.0)
+		_push_active_this_frame = true
+		if _creak_cooldown <= 0.0:
+			_creak_cooldown = 0.65
+			SoundManager.play_sfx_3d(&"door_slam" if aggressive else &"door_open", global_position + Vector3(0.0, 1.1, 0.0), 0.5 if aggressive else -2.5, randf_range(0.92, 1.08), 160)
+	is_open = true
+
+
+## Emboscada ambiental con puerta: si el NPC está de un lado y el objetivo pegado al otro,
+## patea/azota la hoja directamente contra el rival con daño real y aturdimiento.
+func npc_slam_at_target(attacker: Node3D, victim: Node3D) -> bool:
+	if hinge_pivot == null or attacker == null or victim == null or not is_instance_valid(victim):
+		return false
+	if _slam_cooldown > 0.0:
+		return false
+	var local_att: Vector3 = to_local(attacker.global_position)
+	var local_vic: Vector3 = to_local(victim.global_position)
+	# Deben estar en lados opuestos de la hoja (o el objetivo pegado a la trayectoria de apertura)
+	if absf(local_vic.z) > 1.45 or absf(local_vic.x) > door_width * 0.95:
+		return false
+	if local_att.z * local_vic.z > 0.18:
+		return false
+
+	_slam_cooldown = 1.65
+	var swing_dir: float = -1.0 if (local_vic.z - local_att.z) >= 0.0 else 1.0
+	is_open = true
+	_angular_vel_deg = 640.0 * swing_dir
+	SoundManager.play_sfx_3d(&"door_slam", global_position + Vector3(0.0, 1.15, 0.0), 2.5, randf_range(0.88, 1.02), 140)
+	door_slammed.emit(self, victim, (victim.global_position - global_position).normalized())
+
+	if victim.has_method(&"receive_hit"):
+		var slam_atk: AttackData = AttackData.new()
+		slam_atk.attack_id = &"env_door_slam_ambush"
+		slam_atk.display_name = "Portazo Sorpresa"
+		slam_atk.attack_type = CombatEnums.AttackType.ENVIRONMENTAL
+		slam_atk.attack_height = CombatEnums.AttackHeight.MID
+		slam_atk.attack_direction = CombatEnums.AttackDirection.CENTER
+		slam_atk.hp_damage = 9.0
+		slam_atk.structure_damage = 26.0
+		slam_atk.knockback_force = 5.2
+		slam_atk.hitstop_duration = 0.055
+		var push_d: Vector3 = victim.global_position - attacker.global_position
+		push_d.y = 0.0
+		push_d = push_d.normalized() if push_d.length_squared() > 0.001 else Vector3.FORWARD
+		victim.call(&"receive_hit", attacker, slam_atk, push_d, get_closest_point_on_panel(victim.global_position), int(CombatEnums.BodyPart.TORSO))
+	return true
+
+
 ## Impacto violento de un cuerpo (golpe, empujón o contraataque `[E]`) contra la puerta:
 ## la puerta vuela abierta con golpe seco y rebote físico real.
 func slam_with_body(victim: Node3D, impact_dir: Vector3, impact_strength: float = 1.0) -> void:

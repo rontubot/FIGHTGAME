@@ -203,9 +203,10 @@ func _pick_best_token_candidate(now_ms: int) -> FighterBase:
 		if enemy is EnemyAIController and (enemy as EnemyAIController).is_boss:
 			score += 2.2
 
-		# Los rivales que flanquean el punto ciego intentan aprovechar la espalda expuesta
+		# Los rivales que flanquean el punto ciego intentan aprovechar la espalda expuesta (prioridad alta si están en rol de emboscada)
 		if player_target.threat_perception != null and player_target.threat_perception.is_node_in_blind_spot(enemy) and dist < 4.8:
-			score += 1.35
+			var prev_role: CombatEnums.EnemyTacticalRole = _roles.get(eid, CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE) as CombatEnums.EnemyTacticalRole
+			score += 2.6 if prev_role == CombatEnums.EnemyTacticalRole.FLANK_AMBUSH else 1.45
 
 		if score > best_score:
 			best_score = score
@@ -235,7 +236,14 @@ func _assign_crowd_slots_and_roles() -> void:
 
 	var available_throwables: Array[ThrowableProp] = _find_unclaimed_throwables()
 	var seekers_assigned: int = 0
+	var flankers_assigned: int = 0
+	var distractors_assigned: int = 0
 	var count: int = non_attackers.size()
+
+	var p_fwd: Vector3 = -player_target.visual_root.global_transform.basis.z if player_target.visual_root != null else -player_target.global_transform.basis.z
+	p_fwd.y = 0.0
+	p_fwd = p_fwd.normalized() if p_fwd.length_squared() > 0.001 else Vector3.FORWARD
+	var p_right: Vector3 = Vector3(-p_fwd.z, 0.0, p_fwd.x)
 
 	for i: int in range(count):
 		var enemy: FighterBase = non_attackers[i]
@@ -243,7 +251,7 @@ func _assign_crowd_slots_and_roles() -> void:
 		var assigned_prop: ThrowableProp = null
 		var role: CombatEnums.EnemyTacticalRole = CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE
 
-		# Evaluar si este enemigo busca un objeto arrojadizo (`env_throwable`)
+		# 1. Evaluar si este enemigo busca un objeto arrojadizo (`env_throwable`)
 		if seekers_assigned < max_concurrent_throwable_seekers and not available_throwables.is_empty():
 			var closest_prop: ThrowableProp = _pop_nearest_throwable_for(enemy, available_throwables)
 			if closest_prop != null:
@@ -251,10 +259,32 @@ func _assign_crowd_slots_and_roles() -> void:
 				assigned_prop = closest_prop
 				seekers_assigned += 1
 
-		# Calcular posición en el anillo radial alrededor del jugador (respetando paredes para no mandar NPCs dentro de muros)
+		# Calcular posición táctica inteligente según rol coordinado
 		var angle: float = _ring_rotation_offset + (TAU / float(count)) * float(i)
 		var ring_r: float = standby_ring_radius if (i % 2 == 0) else outer_ring_radius
 		var raw_slot: Vector3 = player_target.global_position + Vector3(cos(angle) * ring_r, 0.0, sin(angle) * ring_r)
+
+		# 2. Coordinación de escuadrón inteligente:
+		# - Un aliado rápido/flanqueador rodea activamente hacia el PUNTO CIEGO / ESPALDA para ataque sorpresa (`FLANK_AMBUSH`).
+		# - Otro aliado se coloca al frente haciendo amagues, gritos y golpes a paredes/puertas para DISTRAER (`DISTRACT_FEINT`).
+		if role == CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE:
+			var is_flank_pref: bool = false
+			if enemy is EnemyAIController:
+				var ai_e: EnemyAIController = enemy as EnemyAIController
+				is_flank_pref = (ai_e.personality == EnemyAIController.NPCPersonality.FLANKER) or (ai_e.stats != null and ai_e.stats.archetype == CombatEnums.EnemyArchetype.RUSHER)
+			if flankers_assigned < 1 and (is_flank_pref or count >= 2):
+				role = CombatEnums.EnemyTacticalRole.FLANK_AMBUSH
+				flankers_assigned += 1
+				var side_s: float = -1.0 if (i % 2 == 0) else 1.0
+				var ambush_dir: Vector3 = (-p_fwd * 0.85 + p_right * side_s * 0.55).normalized()
+				raw_slot = player_target.global_position + ambush_dir * 2.55
+			elif distractors_assigned < 1 and count >= 2:
+				role = CombatEnums.EnemyTacticalRole.DISTRACT_FEINT
+				distractors_assigned += 1
+				var side_d: float = 1.0 if (i % 2 == 0) else -1.0
+				var distract_dir: Vector3 = (p_fwd * 0.88 + p_right * side_d * 0.45).normalized()
+				raw_slot = player_target.global_position + distract_dir * 2.85
+
 		var slot_pos: Vector3 = _clamp_slot_inside_walls(player_target.global_position, raw_slot)
 
 		# Algunos enemigos en el anillo exterior intimidan periódicamente
@@ -330,11 +360,23 @@ func _has_world_los(from_node: Node3D, to_node: Node3D) -> bool:
 	if from_node == null or to_node == null or not is_instance_valid(from_node) or not is_instance_valid(to_node):
 		return false
 	var space: PhysicsDirectSpaceState3D = from_node.get_world_3d().direct_space_state
+	var excl: Array[RID] = []
+	if from_node is CollisionObject3D:
+		excl.append((from_node as CollisionObject3D).get_rid())
+	if to_node is CollisionObject3D:
+		excl.append((to_node as CollisionObject3D).get_rid())
+	# Excluir hojas de puertas abiertas o muy cercanas para que jamás cieguen al director táctico
+	for d_node: Node in get_tree().get_nodes_in_group(&"env_door"):
+		if d_node is InteractiveDoor:
+			var door: InteractiveDoor = d_node as InteractiveDoor
+			if door.door_body != null and (door.is_open or door.global_position.distance_squared_to(from_node.global_position) < 3.6):
+				excl.append(door.door_body.get_rid())
 	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
 		from_node.global_position + Vector3(0.0, 1.25, 0.0),
 		to_node.global_position + Vector3(0.0, 1.25, 0.0),
 		1
 	)
+	q.exclude = excl
 	var hit: Dictionary = space.intersect_ray(q)
 	return hit.is_empty()
 

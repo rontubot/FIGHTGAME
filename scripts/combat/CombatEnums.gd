@@ -162,6 +162,8 @@ enum EnemyTacticalRole {
 	CIRCLE_STRAFE,
 	TAUNT_INTIMIDATE,
 	SEEK_THROWABLE,
+	FLANK_AMBUSH,
+	DISTRACT_FEINT,
 }
 
 enum StagePhase {

@@ -68,8 +68,26 @@ var _stuck_last_pos: Vector3 = Vector3.ZERO
 var _active_door_waypoint: Vector3 = Vector3.ZERO
 var _has_door_waypoint: bool = false
 var _door_nav_refresh_timer: float = 0.0
+var _crossing_door: InteractiveDoor = null
+var _crossing_stage: int = 0 # 0=libre, 1=entrando al umbral, 2=atravesando hacia salida
+var _crossing_entry_pos: Vector3 = Vector3.ZERO
+var _crossing_exit_pos: Vector3 = Vector3.ZERO
+var _crossing_timer: float = 0.0
+var _door_ignore_cooldowns: Dictionary = {}
 var _entry_route: Array[Vector3] = []
 var _entry_route_timer: float = 0.0
+## Memoria persistente del jugador y tácticas coordinadas (rodeo sorpresa, distracción, armas y parkour)
+var _last_known_player_pos: Vector3 = Vector3.ZERO
+var _has_known_player_pos: bool = false
+var _player_memory_timer: float = 0.0
+var _ally_share_timer: float = 0.0
+var _surprise_ambush_cooldown: float = 2.4
+var _distract_feint_phase: float = 0.0
+var _distract_action_cooldown: float = 1.6
+var _wall_interact_cooldown: float = 2.5
+var _vault_cooldown: float = 0.0
+var _weapon_seek_target: WeaponProp = null
+var _weapon_seek_cooldown: float = 1.5
 ## Sistema de Jefe Adaptativo y Duelo de Honor (espera a que acabes con sus secuaces salvo provocación)
 var _boss_anchor_pos: Vector3 = Vector3.ZERO
 var _boss_poll_timer: float = 0.0
@@ -463,6 +481,20 @@ func _physics_process(delta: float) -> void:
 		_wall_slide_lock_timer = maxf(0.0, _wall_slide_lock_timer - delta)
 	if _door_nav_refresh_timer > 0.0:
 		_door_nav_refresh_timer = maxf(0.0, _door_nav_refresh_timer - delta)
+	if _surprise_ambush_cooldown > 0.0:
+		_surprise_ambush_cooldown = maxf(0.0, _surprise_ambush_cooldown - delta)
+	if _distract_action_cooldown > 0.0:
+		_distract_action_cooldown = maxf(0.0, _distract_action_cooldown - delta)
+	if _wall_interact_cooldown > 0.0:
+		_wall_interact_cooldown = maxf(0.0, _wall_interact_cooldown - delta)
+	if _vault_cooldown > 0.0:
+		_vault_cooldown = maxf(0.0, _vault_cooldown - delta)
+	if _weapon_seek_cooldown > 0.0:
+		_weapon_seek_cooldown = maxf(0.0, _weapon_seek_cooldown - delta)
+	if _player_memory_timer > 0.0:
+		_player_memory_timer = maxf(0.0, _player_memory_timer - delta)
+	if _ally_share_timer > 0.0:
+		_ally_share_timer = maxf(0.0, _ally_share_timer - delta)
 	_stuck_check_timer += delta
 	if _stuck_check_timer >= 0.48:
 		_stuck_check_timer = 0.0
@@ -471,6 +503,9 @@ func _physics_process(delta: float) -> void:
 			_wall_slide_sign = -_wall_slide_sign
 			_wall_slide_lock_timer = 0.95
 			_door_nav_refresh_timer = 0.0
+			# Si quedó trabado contra una puerta, empujarla con fuerza para liberar el paso de inmediato
+			if _crossing_door != null and is_instance_valid(_crossing_door):
+				_crossing_door.npc_open_through(global_position, _crossing_exit_pos, true)
 		_stuck_last_pos = global_position
 	_personality_timer -= delta
 	if _personality_timer <= 0.0:
@@ -494,6 +529,20 @@ func _physics_process(delta: float) -> void:
 	var dist_to_player: float = to_player.length()
 	var dir_to_player: Vector3 = to_player / dist_to_player if dist_to_player > 0.01 else Vector3.FORWARD
 
+	# Memoria táctica persistente: nunca pierde rastro del jugador al cruzar una puerta o esquina
+	# y comparte avistamientos con aliados cercanos para emboscadas coordinadas.
+	if absf(player.global_position.y - global_position.y) <= 2.4 and _has_clear_line_to_point(player.global_position):
+		_last_known_player_pos = player.global_position
+		_has_known_player_pos = true
+		_player_memory_timer = 14.0
+		if _ally_share_timer <= 0.0:
+			_ally_share_timer = 0.65
+			_share_player_sighting_with_allies(player.global_position)
+	elif not _has_known_player_pos:
+		_last_known_player_pos = player.global_position
+		_has_known_player_pos = true
+		_player_memory_timer = 10.0
+
 	# Lenguaje corporal real: sube agresividad visible cuando tiene Token de ataque;
 	# si acaba de levantarse del suelo, sube la guardia gradualmente mientras se recompone.
 	var has_tok: bool = CombatDirector.has_attack_token(self)
@@ -516,15 +565,24 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		update_locomotion_animation(velocity)
 	elif combat_component.can_move():
-		match current_role:
-			CombatEnums.EnemyTacticalRole.ATTACKER:
-				_process_attacker_role(delta, player, dir_to_player, dist_to_player)
-			CombatEnums.EnemyTacticalRole.SEEK_THROWABLE:
-				_process_seek_throwable_role(delta, player, dir_to_player)
-			CombatEnums.EnemyTacticalRole.TAUNT_INTIMIDATE:
-				_process_taunt_role(delta, dir_to_player)
-			_:
-				_process_circle_strafe_role(delta, dir_to_player)
+		if _try_door_slam_ambush(player):
+			rotate_visual_toward(dir_to_player, delta)
+		elif _process_weapon_scavenge(delta, player):
+			pass
+		else:
+			match current_role:
+				CombatEnums.EnemyTacticalRole.ATTACKER:
+					_process_attacker_role(delta, player, dir_to_player, dist_to_player)
+				CombatEnums.EnemyTacticalRole.FLANK_AMBUSH:
+					_process_flank_ambush_role(delta, player, dir_to_player, dist_to_player)
+				CombatEnums.EnemyTacticalRole.DISTRACT_FEINT:
+					_process_distract_feint_role(delta, player, dir_to_player, dist_to_player)
+				CombatEnums.EnemyTacticalRole.SEEK_THROWABLE:
+					_process_seek_throwable_role(delta, player, dir_to_player)
+				CombatEnums.EnemyTacticalRole.TAUNT_INTIMIDATE:
+					_process_taunt_role(delta, dir_to_player)
+				_:
+					_process_circle_strafe_role(delta, dir_to_player)
 
 		update_door_push_interaction(velocity, delta)
 		move_and_slide()
@@ -1097,28 +1155,36 @@ func _process_post_getup_recompose(delta: float, dir_to_player: Vector3, dist_to
 
 
 func _process_attacker_role(delta: float, player: FighterBase, dir_to_player: Vector3, dist_to_player: float) -> void:
-	var speed_mult: float = (0.72 if is_boss_low_balance() else 1.04) if is_boss else 0.78
+	var speed_mult: float = (0.72 if is_boss_low_balance() else 1.04) if is_boss else 0.84
 	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
 	var stam_mult: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
 	var speed: float = (stats.move_speed if stats != null else 4.4) * speed_mult * leg_mult * stam_mult
-	var same_floor: bool = absf(player.global_position.y - global_position.y) <= 1.45
+	var same_floor: bool = absf(player.global_position.y - global_position.y) <= 1.55
 	var has_clear_los: bool = same_floor and _has_clear_line_to_point(player.global_position)
+	var pursue_pos: Vector3 = player.global_position if (has_clear_los or not _has_known_player_pos) else _last_known_player_pos
 
-	# Si hay una pared o cuarto de por medio, JAMÁS atacar a través del muro: rodear / salir por la puerta primero
+	# Si hay una pared o cuarto de por medio, JAMÁS atacar a través del muro: cruzar puerta o rodear hacia la posición conocida
 	if not has_clear_los or dist_to_player > engagement_distance:
-		var nav_dir: Vector3 = _compute_wall_aware_move_dir(player.global_position, delta)
-		if has_clear_los and personality == NPCPersonality.FLANKER and dist_to_player > 2.4:
-			var tangent: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * _orbit_dir
-			nav_dir = _steer_around_walls((nav_dir + tangent * 0.30).normalized(), delta)
+		var nav_dir: Vector3 = _compute_wall_aware_move_dir(pursue_pos, delta)
+		if has_clear_los and dist_to_player > 1.85 and dist_to_player < 4.4:
+			# Posicionamiento inteligente contra paredes/puertas: intenta arrinconar al jugador contra el muro más cercano
+			var pin_bias: Vector3 = _compute_wall_pin_strafe(player, dir_to_player)
+			if pin_bias.length_squared() > 0.01:
+				nav_dir = _steer_around_walls((nav_dir + pin_bias * 0.42).normalized(), delta)
+			elif personality == NPCPersonality.FLANKER and dist_to_player > 2.4:
+				var tangent: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * _orbit_dir
+				nav_dir = _steer_around_walls((nav_dir + tangent * 0.34).normalized(), delta)
+		_try_ai_vault_low_obstacle(nav_dir)
 		var look_dir: Vector3 = dir_to_player if has_clear_los else nav_dir
 		rotate_visual_toward(look_dir, delta)
-		var move_vec: Vector3 = (nav_dir + _compute_separation_vector() * 0.45).normalized()
+		var sep_w: float = 0.14 if _crossing_door != null else 0.42
+		var move_vec: Vector3 = (nav_dir + _compute_separation_vector() * sep_w).normalized()
 		velocity.x = move_toward(velocity.x, move_vec.x * speed, 18.0 * delta)
 		velocity.z = move_toward(velocity.z, move_vec.z * speed, 18.0 * delta)
 	else:
 		rotate_visual_toward(dir_to_player, delta)
 		var chest_p: float = maxf(combat_component.get_body_part_pain_ratio(CombatEnums.BodyPart.TORSO), combat_component.get_body_part_pain_ratio(CombatEnums.BodyPart.BACK))
-		var micro_lat: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * (_orbit_dir * (0.45 if is_boss else 0.22))
+		var micro_lat: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * (_orbit_dir * (0.45 if is_boss else 0.24))
 		# Si le duele mucho el pecho/torso, se echa un poco hacia atrás protegiendo las costillas mientras recupera aire
 		if chest_p >= 0.40 and _attack_cadence_timer > 0.05 and dist_to_player < 2.05:
 			micro_lat -= dir_to_player * lerpf(0.45, 1.25, clampf((chest_p - 0.40) / 0.60, 0.0, 1.0))
@@ -1126,6 +1192,106 @@ func _process_attacker_role(delta: float, player: FighterBase, dir_to_player: Ve
 		velocity.z = move_toward(velocity.z, micro_lat.z, 22.0 * delta)
 		if _attack_cadence_timer <= 0.0 and combat_component.can_attack():
 			_execute_archetype_strike(dir_to_player, player)
+
+
+## Rol táctico FLANK_AMBUSH: rodea rápidamente buscando el punto ciego/espalda del jugador
+## (usando esquinas/puertas si hace falta) y lanza ataques sorpresa coordinados cuando te distraen al frente.
+func _process_flank_ambush_role(delta: float, player: FighterBase, dir_to_player: Vector3, dist_to_player: float) -> void:
+	var has_los: bool = absf(player.global_position.y - global_position.y) <= 1.65 and _has_clear_line_to_point(player.global_position)
+	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+	var stam_mult: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
+	var base_speed: float = (stats.move_speed if stats != null else 4.4) * 0.92 * leg_mult * stam_mult
+
+	if not has_los:
+		var chase_p: Vector3 = _last_known_player_pos if _has_known_player_pos else player.global_position
+		var nav_dir: Vector3 = _compute_wall_aware_move_dir(chase_p, delta)
+		_try_ai_vault_low_obstacle(nav_dir)
+		rotate_visual_toward(nav_dir, delta)
+		var sep_w: float = 0.14 if _crossing_door != null else 0.35
+		var move_v: Vector3 = (nav_dir + _compute_separation_vector() * sep_w).normalized() * base_speed
+		velocity.x = move_toward(velocity.x, move_v.x, 16.0 * delta)
+		velocity.z = move_toward(velocity.z, move_v.z, 16.0 * delta)
+		return
+
+	var in_blind_spot: bool = player.threat_perception != null and player.threat_perception.is_node_in_blind_spot(self)
+	if in_blind_spot and dist_to_player <= 2.15 and _surprise_ambush_cooldown <= 0.0 and combat_component.can_attack():
+		# ATAQUE SORPRESA POR LA ESPALDA: entra rápido cuando estás mirando a otro rival al frente
+		rotate_visual_toward(dir_to_player, 1.0)
+		_surprise_ambush_cooldown = randf_range(4.2, 6.2)
+		SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.56, 0.0), -0.5, _voice_pitch_mult * 1.04, 380)
+		var surprise_heavy: bool = randf() < 0.38
+		if surprise_heavy:
+			combat_component.request_heavy_attack(dir_to_player, int(CombatEnums.AttackHeight.HIGH), player)
+		else:
+			combat_component.request_light_attack(dir_to_player, int(CombatEnums.AttackHeight.HIGH), player)
+		velocity.x = move_toward(velocity.x, 0.0, 20.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 20.0 * delta)
+		return
+
+	# Si ya está en tu punto ciego pero un poco lejos, acorta rápido hacia tu espalda; si lo miras, rodea en arco amplio
+	var target_pt: Vector3 = assigned_ring_pos
+	if in_blind_spot and _surprise_ambush_cooldown <= 0.8:
+		target_pt = player.global_position - dir_to_player * 1.25
+	else:
+		var p_fwd: Vector3 = -player.visual_root.global_transform.basis.z if player.visual_root != null else -player.global_transform.basis.z
+		p_fwd.y = 0.0
+		p_fwd = p_fwd.normalized() if p_fwd.length_squared() > 0.01 else Vector3.FORWARD
+		var rear_dir: Vector3 = (-p_fwd * 0.80 + Vector3(-p_fwd.z, 0.0, p_fwd.x) * (_orbit_dir * 0.60)).normalized()
+		target_pt = player.global_position + rear_dir * 2.45
+
+	var move_dir: Vector3 = _compute_wall_aware_move_dir(target_pt, delta)
+	_try_ai_vault_low_obstacle(move_dir)
+	rotate_visual_toward(dir_to_player if dist_to_player < 3.6 else move_dir, delta)
+	var sep_f: float = 0.14 if _crossing_door != null else 0.36
+	var final_v: Vector3 = (move_dir + _compute_separation_vector() * sep_f).normalized() * base_speed
+	velocity.x = move_toward(velocity.x, final_v.x, 16.0 * delta)
+	velocity.z = move_toward(velocity.z, final_v.z, 16.0 * delta)
+
+
+## Rol táctico DISTRACT_FEINT: se mantiene en tu campo visual frontal haciendo fintas de avance,
+## amagues de guardia, provocaciones y golpeando paredes/puertas cercanas para desviar tu atención
+## mientras un compañero rodea por tu espalda.
+func _process_distract_feint_role(delta: float, player: FighterBase, dir_to_player: Vector3, dist_to_player: float) -> void:
+	var has_los: bool = absf(player.global_position.y - global_position.y) <= 1.65 and _has_clear_line_to_point(player.global_position)
+	var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+	var stam_mult: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
+	var base_speed: float = (stats.move_speed if stats != null else 4.2) * 0.72 * leg_mult * stam_mult
+
+	if not has_los:
+		var chase_p: Vector3 = _last_known_player_pos if _has_known_player_pos else player.global_position
+		var nav_dir: Vector3 = _compute_wall_aware_move_dir(chase_p, delta)
+		rotate_visual_toward(nav_dir, delta)
+		var sep_w: float = 0.14 if _crossing_door != null else 0.34
+		var move_v: Vector3 = (nav_dir + _compute_separation_vector() * sep_w).normalized() * (base_speed * 1.2)
+		velocity.x = move_toward(velocity.x, move_v.x, 15.0 * delta)
+		velocity.z = move_toward(velocity.z, move_v.z, 15.0 * delta)
+		return
+
+	rotate_visual_toward(dir_to_player, delta)
+	_distract_feint_phase += delta * 2.85
+	var tangent: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x) * _orbit_dir
+	var radial_feint: float = sin(_distract_feint_phase) # Avanza amagando -> retrocede en ritmo provocador
+
+	# Acciones de distracción ambiental: golpear muro/puerta cercana o gritar finta para atraer tu mirada
+	if _distract_action_cooldown <= 0.0 and dist_to_player < 5.2:
+		_distract_action_cooldown = randf_range(2.6, 4.4)
+		var did_env_bang: bool = _try_wall_or_door_distraction_bang()
+		if not did_env_bang:
+			SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), 0.2, _voice_pitch_mult, 950)
+		# Micro-amague defensivo / finta de paso para parecer a punto de atacar
+		if randf() < 0.45 and _defense_cooldown <= 0.0:
+			_guard_hold_timer = 0.28
+			combat_component.set_guarding(true)
+
+	var desired_dist: float = 2.65
+	var radial_corr: float = clampf((dist_to_player - desired_dist) * 0.85, -1.0, 1.0)
+	var raw_dir: Vector3 = (dir_to_player * (radial_corr + radial_feint * 0.65) + tangent * 0.72)
+	if raw_dir.length_squared() < 0.01:
+		raw_dir = tangent
+	var steered: Vector3 = _steer_around_walls(raw_dir.normalized(), delta)
+	var final_v: Vector3 = (steered + _compute_separation_vector() * 0.38).normalized() * base_speed
+	velocity.x = move_toward(velocity.x, final_v.x, 15.0 * delta)
+	velocity.z = move_toward(velocity.z, final_v.z, 15.0 * delta)
 
 
 func _process_circle_strafe_role(delta: float, dir_to_player: Vector3) -> void:
@@ -1140,11 +1306,14 @@ func _process_circle_strafe_role(delta: float, dir_to_player: Vector3) -> void:
 
 	# Si el NPC está dentro de un cuarto o detrás de una pared sin ver al jugador, primero sale por la puerta / rodea el muro
 	if not has_los_player:
-		var nav_dir: Vector3 = _compute_wall_aware_move_dir(player.global_position, delta)
+		var chase_p: Vector3 = _last_known_player_pos if _has_known_player_pos else player.global_position
+		var nav_dir: Vector3 = _compute_wall_aware_move_dir(chase_p, delta)
+		_try_ai_vault_low_obstacle(nav_dir)
 		rotate_visual_toward(nav_dir, delta)
-		var move_v: Vector3 = (nav_dir + _compute_separation_vector() * 0.35).normalized() * (base_speed * 1.15)
-		velocity.x = move_toward(velocity.x, move_v.x, 14.0 * delta)
-		velocity.z = move_toward(velocity.z, move_v.z, 14.0 * delta)
+		var sep_w: float = 0.14 if _crossing_door != null else 0.35
+		var move_v: Vector3 = (nav_dir + _compute_separation_vector() * sep_w).normalized() * (base_speed * 1.25)
+		velocity.x = move_toward(velocity.x, move_v.x, 15.0 * delta)
+		velocity.z = move_toward(velocity.z, move_v.z, 15.0 * delta)
 		return
 
 	rotate_visual_toward(dir_to_player, delta)
@@ -1441,7 +1610,171 @@ func _compute_separation_vector() -> Vector3:
 	return push * separation_weight
 
 
-## Verifica con RayCast en Capa 1 (paredes/puertas cerradas) si existe línea directa libre hasta un punto.
+## Comparte la posición vista del jugador con aliados cercanos en el mismo piso para coordinación de grupo.
+func _share_player_sighting_with_allies(pos: Vector3) -> void:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	for node: Node in tree.get_nodes_in_group(&"enemies"):
+		if node == self or not (node is EnemyAIController):
+			continue
+		var ally: EnemyAIController = node as EnemyAIController
+		if not ally.is_combat_active or ally.combat_component == null or not ally.combat_component.is_alive():
+			continue
+		if absf(ally.global_position.y - global_position.y) > 2.4:
+			continue
+		if ally.global_position.distance_squared_to(global_position) <= 144.0:
+			ally._last_known_player_pos = pos
+			ally._has_known_player_pos = true
+			ally._player_memory_timer = maxf(ally._player_memory_timer, 12.0)
+
+
+## Calcula vector lateral suave para empujar y arrinconar al jugador contra una pared, puerta o barandilla cercana.
+func _compute_wall_pin_strafe(player: FighterBase, dir_to_player: Vector3) -> Vector3:
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var p_orig: Vector3 = player.global_position + Vector3(0.0, 1.05, 0.0)
+	var tangent: Vector3 = Vector3(-dir_to_player.z, 0.0, dir_to_player.x)
+	var q_l: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(p_orig, p_orig + tangent * 2.25, 1)
+	q_l.exclude = [player.get_rid(), get_rid()]
+	var q_r: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(p_orig, p_orig - tangent * 2.25, 1)
+	q_r.exclude = [player.get_rid(), get_rid()]
+	var hit_l: Dictionary = space.intersect_ray(q_l)
+	var hit_r: Dictionary = space.intersect_ray(q_r)
+	if not hit_l.is_empty() and hit_r.is_empty():
+		return -tangent # Colocarse del lado abierto para empujarlo hacia el muro izquierdo
+	if not hit_r.is_empty() and hit_l.is_empty():
+		return tangent
+	return Vector3.ZERO
+
+
+## Si el NPC está junto a una puerta física y el jugador está del otro lado, la azota violentamente contra él.
+func _try_door_slam_ambush(player: FighterBase) -> bool:
+	if player == null or not is_instance_valid(player) or _wall_interact_cooldown > 0.0:
+		return false
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return false
+	for node: Node in tree.get_nodes_in_group(&"env_door"):
+		if not (node is InteractiveDoor):
+			continue
+		var door: InteractiveDoor = node as InteractiveDoor
+		if absf(door.global_position.y - global_position.y) > 1.55:
+			continue
+		if door.global_position.distance_squared_to(global_position) > 2.35:
+			continue
+		if door.global_position.distance_squared_to(player.global_position) > 2.85:
+			continue
+		if door.npc_slam_at_target(self, player):
+			_wall_interact_cooldown = 3.2
+			SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.56, 0.0), 0.5, _voice_pitch_mult, 260)
+			if stickman_animator != null:
+				stickman_animator.set_door_push_pose(1.0, 1.0, 1.0)
+			return true
+	return false
+
+
+## Golpea una pared o puerta cercana para generar ruido/distracción mientras un compañero flanquea.
+func _try_wall_or_door_distraction_bang() -> bool:
+	if _wall_interact_cooldown > 0.0:
+		return false
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		for node: Node in tree.get_nodes_in_group(&"env_door"):
+			if node is InteractiveDoor:
+				var door: InteractiveDoor = node as InteractiveDoor
+				if absf(door.global_position.y - global_position.y) <= 1.5 and door.global_position.distance_to(global_position) <= 1.75:
+					door.npc_open_through(global_position, global_position + (door.global_position - global_position) * 2.0, true)
+					_wall_interact_cooldown = 3.6
+					SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), 0.3, _voice_pitch_mult, 600)
+					return true
+	if _env_wall_l > 0.38 or _env_wall_r > 0.38:
+		_wall_interact_cooldown = 3.4
+		SoundManager.play_sfx_3d(&"wall_slam", global_position + Vector3(0.0, 1.20, 0.0), -6.5, randf_range(0.85, 1.05), 350)
+		SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), 0.2, _voice_pitch_mult, 600)
+		return true
+	return false
+
+
+## Permite a NPCs desarmados sin token recoger armas tiradas en el suelo (`WeaponProp` / `env_weapon`).
+func _process_weapon_scavenge(delta: float, player: FighterBase) -> bool:
+	if is_boss or env_component == null or env_component.has_weapon_equipped():
+		_weapon_seek_target = null
+		return false
+	if current_role == CombatEnums.EnemyTacticalRole.ATTACKER or CombatDirector.has_attack_token(self):
+		if _weapon_seek_target != null and is_instance_valid(_weapon_seek_target):
+			_weapon_seek_target.release_reserve()
+		_weapon_seek_target = null
+		return false
+
+	if _weapon_seek_target == null or not is_instance_valid(_weapon_seek_target) or _weapon_seek_target.is_picked_up:
+		_weapon_seek_target = null
+		if _weapon_seek_cooldown > 0.0:
+			return false
+		_weapon_seek_cooldown = 2.4
+		var cand: WeaponProp = env_component.find_nearest_weapon(4.2)
+		if cand != null and not cand.is_reserved and absf(cand.global_position.y - global_position.y) <= 1.35:
+			if _has_clear_line_to_point(cand.global_position) and cand.global_position.distance_to(player.global_position) > 1.85:
+				if cand.reserve_pickup():
+					_weapon_seek_target = cand
+		if _weapon_seek_target == null:
+			return false
+
+	var to_w: Vector3 = _weapon_seek_target.global_position - global_position
+	to_w.y = 0.0
+	var d_w: float = to_w.length()
+	if d_w <= 1.45:
+		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
+		rotate_visual_toward(to_w.normalized() if d_w > 0.01 else Vector3.FORWARD, delta)
+		_weapon_seek_target.release_reserve()
+		env_component.try_pickup_nearest_weapon()
+		_weapon_seek_target = null
+		_weapon_seek_cooldown = 6.0
+		return true
+
+	var nav_d: Vector3 = _compute_wall_aware_move_dir(_weapon_seek_target.global_position, delta)
+	rotate_visual_toward(nav_d, delta)
+	var spd: float = (stats.move_speed if stats != null else 4.3) * 0.85
+	velocity.x = move_toward(velocity.x, nav_d.x * spd, 16.0 * delta)
+	velocity.z = move_toward(velocity.z, nav_d.z * spd, 16.0 * delta)
+	return true
+
+
+## Permite a NPCs saltar dinámicamente obstáculos bajos (`env_obstacle`) al perseguir o flanquear.
+func _try_ai_vault_low_obstacle(move_dir: Vector3) -> void:
+	if _vault_cooldown > 0.0 or env_component == null or combat_component == null:
+		return
+	if _crossing_door != null or not combat_component.can_move():
+		return
+	var probe: Dictionary = env_component.detect_obstacle_in_direction(move_dir, 1.15)
+	if not probe.is_empty():
+		if env_component.try_vault_low_obstacle(move_dir, false, false):
+			_vault_cooldown = 2.6
+
+
+## Recopila RIDs de puertas abiertas, muy cercanas o actualmente en cruce para que NUNCA cieguen ni reboten al NPC.
+func _collect_ignored_door_rids(near_radius: float = 1.85) -> Array[RID]:
+	var rids: Array[RID] = []
+	if _crossing_door != null and is_instance_valid(_crossing_door) and _crossing_door.door_body != null:
+		rids.append(_crossing_door.door_body.get_rid())
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return rids
+	var r_sq: float = near_radius * near_radius
+	for node: Node in tree.get_nodes_in_group(&"env_door"):
+		if node is InteractiveDoor:
+			var door: InteractiveDoor = node as InteractiveDoor
+			if door.door_body == null:
+				continue
+			if door.is_open or door.global_position.distance_squared_to(global_position) <= r_sq:
+				var rid: RID = door.door_body.get_rid()
+				if not rids.has(rid):
+					rids.append(rid)
+	return rids
+
+
+## Verifica con RayCast en Capa 1 (paredes sólidas) si existe línea directa libre hasta un punto,
+## excluyendo hojas de puertas abiertas o cercanas para jamás perder detección en umbrales.
 func _has_clear_line_to_point(world_pos: Vector3, extra_exclude: Array[RID] = []) -> bool:
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var from_p: Vector3 = global_position + Vector3(0.0, 1.15, 0.0)
@@ -1450,8 +1783,11 @@ func _has_clear_line_to_point(world_pos: Vector3, extra_exclude: Array[RID] = []
 		return true
 	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from_p, to_p, 1)
 	var excl: Array[RID] = [get_rid()]
+	for dr: RID in _collect_ignored_door_rids(1.75):
+		excl.append(dr)
 	for r: RID in extra_exclude:
-		excl.append(r)
+		if not excl.has(r):
+			excl.append(r)
 	q.exclude = excl
 	return space.intersect_ray(q).is_empty()
 
@@ -1464,16 +1800,19 @@ func _has_clear_segment(from_world: Vector3, to_world: Vector3, extra_exclude: A
 		return true
 	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from_p, to_p, 1)
 	var excl: Array[RID] = [get_rid()]
+	for dr: RID in _collect_ignored_door_rids(1.75):
+		excl.append(dr)
 	for r: RID in extra_exclude:
-		excl.append(r)
+		if not excl.has(r):
+			excl.append(r)
 	q.exclude = excl
 	return space.intersect_ray(q).is_empty()
 
 
-## Navegación inteligente universal (funciona en cualquier Stage):
-## 1) Si el camino directo al objetivo está libre -> avanza con esquive fino de columnas/muros.
-## 2) Si una pared bloquea el paso -> busca la puerta (`InteractiveDoor`) que conecta ambos lados, la abre al llegar y sale/entra por ella.
-## 3) Si es una esquina, columna o pasillo -> usa abanico de 12 rayos con memoria de deslizamiento para rodear sin atorarse.
+## Navegación inteligente universal con máquina de estados comprometida de cruce de puertas:
+## 1) Si ya está cruzando una puerta -> completa el cruce de umbral -> salida SIN rebotar ni dar media vuelta.
+## 2) Si el camino directo está libre -> avanza con esquive fino de columnas/muros.
+## 3) Si una pared bloquea el paso -> compromete el cruce de la mejor puerta hacia `goal_pos` (siempre eligiendo el lado del objetivo como salida).
 func _compute_wall_aware_move_dir(goal_pos: Vector3, delta: float) -> Vector3:
 	_auto_open_blocking_doors_nearby()
 
@@ -1503,6 +1842,36 @@ func _compute_wall_aware_move_dir(goal_pos: Vector3, delta: float) -> Vector3:
 				var wp_dir: Vector3 = to_wp.normalized() if to_wp.length_squared() > 0.001 else Vector3.FORWARD
 				return _steer_around_walls(wp_dir, delta)
 
+	# 1. CRUCE COMPROMETIDO DE PUERTA: nunca invertir dirección ni rebotar contra la hoja a mitad del marco
+	if _crossing_door != null:
+		if not is_instance_valid(_crossing_door):
+			_crossing_door = null
+			_crossing_stage = 0
+		else:
+			_crossing_timer -= delta
+			var dist_door_xz: float = Vector2(_crossing_door.global_position.x - global_position.x, _crossing_door.global_position.z - global_position.z).length()
+			if dist_door_xz <= 1.55:
+				_crossing_door.npc_open_through(global_position, _crossing_exit_pos, is_combat_active)
+			var dist_exit_xz: float = Vector2(_crossing_exit_pos.x - global_position.x, _crossing_exit_pos.z - global_position.z).length()
+			var dist_entry_xz: float = Vector2(_crossing_entry_pos.x - global_position.x, _crossing_entry_pos.z - global_position.z).length()
+			if _crossing_timer <= 0.0 or dist_exit_xz <= 0.62:
+				_door_ignore_cooldowns[_crossing_door.get_instance_id()] = Time.get_ticks_msec() + 2100
+				_crossing_door = null
+				_crossing_stage = 0
+				_has_door_waypoint = false
+			else:
+				if _crossing_stage == 1 and (dist_entry_xz <= 0.68 or dist_door_xz <= 0.85 or dist_exit_xz < dist_entry_xz):
+					_crossing_stage = 2
+				var step_target: Vector3 = _crossing_entry_pos if _crossing_stage == 1 else _crossing_exit_pos
+				var to_st: Vector3 = step_target - global_position
+				to_st.y = 0.0
+				var st_dir: Vector3 = to_st.normalized() if to_st.length_squared() > 0.001 else Vector3.FORWARD
+				# En fase 2 (atravesando el marco), avanzar recto sin dejar que el marco/hoja lo desvíe atrás
+				if _crossing_stage == 2 and dist_door_xz <= 1.25:
+					return st_dir
+				return _steer_around_walls(st_dir, delta)
+
+	# 2. CAMINO DIRECTO LIBRE (ignorando puertas abiertas/cercanas)
 	var direct_clear: bool = absf(goal_pos.y - global_position.y) <= 1.65 and _has_clear_line_to_point(goal_pos)
 	if direct_clear:
 		_has_door_waypoint = false
@@ -1511,21 +1880,19 @@ func _compute_wall_aware_move_dir(goal_pos: Vector3, delta: float) -> Vector3:
 		var raw: Vector3 = to_goal.normalized() if to_goal.length_squared() > 0.001 else Vector3.FORWARD
 		return _steer_around_walls(raw, delta)
 
-	# Buscar o refrescar ruta por puerta física (`env_door`) para salir/entrar de cuartos cerrados
-	if not _has_door_waypoint or _door_nav_refresh_timer <= 0.0:
-		_door_nav_refresh_timer = 0.35
+	# 3. BUSCAR PUERTA PARA COMPROMETER CRUCE (solo si no estamos ya cruzando una)
+	if _door_nav_refresh_timer <= 0.0:
+		_door_nav_refresh_timer = 0.42
 		_refresh_doorway_waypoint(goal_pos)
 
-	var target_p: Vector3 = goal_pos
-	if _has_door_waypoint:
-		var dist_wp: float = Vector2(_active_door_waypoint.x - global_position.x, _active_door_waypoint.z - global_position.z).length()
-		if dist_wp <= 0.55:
-			_has_door_waypoint = false
-			_door_nav_refresh_timer = 0.0
-		else:
-			target_p = _active_door_waypoint
+	if _crossing_door != null and is_instance_valid(_crossing_door):
+		var first_t: Vector3 = _crossing_entry_pos if _crossing_stage == 1 else _crossing_exit_pos
+		var to_f: Vector3 = first_t - global_position
+		to_f.y = 0.0
+		var f_dir: Vector3 = to_f.normalized() if to_f.length_squared() > 0.001 else Vector3.FORWARD
+		return _steer_around_walls(f_dir, delta)
 
-	var to_t: Vector3 = target_p - global_position
+	var to_t: Vector3 = goal_pos - global_position
 	to_t.y = 0.0
 	var desired: Vector3 = to_t.normalized() if to_t.length_squared() > 0.001 else Vector3.FORWARD
 	return _steer_around_walls(desired, delta)
@@ -1536,8 +1903,11 @@ func _refresh_doorway_waypoint(goal_pos: Vector3) -> void:
 	var tree: SceneTree = get_tree()
 	if tree == null:
 		return
+	var now_ms: int = Time.get_ticks_msec()
 	var best_score: float = -9999.0
-	var best_wp: Vector3 = Vector3.ZERO
+	var best_door: InteractiveDoor = null
+	var best_entry: Vector3 = Vector3.ZERO
+	var best_exit: Vector3 = Vector3.ZERO
 
 	for node: Node in tree.get_nodes_in_group(&"env_door"):
 		if not (node is InteractiveDoor):
@@ -1546,7 +1916,10 @@ func _refresh_doorway_waypoint(goal_pos: Vector3) -> void:
 		if absf(door.global_position.y - global_position.y) > 1.85:
 			continue
 		var dist_self_door: float = global_position.distance_to(door.global_position)
-		if dist_self_door > 12.0:
+		if dist_self_door > 13.0:
+			continue
+		var cd_until: int = int(_door_ignore_cooldowns.get(door.get_instance_id(), 0))
+		if cd_until > now_ms and dist_self_door < 2.2:
 			continue
 
 		var door_excl: Array[RID] = []
@@ -1557,39 +1930,54 @@ func _refresh_doorway_waypoint(goal_pos: Vector3) -> void:
 		door_normal.y = 0.0
 		door_normal = door_normal.normalized() if door_normal.length_squared() > 0.001 else Vector3.FORWARD
 
-		var side_a: Vector3 = door.global_position + door_normal * 1.05
-		var side_b: Vector3 = door.global_position - door_normal * 1.05
+		var side_a: Vector3 = door.global_position + door_normal * 1.38
+		var side_b: Vector3 = door.global_position - door_normal * 1.38
 
-		# Determinar qué lado está más cerca del NPC (near) y cuál del objetivo (far)
-		var near_side: Vector3 = side_a if global_position.distance_squared_to(side_a) < global_position.distance_squared_to(side_b) else side_b
-		var far_side: Vector3 = side_b if near_side == side_a else side_a
+		# CLAVE ANTI-PING-PONG: el lado de SALIDA es siempre el que está más cerca de `goal_pos` (nunca se invierte al cruzar)
+		var exit_side: Vector3 = side_a if goal_pos.distance_squared_to(side_a) < goal_pos.distance_squared_to(side_b) else side_b
+		var exit_dir_n: Vector3 = door_normal if exit_side == side_a else -door_normal
+		var entry_side: Vector3 = door.global_position - exit_dir_n * 0.72
 
-		var can_reach_door: bool = _has_clear_line_to_point(door.global_position, door_excl) or _has_clear_line_to_point(near_side, door_excl)
+		# Si ya estamos del lado de salida y la puerta queda detrás de nosotros, no volver a meterse
+		if global_position.distance_squared_to(exit_side) < global_position.distance_squared_to(entry_side) and dist_self_door < 2.0:
+			continue
+
+		var can_reach_door: bool = _has_clear_line_to_point(entry_side, door_excl) or _has_clear_line_to_point(door.global_position, door_excl)
 		if not can_reach_door:
 			continue
 
-		var far_sees_goal: bool = _has_clear_segment(far_side, goal_pos, door_excl)
-		var total_path_len: float = dist_self_door + far_side.distance_to(goal_pos)
-		var score: float = (18.0 if far_sees_goal else 4.0) - total_path_len * 0.75
+		var far_sees_goal: bool = _has_clear_segment(exit_side, goal_pos, door_excl)
+		var total_path_len: float = dist_self_door + exit_side.distance_to(goal_pos)
+		var score: float = (20.0 if far_sees_goal else 5.0) - total_path_len * 0.75
 		if score > best_score:
 			best_score = score
-			# Si todavía está lejos del umbral, caminar al umbral; una vez en el umbral, cruzar al lado opuesto
-			best_wp = far_side if dist_self_door < 0.85 else door.global_position
+			best_door = door
+			best_entry = entry_side
+			best_exit = exit_side
 
-	if best_score > -9000.0:
-		_active_door_waypoint = best_wp
+	if best_door != null:
+		_crossing_door = best_door
+		_crossing_entry_pos = best_entry
+		_crossing_exit_pos = best_exit
+		_crossing_stage = 2 if global_position.distance_to(best_door.global_position) < 0.90 else 1
+		_crossing_timer = 3.4
+		_active_door_waypoint = best_exit
 		_has_door_waypoint = true
 
 
 func _auto_open_blocking_doors_nearby() -> void:
-	# Las puertas ya no se abren mágicamente: se empujan físicamente al acercarse con brazo apoyado
+	# Empuja físicamente puertas en la trayectoria; si está cruzando una puerta comprometida, la abre con decisión
+	if _crossing_door != null and is_instance_valid(_crossing_door):
+		if _crossing_door.global_position.distance_to(global_position) <= 1.55:
+			_crossing_door.npc_open_through(global_position, _crossing_exit_pos, is_combat_active)
 	var move_v: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	if move_v.length_squared() < 0.04 and visual_root != null:
 		move_v = -visual_root.global_transform.basis.z * 1.4
 	update_door_push_interaction(move_v, get_physics_process_delta_time())
 
 
-## Abanico de 12 rayos de contexto (360°) para rodear paredes, columnas, puertas y esquinas con fluidez natural.
+## Abanico de 12 rayos de contexto (360°) para rodear paredes, columnas y esquinas con fluidez natural,
+## excluyendo hojas de puertas abiertas o en cruce para jamás rebotar dentro de un umbral.
 func _steer_around_walls(desired_dir: Vector3, _delta: float) -> Vector3:
 	var flat_des: Vector3 = Vector3(desired_dir.x, 0.0, desired_dir.z)
 	if flat_des.length_squared() < 0.001:
@@ -1599,18 +1987,21 @@ func _steer_around_walls(desired_dir: Vector3, _delta: float) -> Vector3:
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var origin: Vector3 = global_position + Vector3(0.0, 1.02, 0.0)
 	var probe_dist: float = 2.05
+	var excl: Array[RID] = [get_rid()]
+	for dr: RID in _collect_ignored_door_rids(1.95):
+		excl.append(dr)
 
 	# Prueba rápida frontal: si está despejado al frente y a los lados cortos, mantener dirección limpia sin zigzagueo
 	var q_front: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + flat_des * 1.45, 1)
-	q_front.exclude = [get_rid()]
+	q_front.exclude = excl
 	var hit_front: Dictionary = space.intersect_ray(q_front)
 	if hit_front.is_empty():
 		var left_v: Vector3 = flat_des.rotated(Vector3.UP, deg_to_rad(32.0))
 		var right_v: Vector3 = flat_des.rotated(Vector3.UP, deg_to_rad(-32.0))
 		var ql: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + left_v * 0.88, 1)
-		ql.exclude = [get_rid()]
+		ql.exclude = excl
 		var qr: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + right_v * 0.88, 1)
-		qr.exclude = [get_rid()]
+		qr.exclude = excl
 		var hl: Dictionary = space.intersect_ray(ql)
 		var hr: Dictionary = space.intersect_ray(qr)
 		if hl.is_empty() and hr.is_empty():
@@ -1629,7 +2020,7 @@ func _steer_around_walls(desired_dir: Vector3, _delta: float) -> Vector3:
 		var ang: float = (TAU / 12.0) * float(k)
 		var cand: Vector3 = flat_des.rotated(Vector3.UP, ang)
 		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + cand * probe_dist, 1)
-		q.exclude = [get_rid()]
+		q.exclude = excl
 		var hit: Dictionary = space.intersect_ray(q)
 		var clear_ratio: float = 1.0
 		if not hit.is_empty():
@@ -1729,6 +2120,11 @@ func _on_enemy_state_changed(old_state: CombatEnums.CombatState, new_state: Comb
 		CombatEnums.CombatState.DEAD,
 	]:
 		_post_getup_recompose_timer = 0.0
+		_crossing_door = null
+		_crossing_stage = 0
+		if _weapon_seek_target != null and is_instance_valid(_weapon_seek_target):
+			_weapon_seek_target.release_reserve()
+		_weapon_seek_target = null
 		CombatDirector.release_attack_token(self, 2.2)
 
 	# Al levantarse de la lona (KNOCKED_DOWN -> IDLE/MOVING), jamás golpear en el primer frame:
