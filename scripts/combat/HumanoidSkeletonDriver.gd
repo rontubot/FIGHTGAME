@@ -620,7 +620,8 @@ func _process(delta: float) -> void:
 			_smoothed_hips_pos = target_hips_pos
 			_hips_pos_initialized = true
 		else:
-			var hips_alpha: float = 1.0 - exp(-24.0 * dt)
+			var hips_rate: float = 52.0 if _stickman.is_strike_active() else 24.0
+			var hips_alpha: float = 1.0 - exp(-hips_rate * dt)
 			_smoothed_hips_pos = _smoothed_hips_pos.lerp(target_hips_pos, hips_alpha)
 		base_hips_pose_pos = _smoothed_hips_pos
 		skeleton.set_bone_pose_position(_hips_bone_idx, base_hips_pose_pos)
@@ -658,8 +659,10 @@ func _process(delta: float) -> void:
 		var ref_tpose_inv: Basis = link["ref_tpose_inv"] as Basis
 		var delta_basis_char: Basis = (cur_joint_basis_char * ref_tpose_inv).orthonormalized()
 
-		# Mezcla suave progresiva para vértebras (Spine/Spine1) y clavículas (LeftShoulder/RightShoulder)
+		# Mezcla suave progresiva para vértebras (Spine/Spine1) y clavículas; durante golpes activos las clavículas extienden al 100%
 		var blend_parent: float = float(link["blend_with_parent"])
+		if _stickman.is_strike_active() and (joint_node == _stickman.clavicle_l or joint_node == _stickman.clavicle_r):
+			blend_parent = 0.0
 		if blend_parent > 0.0 and link.has("parent_joint"):
 			var pj: Node3D = link["parent_joint"] as Node3D
 			if pj != null:
@@ -691,7 +694,7 @@ func _process(delta: float) -> void:
 				target_q = -target_q
 			var slerp_rate: float = float(link.get("slerp_rate", 26.0))
 			if _stickman.is_strike_active():
-				slerp_rate = maxf(slerp_rate, 68.0)
+				slerp_rate = maxf(slerp_rate, 115.0)
 			elif _stickman.is_parkour_airborne():
 				slerp_rate = maxf(slerp_rate, 46.0)
 			var alpha: float = 1.0 - exp(-slerp_rate * dt)
@@ -750,8 +753,9 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 		# para que el pie superior descanse arriba y el inferior apoye en el escalón de abajo sin flotar ni hundirse.
 		var fl_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_foot_bone_l).origin
 		var fr_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_foot_bone_r).origin
-		var step_l_off: float = _stair_step_l_y if _on_stair_steps else 0.0
-		var step_r_off: float = _stair_step_r_y if _on_stair_steps else 0.0
+		var use_step_heights: bool = _on_stair_steps or absf(_stair_step_l_y) > 0.03 or absf(_stair_step_r_y) > 0.03
+		var step_l_off: float = _stair_step_l_y if use_step_heights else 0.0
+		var step_r_off: float = _stair_step_r_y if use_step_heights else 0.0
 		target_corr_y = maxf((_foot_rest_y_char + step_l_off) - fl_char.y, (_foot_rest_y_char + step_r_off) - fr_char.y)
 
 		if _toe_bone_l >= 0:

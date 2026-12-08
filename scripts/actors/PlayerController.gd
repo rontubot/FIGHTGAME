@@ -391,8 +391,19 @@ func _physics_process(delta: float) -> void:
 				is_sprinting = false
 				if stickman_animator != null:
 					stickman_animator.set_sprinting(false)
-				velocity.x = move_toward(velocity.x, 0.0, friction * 1.25 * delta)
-				velocity.z = move_toward(velocity.z, 0.0, friction * 1.25 * delta)
+				if not combat_component.has_active_lunge():
+					velocity.x = move_toward(velocity.x, 0.0, friction * 1.25 * delta)
+					velocity.z = move_toward(velocity.z, 0.0, friction * 1.25 * delta)
+				# Ejecutar siempre física real (gravedad + floor_snap + move_and_slide) salvo en saltos de parkour/remates:
+				# evita por completo flotar en el aire al golpear avanzando por escaleras.
+				var locked_cinematic: bool = env_component.is_vaulting or combat_component.current_state in [
+					CombatEnums.CombatState.TAKEDOWN_ATTACKER,
+					CombatEnums.CombatState.TAKEDOWN_VICTIM,
+					CombatEnums.CombatState.COUNTERING,
+					CombatEnums.CombatState.GRAPPLED_VICTIM,
+				]
+				if not locked_cinematic:
+					move_and_slide()
 				update_locomotion_animation(velocity)
 
 		_update_player_status_card_tag(false, Vector2.ZERO)

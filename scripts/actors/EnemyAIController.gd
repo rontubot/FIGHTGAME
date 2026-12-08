@@ -603,8 +603,17 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		update_locomotion_animation(velocity)
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
+		if not combat_component.has_active_lunge():
+			velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
+			velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
+		var ai_locked_cin: bool = (env_component != null and env_component.is_vaulting) or combat_component.current_state in [
+			CombatEnums.CombatState.TAKEDOWN_ATTACKER,
+			CombatEnums.CombatState.TAKEDOWN_VICTIM,
+			CombatEnums.CombatState.COUNTERING,
+			CombatEnums.CombatState.GRAPPLED_VICTIM,
+		]
+		if not ai_locked_cin:
+			move_and_slide()
 		update_locomotion_animation(velocity)
 
 	enforce_fighter_body_separation(delta, 0.88)

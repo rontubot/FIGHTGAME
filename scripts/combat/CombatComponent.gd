@@ -35,9 +35,9 @@ signal moveset_changed(new_moveset: MovesetResource)
 
 @export_group("Combat Tuning")
 @export var soft_lock_cone_degrees: float = 115.0
-## Alcance real de boxeo con paso explosivo hacia el blanco (rectos largos y hooks amplios).
-@export var magnetic_lunge_speed: float = 11.8
-@export var max_lunge_step: float = 1.75
+## Alcance real de boxeo con paso físico explosivo hacia el blanco (siempre pegado al piso/escaleras).
+@export var magnetic_lunge_speed: float = 13.5
+@export var max_lunge_step: float = 2.05
 @export var takedown_range: float = 2.5
 @export var takedown_duration: float = 0.55
 @export var knockdown_duration: float = 2.65
@@ -120,6 +120,10 @@ var _hit_victims_this_attack: Array[Node3D] = []
 var _prev_strike_socket_pos: Vector3 = Vector3.ZERO
 var _strike_query_sphere: SphereShape3D = null
 var _knockback_velocity: Vector3 = Vector3.ZERO
+var _lunge_velocity: Vector3 = Vector3.ZERO
+var _lunge_timer: float = 0.0
+var _lunge_target: Node3D = null
+var _lunge_stop_dist: float = 0.86
 var _active_strike_aim_world_pos: Vector3 = Vector3.ZERO
 var _active_strike_aim_pitch_deg: float = 0.0
 ## Resistencia localizada por zona anatómica del modelo 3D (Cara, Torso, Espalda, Brazos, Piernas)
@@ -330,6 +334,27 @@ func _physics_process(delta: float) -> void:
 			_last_attack_id = &""
 			_last_anim_state = &""
 			_last_strike_hand = 0
+
+	# Paso físico de ataque (reemplaza el antiguo tween de global_position que hacía flotar en escaleras):
+	# aplica velocidad horizontal controlada para que CharacterBody3D + gravedad + floor_snap bajen/suban escalones pegados al suelo.
+	if _lunge_timer > 0.0 and owner_body != null:
+		_lunge_timer = maxf(0.0, _lunge_timer - delta)
+		var cancel_lunge: bool = current_state not in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.COUNTERING, CombatEnums.CombatState.TAKEDOWN_ATTACKER]
+		if not cancel_lunge and _lunge_target != null and is_instance_valid(_lunge_target):
+			var to_lt: Vector3 = _lunge_target.global_position - owner_body.global_position
+			to_lt.y = 0.0
+			if _lunge_velocity.dot(to_lt) > 0.0 and to_lt.length() <= _lunge_stop_dist:
+				cancel_lunge = true
+		if cancel_lunge:
+			_lunge_timer = 0.0
+			_lunge_velocity = Vector3.ZERO
+			_lunge_target = null
+		else:
+			owner_body.velocity.x = _lunge_velocity.x
+			owner_body.velocity.z = _lunge_velocity.z
+	elif _lunge_velocity.length_squared() > 0.01:
+		_lunge_velocity = Vector3.ZERO
+		_lunge_target = null
 
 	# Gestión de knockback físico y detección de impacto contra puertas (`env_door`), paredes (`env_wall`), props y otros cuerpos
 	if _knockback_velocity.length_squared() > 0.04 and owner_body != null:
@@ -3309,10 +3334,10 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 			_face_direction_smoothly(free_dir, 0.075)
 		else:
 			free_dir = _get_forward_dir()
-		# Paso atlético real hacia adelante incluso al golpear al aire (rectos largos y hooks con empuje de pies)
-		var free_step: float = 0.48 if is_straight_strike else (0.40 if is_hook_strike else 0.30)
+		# Paso atlético físico real hacia adelante incluso al golpear al aire (rectos largos y hooks con empuje de pies)
+		var free_step: float = 0.64 if is_straight_strike else (0.54 if is_hook_strike else 0.42)
 		if is_stationary_ko:
-			free_step = 0.28
+			free_step = 0.36
 		_perform_free_strike_step(free_dir, free_step, lunge_dur)
 
 	_set_state(CombatEnums.CombatState.STARTUP)
@@ -3478,7 +3503,7 @@ func _poll_physical_strike_contact() -> void:
 	var anim_low: String = String(active_attack.animation_state).to_lower()
 	var is_straight_reach: bool = anim_low.contains("jab") or anim_low.contains("cross") or anim_low.contains("superman")
 	var is_hook_reach: bool = anim_low.contains("hook") or anim_low.contains("overhand") or anim_low.contains("haymaker") or anim_low.contains("backfist")
-	var tip_len: float = 0.62 if is_wep else (0.32 if (is_low_ground or is_low_kick) else (0.34 if is_straight_reach else (0.30 if is_hook_reach else 0.26)))
+	var tip_len: float = 0.68 if is_wep else (0.36 if (is_low_ground or is_low_kick) else (0.42 if is_straight_reach else (0.37 if is_hook_reach else 0.32)))
 	var strike_dir_3d: Vector3 = fwd
 	var on_elevation_diff: bool = false
 	var target_is_stunned: bool = false
@@ -4083,11 +4108,21 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 
 	if _magnet_tween != null and _magnet_tween.is_valid():
 		_magnet_tween.kill()
-	_magnet_tween = create_tween()
-	_magnet_tween.tween_property(owner_body, "global_position", dest, maxf(0.08, duration)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	# Impulso físico real (velocidad XZ) en lugar de teletransportar global_position:
+	# así la gravedad y floor_snap mantienen los pies pegados a las escaleras al atacar bajando o subiendo.
+	var step_dist_real: float = Vector2(dest.x - owner_body.global_position.x, dest.z - owner_body.global_position.z).length()
+	if step_dist_real < 0.03:
+		return
+	var lunge_time: float = maxf(0.10, duration)
+	_lunge_velocity = step_dir * clampf(step_dist_real / lunge_time, 1.2, 13.5)
+	_lunge_timer = lunge_time
+	_lunge_target = target
+	_lunge_stop_dist = safe_dist
+	owner_body.velocity.x = _lunge_velocity.x
+	owner_body.velocity.z = _lunge_velocity.z
 
 
-## Paso atlético frontal al lanzar golpes sin objetivo fijado (rectos largos, hooks amplios y voleas).
+## Paso atlético físico frontal al lanzar golpes sin objetivo fijado (100% pegado al suelo/escaleras vía move_and_slide).
 func _perform_free_strike_step(step_dir_world: Vector3, step_dist: float, duration: float) -> void:
 	if owner_body == null or step_dist < 0.04:
 		return
@@ -4109,12 +4144,22 @@ func _perform_free_strike_step(step_dir_world: Vector3, step_dist: float, durati
 	if not hit.is_empty():
 		var hit_pos: Vector3 = hit["position"] as Vector3
 		dest = Vector3(hit_pos.x, owner_body.global_position.y, hit_pos.z) - dir * 0.45
-	if owner_body.global_position.distance_to(dest) < 0.04:
+	var real_dist: float = Vector2(dest.x - owner_body.global_position.x, dest.z - owner_body.global_position.z).length()
+	if real_dist < 0.04:
 		return
 	if _magnet_tween != null and _magnet_tween.is_valid():
 		_magnet_tween.kill()
-	_magnet_tween = create_tween()
-	_magnet_tween.tween_property(owner_body, "global_position", dest, maxf(0.09, duration)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	var lunge_time: float = maxf(0.10, duration)
+	_lunge_velocity = dir * clampf(real_dist / lunge_time, 1.0, 9.5)
+	_lunge_timer = lunge_time
+	_lunge_target = null
+	_lunge_stop_dist = 0.0
+	owner_body.velocity.x = _lunge_velocity.x
+	owner_body.velocity.z = _lunge_velocity.z
+
+
+func has_active_lunge() -> bool:
+	return _lunge_timer > 0.0
 
 
 func _apply_wall_slam_bonus(hp_bonus: float, structure_bonus: float, hard_slam: bool = true) -> void:

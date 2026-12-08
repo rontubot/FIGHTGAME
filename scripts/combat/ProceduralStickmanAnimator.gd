@@ -2858,16 +2858,14 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 					res["hip_l"] = (res["hip_l"] as Vector3) + Vector3(mid_arc * 18.0, 0.0, 0.0)
 					res["chest"] = (res["chest"] as Vector3) + Vector3(-mid_arc * 10.0, mid_arc * 12.0, 0.0)
 				elif is_hook:
-					# Cruzado / Gancho profesional: el codo se eleva paralelo al piso trazando un arco circular tenso de 90°
+					# Cruzado / Gancho largo: mantiene el codo abierto para máxima extensión en arco sin encoger el brazo
 					var is_body_h: bool = anim_s.contains("body")
-					res[sh_k] = (res[sh_k] as Vector3) + Vector3((-4.0 if is_body_h else 4.0) * mid_arc, -sgn * mid_arc * 18.0, sgn * mid_arc * (18.0 if is_body_h else 26.0))
-					res[el_k] = (res[el_k] as Vector3) + Vector3(mid_arc * 6.0, 0.0, 0.0)
+					res[sh_k] = (res[sh_k] as Vector3) + Vector3((-3.0 if is_body_h else 4.0) * mid_arc, -sgn * mid_arc * 16.0, sgn * mid_arc * (14.0 if is_body_h else 22.0))
 				elif is_upper:
-					# Uppercut profesional: el hombro cae ligeramente antes de disparar verticalmente desde las piernas
-					res[sh_k] = (res[sh_k] as Vector3) + Vector3(-mid_arc * 20.0, sgn * mid_arc * 8.0, sgn * mid_arc * 6.0)
-					res[el_k] = (res[el_k] as Vector3) + Vector3(mid_arc * 12.0, 0.0, 0.0)
+					# Uppercut largo ascendente: proyecta el brazo extendido hacia adelante y arriba sin encoger el codo
+					res[sh_k] = (res[sh_k] as Vector3) + Vector3(-mid_arc * 16.0, sgn * mid_arc * 6.0, sgn * mid_arc * 4.0)
 					if anim_s.contains("gazelle"):
-						res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, mid_arc * 0.11, -mid_arc * 0.09)
+						res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, mid_arc * 0.11, -mid_arc * 0.11)
 				elif is_overhand:
 					# Volea Overhand profesional: cabeza sale de la línea central y puño cae en parábola letal sobre la guardia
 					res[sh_k] = (res[sh_k] as Vector3) + Vector3(mid_arc * 22.0, -sgn * mid_arc * 12.0, sgn * mid_arc * 26.0)
@@ -2901,12 +2899,12 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 			return res
 
 		_:
-			# RECOVERY: retracción elástica disciplinada de boxeador (el puño vuelve rápido a la mejilla antes que la cadera)
+			# RECOVERY: mantiene brevemente la extensión máxima visible (~18%) antes de recoger el puño limpio a la guardia
 			var rec_fat: float = clampf((0.55 - _stamina_ratio) / 0.55, 0.0, 1.0)
-			var raw_lag: float = (0.14 if _active_attack_is_raw_ko else 0.0) + rec_fat * 0.14
-			var t_arm_ret: float = smoothstep(raw_lag, minf(0.92, 0.54 + raw_lag), t)
-			var t_torso_ret: float = smoothstep(0.08 + raw_lag * 0.5, 0.86, t)
-			var t_legs_ret: float = smoothstep(0.14, 0.96, t)
+			var raw_lag: float = 0.18 + (0.10 if _active_attack_is_raw_ko else 0.0) + rec_fat * 0.12
+			var t_arm_ret: float = smoothstep(raw_lag, minf(0.96, 0.66 + raw_lag), t)
+			var t_torso_ret: float = smoothstep(0.14 + raw_lag * 0.5, 0.90, t)
+			var t_legs_ret: float = smoothstep(0.18, 0.98, t)
 			var rec: Dictionary = _blend_poses(launch, return_base_pose, t_legs_ret)
 			for k: String in ["waist", "chest", "neck", "head", "clavicle_l", "clavicle_r"]:
 				rec[k] = (launch.get(k, Vector3.ZERO) as Vector3).lerp(return_base_pose.get(k, Vector3.ZERO) as Vector3, t_torso_ret)
@@ -4254,14 +4252,14 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_r"] = Vector3(62.0, 8.0, 6.0)
 				p["elbow_r"] = Vector3(118.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.045, 0.835, -0.28)
-				p["pelvis"] = Vector3(0.0, -38.0, -3.0)
-				p["waist"] = Vector3(-14.0, -22.0, -6.0)
-				p["chest"] = Vector3(-15.0, -28.0, -8.0)
-				p["neck"] = Vector3(4.0, 38.0, 5.0)
-				p["head"] = Vector3(0.0, 42.0, 5.0) # Mentón clavado detrás del hombro izquierdo
-				p["clavicle_l"] = Vector3(5.0, -40.0, -14.0)
-				p["shoulder_l"] = Vector3(96.0, -3.0, -1.0)
+				p["pelvis_pos"] = Vector3(-0.045, 0.825, -0.35)
+				p["pelvis"] = Vector3(0.0, -42.0, -3.0)
+				p["waist"] = Vector3(-17.0, -25.0, -6.0)
+				p["chest"] = Vector3(-18.0, -32.0, -8.0)
+				p["neck"] = Vector3(6.0, 42.0, 5.0)
+				p["head"] = Vector3(2.0, 46.0, 5.0) # Mentón clavado detrás del hombro izquierdo
+				p["clavicle_l"] = Vector3(6.0, -48.0, -14.0)
+				p["shoulder_l"] = Vector3(96.0, -2.0, 0.0)
 				p["elbow_l"] = Vector3(0.0, 0.0, 0.0)
 				p["wrist_l"] = Vector3(6.0, -94.0, 0.0) # Pronación en sacacorchos al impacto
 				p["clavicle_r"] = Vector3(2.0, 6.0, 5.0)
@@ -4292,14 +4290,14 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_l"] = Vector3(64.0, -6.0, -6.0)
 				p["elbow_l"] = Vector3(112.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.095, 0.805, -0.32)
-				p["pelvis"] = Vector3(0.0, 40.0, 6.0)
-				p["waist"] = Vector3(-17.0, 30.0, 15.0)
-				p["chest"] = Vector3(-18.0, 36.0, 16.0)
-				p["neck"] = Vector3(6.0, -44.0, -8.0)
-				p["head"] = Vector3(0.0, -50.0, -8.0) # Mirada fija al blanco con mentón cubierto
-				p["clavicle_r"] = Vector3(6.0, 42.0, 14.0)
-				p["shoulder_r"] = Vector3(97.0, 3.0, 1.0)
+				p["pelvis_pos"] = Vector3(-0.095, 0.795, -0.39)
+				p["pelvis"] = Vector3(0.0, 44.0, 6.0)
+				p["waist"] = Vector3(-20.0, 34.0, 15.0)
+				p["chest"] = Vector3(-21.0, 40.0, 16.0)
+				p["neck"] = Vector3(8.0, -48.0, -8.0)
+				p["head"] = Vector3(2.0, -54.0, -8.0) # Mirada fija al blanco con mentón cubierto
+				p["clavicle_r"] = Vector3(6.0, 50.0, 14.0)
+				p["shoulder_r"] = Vector3(97.0, 2.0, 0.0)
 				p["elbow_r"] = Vector3(0.0, 0.0, 0.0)
 				p["wrist_r"] = Vector3(6.0, 96.0, 0.0) # Pronación total en impacto
 				p["clavicle_l"] = Vector3(0.0, 16.0, -6.0) # Hombro izq. tira atrás creando torque real
@@ -4328,15 +4326,15 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_r"] = Vector3(64.0, 9.0, 6.0)
 				p["elbow_r"] = Vector3(120.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(0.095, 0.825, -0.24)
-				p["pelvis"] = Vector3(0.0, -46.0, -6.0)
-				p["waist"] = Vector3(-16.0, -30.0, -14.0)
-				p["chest"] = Vector3(-16.0, -34.0, -15.0)
-				p["neck"] = Vector3(6.0, 46.0, 8.0)
-				p["head"] = Vector3(4.0, 50.0, 8.0)
-				p["clavicle_l"] = Vector3(5.0, -34.0, -12.0)
-				p["shoulder_l"] = Vector3(94.0, -40.0, -30.0) # Cruzado largo de alcance amplio atravesando la mandíbula
-				p["elbow_l"] = Vector3(60.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(0.095, 0.815, -0.31)
+				p["pelvis"] = Vector3(0.0, -48.0, -6.0)
+				p["waist"] = Vector3(-18.0, -34.0, -14.0)
+				p["chest"] = Vector3(-18.0, -38.0, -15.0)
+				p["neck"] = Vector3(6.0, 48.0, 8.0)
+				p["head"] = Vector3(4.0, 52.0, 8.0)
+				p["clavicle_l"] = Vector3(6.0, -42.0, -12.0)
+				p["shoulder_l"] = Vector3(95.0, -32.0, -24.0) # Cruzado muy largo con brazo extendido en arco amplio
+				p["elbow_l"] = Vector3(32.0, 0.0, 0.0)
 				p["wrist_l"] = Vector3(4.0, -45.0, 0.0)
 				p["clavicle_r"] = Vector3(2.0, 6.0, 6.0)
 				p["shoulder_r"] = Vector3(64.0, 9.0, 6.0) # Guardia derecha limpia en la mejilla
@@ -4363,15 +4361,15 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_l"] = Vector3(64.0, -8.0, -6.0)
 				p["elbow_l"] = Vector3(120.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.095, 0.820, -0.25)
-				p["pelvis"] = Vector3(0.0, 44.0, 6.0)
-				p["waist"] = Vector3(-16.0, 30.0, 14.0)
-				p["chest"] = Vector3(-16.0, 34.0, 15.0)
-				p["neck"] = Vector3(6.0, -46.0, -8.0)
-				p["head"] = Vector3(4.0, -50.0, -8.0)
-				p["clavicle_r"] = Vector3(5.0, 34.0, 12.0)
-				p["shoulder_r"] = Vector3(94.0, 40.0, 30.0)
-				p["elbow_r"] = Vector3(60.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.095, 0.810, -0.33)
+				p["pelvis"] = Vector3(0.0, 48.0, 6.0)
+				p["waist"] = Vector3(-18.0, 34.0, 14.0)
+				p["chest"] = Vector3(-18.0, 38.0, 15.0)
+				p["neck"] = Vector3(6.0, -48.0, -8.0)
+				p["head"] = Vector3(4.0, -52.0, -8.0)
+				p["clavicle_r"] = Vector3(6.0, 42.0, 12.0)
+				p["shoulder_r"] = Vector3(95.0, 32.0, 24.0)
+				p["elbow_r"] = Vector3(32.0, 0.0, 0.0)
 				p["wrist_r"] = Vector3(4.0, 45.0, 0.0)
 				p["clavicle_l"] = Vector3(2.0, -6.0, -6.0)
 				p["shoulder_l"] = Vector3(64.0, -8.0, -6.0)
@@ -4395,15 +4393,15 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_l"] = Vector3(66.0, -24.0, 18.0)
 				p["elbow_l"] = Vector3(132.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.06, 0.77, -0.23)
-				p["pelvis"] = Vector3(0.0, 36.0, 4.0)
-				p["waist"] = Vector3(-18.0, 28.0, 10.0)
-				p["chest"] = Vector3(-16.0, 28.0, 10.0)
-				p["neck"] = Vector3(8.0, -38.0, -5.0)
-				p["head"] = Vector3(5.0, -40.0, -5.0)
-				p["clavicle_r"] = Vector3(5.0, 30.0, 10.0)
-				p["shoulder_r"] = Vector3(72.0, 42.0, 16.0)
-				p["elbow_r"] = Vector3(66.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.06, 0.76, -0.30)
+				p["pelvis"] = Vector3(0.0, 40.0, 4.0)
+				p["waist"] = Vector3(-20.0, 32.0, 10.0)
+				p["chest"] = Vector3(-18.0, 32.0, 10.0)
+				p["neck"] = Vector3(8.0, -40.0, -5.0)
+				p["head"] = Vector3(5.0, -42.0, -5.0)
+				p["clavicle_r"] = Vector3(6.0, 38.0, 10.0)
+				p["shoulder_r"] = Vector3(76.0, 34.0, 14.0)
+				p["elbow_r"] = Vector3(38.0, 0.0, 0.0)
 				p["wrist_r"] = Vector3(4.0, 32.0, 0.0)
 				p["shoulder_l"] = Vector3(66.0, -24.0, 18.0)
 				p["elbow_l"] = Vector3(132.0, 0.0, 0.0)
@@ -4426,15 +4424,15 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_r"] = Vector3(66.0, 26.0, -18.0)
 				p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(0.055, 0.79, -0.23)
-				p["pelvis"] = Vector3(0.0, -42.0, -4.0)
-				p["waist"] = Vector3(-16.0, -28.0, -10.0)
-				p["chest"] = Vector3(-15.0, -30.0, -10.0)
-				p["neck"] = Vector3(8.0, 42.0, 5.0)
-				p["head"] = Vector3(5.0, 44.0, 5.0)
-				p["clavicle_l"] = Vector3(5.0, -30.0, -10.0)
-				p["shoulder_l"] = Vector3(74.0, -40.0, -18.0)
-				p["elbow_l"] = Vector3(68.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(0.055, 0.78, -0.30)
+				p["pelvis"] = Vector3(0.0, -46.0, -4.0)
+				p["waist"] = Vector3(-18.0, -32.0, -10.0)
+				p["chest"] = Vector3(-17.0, -34.0, -10.0)
+				p["neck"] = Vector3(8.0, 44.0, 5.0)
+				p["head"] = Vector3(5.0, 46.0, 5.0)
+				p["clavicle_l"] = Vector3(6.0, -38.0, -10.0)
+				p["shoulder_l"] = Vector3(78.0, -32.0, -16.0)
+				p["elbow_l"] = Vector3(38.0, 0.0, 0.0)
 				p["wrist_l"] = Vector3(4.0, -32.0, 0.0)
 				p["shoulder_r"] = Vector3(66.0, 26.0, -18.0)
 				p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
@@ -4456,15 +4454,15 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_l"] = Vector3(62.0, -24.0, 18.0)
 				p["elbow_l"] = Vector3(132.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.14, 0.78, -0.30)
-				p["pelvis"] = Vector3(0.0, 44.0, 6.0)
-				p["waist"] = Vector3(-20.0, 32.0, 18.0)
-				p["chest"] = Vector3(-20.0, 34.0, 18.0)
-				p["neck"] = Vector3(10.0, -44.0, -10.0)
-				p["head"] = Vector3(8.0, -48.0, -10.0)
-				p["clavicle_r"] = Vector3(6.0, 38.0, 14.0)
-				p["shoulder_r"] = Vector3(110.0, 28.0, 18.0)
-				p["elbow_r"] = Vector3(10.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.14, 0.77, -0.37)
+				p["pelvis"] = Vector3(0.0, 46.0, 6.0)
+				p["waist"] = Vector3(-22.0, 34.0, 18.0)
+				p["chest"] = Vector3(-22.0, 36.0, 18.0)
+				p["neck"] = Vector3(10.0, -46.0, -10.0)
+				p["head"] = Vector3(8.0, -50.0, -10.0)
+				p["clavicle_r"] = Vector3(6.0, 44.0, 14.0)
+				p["shoulder_r"] = Vector3(108.0, 22.0, 14.0)
+				p["elbow_r"] = Vector3(2.0, 0.0, 0.0)
 				p["wrist_r"] = Vector3(8.0, 96.0, 0.0)
 				p["clavicle_l"] = Vector3(0.0, 16.0, -8.0)
 				p["shoulder_l"] = Vector3(58.0, -24.0, 20.0)
@@ -4494,15 +4492,15 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["knee_r"] = Vector3(-74.0, 0.0, 0.0)
 				p["ankle_r"] = Vector3(36.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.05, 0.96, -0.24)
-				p["pelvis"] = Vector3(0.0, 30.0, 4.0)
-				p["waist"] = Vector3(4.0, 22.0, 10.0)
-				p["chest"] = Vector3(6.0, 24.0, 10.0)
-				p["neck"] = Vector3(-2.0, -32.0, -5.0)
-				p["head"] = Vector3(-4.0, -36.0, -5.0)
-				p["clavicle_r"] = Vector3(6.0, 30.0, 14.0)
-				p["shoulder_r"] = Vector3(116.0, 12.0, -8.0)
-				p["elbow_r"] = Vector3(62.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.05, 0.95, -0.31)
+				p["pelvis"] = Vector3(0.0, 34.0, 4.0)
+				p["waist"] = Vector3(2.0, 26.0, 10.0)
+				p["chest"] = Vector3(4.0, 28.0, 10.0)
+				p["neck"] = Vector3(-2.0, -34.0, -5.0)
+				p["head"] = Vector3(-4.0, -38.0, -5.0)
+				p["clavicle_r"] = Vector3(6.0, 38.0, 14.0)
+				p["shoulder_r"] = Vector3(108.0, 10.0, -6.0)
+				p["elbow_r"] = Vector3(36.0, 0.0, 0.0)
 				p["wrist_r"] = Vector3(0.0, -84.0, 0.0) # Supinación completa (palma mirando al rostro)
 				p["shoulder_l"] = Vector3(64.0, -26.0, 18.0)
 				p["elbow_l"] = Vector3(134.0, 0.0, 0.0)
@@ -4528,15 +4526,15 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["knee_l"] = Vector3(-78.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(22.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(0.05, 0.96, -0.24)
-				p["pelvis"] = Vector3(0.0, -32.0, -4.0)
-				p["waist"] = Vector3(4.0, -24.0, -10.0)
-				p["chest"] = Vector3(6.0, -26.0, -10.0)
-				p["neck"] = Vector3(-2.0, 34.0, 5.0)
-				p["head"] = Vector3(-4.0, 38.0, 5.0)
-				p["clavicle_l"] = Vector3(6.0, -28.0, -14.0)
-				p["shoulder_l"] = Vector3(116.0, -12.0, 8.0)
-				p["elbow_l"] = Vector3(62.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(0.05, 0.95, -0.31)
+				p["pelvis"] = Vector3(0.0, -36.0, -4.0)
+				p["waist"] = Vector3(2.0, -28.0, -10.0)
+				p["chest"] = Vector3(4.0, -30.0, -10.0)
+				p["neck"] = Vector3(-2.0, 36.0, 5.0)
+				p["head"] = Vector3(-4.0, 40.0, 5.0)
+				p["clavicle_l"] = Vector3(6.0, -36.0, -14.0)
+				p["shoulder_l"] = Vector3(108.0, -10.0, 6.0)
+				p["elbow_l"] = Vector3(36.0, 0.0, 0.0)
 				p["wrist_l"] = Vector3(0.0, 84.0, 0.0)
 				p["shoulder_r"] = Vector3(66.0, 26.0, -18.0)
 				p["elbow_r"] = Vector3(134.0, 0.0, 0.0)
@@ -5374,8 +5372,9 @@ func _enforce_anatomical_pose_limits(p: Dictionary) -> void:
 
 func _integrate_spring_physics(target_pose: Dictionary, dt: float) -> void:
 	var target_pos: Vector3 = target_pose.get("pelvis_pos", Vector3(0.0, 0.90, 0.0)) as Vector3
-	var pos_k: float = 148.0 if _combat_state != CombatEnums.CombatState.DEAD else 88.0
-	var pos_c: float = 19.5 if _combat_state != CombatEnums.CombatState.DEAD else 15.0
+	var is_active_strike: bool = (_combat_state == CombatEnums.CombatState.ACTIVE)
+	var pos_k: float = 340.0 if is_active_strike else (148.0 if _combat_state != CombatEnums.CombatState.DEAD else 88.0)
+	var pos_c: float = 29.0 if is_active_strike else (19.5 if _combat_state != CombatEnums.CombatState.DEAD else 15.0)
 	var pos_accel: Vector3 = (target_pos - pelvis.position) * pos_k - _pelvis_pos_vel * pos_c
 	_pelvis_pos_vel += pos_accel * dt
 	pelvis.position += _pelvis_pos_vel * dt
@@ -5385,15 +5384,14 @@ func _integrate_spring_physics(target_pose: Dictionary, dt: float) -> void:
 	if _combat_state == CombatEnums.CombatState.VAULTING or is_parkour_airborne():
 		stiffness_scale = 1.85
 	elif _combat_state == CombatEnums.CombatState.ACTIVE or _combat_state == CombatEnums.CombatState.COUNTERING:
-		stiffness_scale = 2.65
+		stiffness_scale = 3.20
 	elif _combat_state == CombatEnums.CombatState.STARTUP:
-		stiffness_scale = 1.95
+		stiffness_scale = 2.10
 	elif _combat_state == CombatEnums.CombatState.DODGING:
 		stiffness_scale = 1.35
 	elif _combat_state == CombatEnums.CombatState.DEAD:
 		stiffness_scale = 0.45
 
-	var is_active_strike: bool = (_combat_state == CombatEnums.CombatState.ACTIVE)
 	for key_var: Variant in _springs.keys():
 		var key: StringName = key_var as StringName
 		var entry: Dictionary = _springs[key] as Dictionary
@@ -5410,9 +5408,9 @@ func _integrate_spring_physics(target_pose: Dictionary, dt: float) -> void:
 
 		var vel: Vector3 = entry["vel"] as Vector3
 		var joint_scale: float = stiffness_scale
-		# En golpes activos, los brazos responden con látigo real para alcanzar 100% de extensión sin retraso
+		# En golpes activos, brazos y clavículas responden con máxima velocidad para estirar el brazo al 100%
 		if is_active_strike and key in [&"clavicle_l", &"shoulder_l", &"elbow_l", &"wrist_l", &"clavicle_r", &"shoulder_r", &"elbow_r", &"wrist_r"]:
-			joint_scale = 4.25
+			joint_scale = 7.50
 		var k: float = float(entry["stiffness"]) * joint_scale
 		var c: float = float(entry["damping"]) * sqrt(joint_scale)
 
