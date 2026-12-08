@@ -28,9 +28,9 @@ signal stealth_state_changed(is_stealth: bool, stealth_target_ready: bool)
 @export var stagger_retreat_speed: float = 1.20
 
 @export_group("Combat Directional Dash (Shift Tap)")
-@export var combat_dash_speed: float = 7.4
-@export var combat_dash_duration: float = 0.24
-@export var combat_dash_cooldown: float = 0.40
+@export var combat_dash_speed: float = 4.95
+@export var combat_dash_duration: float = 0.34
+@export var combat_dash_cooldown: float = 0.42
 @export var shift_sprint_hold_threshold: float = 0.28
 
 @onready var camera_pivot: Node3D = $CameraPivot
@@ -62,10 +62,12 @@ var _space_hold_time: float = 0.0
 var _shift_hold_time: float = 0.0
 var _shift_started_in_combat: bool = false
 var _combat_dash_timer: float = 0.0
-var _combat_dash_duration_active: float = 0.24
+var _combat_dash_duration_active: float = 0.34
 var _combat_dash_cooldown_timer: float = 0.0
 var _combat_dash_world_dir: Vector3 = Vector3.ZERO
 var _combat_dash_local_dir: Vector2 = Vector2.ZERO
+var _combat_dash_lead_step_done: bool = false
+var _combat_dash_trail_step_done: bool = false
 
 
 func _ready() -> void:
@@ -273,17 +275,26 @@ func _physics_process(delta: float) -> void:
 		combat_component.set_planted_slip_state(false)
 
 		if _combat_dash_timer > 0.0 and not env_component.is_vaulting and combat_component.current_state == CombatEnums.CombatState.DODGING:
-			# Paso explosivo / dodge-sprint de combate en 360°: rápido, mantiene guardia y mira siempre al objetivo
+			# Paso real en 2 tiempos de boxeo (impulso -> zancada del pie adelantado -> recogida y frenada firme)
 			is_sprinting = false
 			_combat_dash_timer = maxf(0.0, _combat_dash_timer - delta)
 			var dash_u: float = clampf(1.0 - (_combat_dash_timer / maxf(0.05, _combat_dash_duration_active)), 0.0, 1.0)
-			var speed_curve: float = lerpf(1.18, 0.28, pow(dash_u, 1.35))
+			# Curva biomecánica de pisada (adiós efecto patinaje en hielo):
+			# 0.00-0.16 arranca empujando, 0.16-0.58 lleva el paso, 0.58-1.00 planta y frena en seco sobre los pies
+			var speed_curve: float = 0.0
+			if dash_u < 0.16:
+				speed_curve = lerpf(0.28, 1.08, smoothstep(0.0, 1.0, dash_u / 0.16))
+			elif dash_u < 0.58:
+				speed_curve = lerpf(1.08, 0.84, smoothstep(0.0, 1.0, (dash_u - 0.16) / 0.42))
+			else:
+				speed_curve = lerpf(0.84, 0.06, pow((dash_u - 0.58) / 0.42, 1.25))
+
 			var leg_mult: float = combat_component.get_leg_speed_multiplier()
 			var stam_fat_dash: float = combat_component.get_stamina_fatigue_factor()
 			var dash_leg_scale: float = lerpf(0.68, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0))
-			var dash_stam_scale: float = lerpf(1.0, 0.68, stam_fat_dash)
+			var dash_stam_scale: float = lerpf(1.0, 0.72, stam_fat_dash)
 			var wound_dash_scale: float = lerpf(1.0, 0.84, _injury_intensity)
-			var dir_scale: float = 0.94 if _combat_dash_local_dir.y < -0.5 else 1.0
+			var dir_scale: float = 0.90 if _combat_dash_local_dir.y < -0.5 else 1.0
 			var dash_vel: Vector3 = _combat_dash_world_dir * (combat_dash_speed * speed_curve * dash_leg_scale * dash_stam_scale * wound_dash_scale * dir_scale)
 			velocity.x = dash_vel.x
 			velocity.z = dash_vel.z
@@ -294,6 +305,15 @@ func _physics_process(delta: float) -> void:
 			if stickman_animator != null:
 				stickman_animator.set_sprinting(false)
 				stickman_animator.set_combat_dash_pose(_combat_dash_timer > 0.0, _combat_dash_local_dir, dash_u)
+				# Sonido real de doble pisada (tap-tap) sincronizado con el apoyo del pie guía y el pie trasero
+				if not _combat_dash_lead_step_done and dash_u >= 0.46:
+					_combat_dash_lead_step_done = true
+					var lead_is_left: bool = (_combat_dash_local_dir.x < -0.25) or (absf(_combat_dash_local_dir.x) <= 0.25 and _combat_dash_local_dir.y >= -0.25)
+					stickman_animator.footstep_planted.emit(lead_is_left, 0.95)
+				if not _combat_dash_trail_step_done and dash_u >= 0.80:
+					_combat_dash_trail_step_done = true
+					var trail_is_left: bool = not ((_combat_dash_local_dir.x < -0.25) or (absf(_combat_dash_local_dir.x) <= 0.25 and _combat_dash_local_dir.y >= -0.25))
+					stickman_animator.footstep_planted.emit(trail_is_left, 0.65)
 		else:
 			if stickman_animator != null and stickman_animator.is_combat_dash_active():
 				stickman_animator.set_combat_dash_pose(false, Vector2.ZERO, 0.0)
@@ -503,13 +523,15 @@ func _try_start_combat_dash() -> bool:
 	_combat_dash_world_dir = dash_dir
 	_combat_dash_local_dir = local_2d
 	var dash_fat: float = combat_component.get_stamina_fatigue_factor()
-	_combat_dash_duration_active = combat_dash_duration * lerpf(1.0, 1.18, dash_fat)
+	_combat_dash_duration_active = combat_dash_duration * lerpf(1.0, 1.16, dash_fat)
 	_combat_dash_timer = _combat_dash_duration_active
+	_combat_dash_lead_step_done = false
+	_combat_dash_trail_step_done = false
 	_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.42, _injury_intensity) * lerpf(1.0, 1.45, dash_fat)
 	if stickman_animator != null:
 		stickman_animator.set_sprinting(false)
 		stickman_animator.set_combat_dash_pose(true, local_2d, 0.0)
-	SoundManager.play_sfx_3d(&"whoosh_light", global_position + Vector3(0.0, 1.15, 0.0), 0.2, 1.18, 85)
+	SoundManager.play_sfx_3d(&"dodge_slip", global_position + Vector3(0.0, 1.15, 0.0), -1.5, 1.08, 85)
 	return true
 
 
