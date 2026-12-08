@@ -20,6 +20,8 @@ const WATER_Y: float = -1.75
 var _player: Node3D = null
 var _enemies_container: Node = null
 var _rain_particles: GPUParticles3D = null
+var _rain_bg_particles: GPUParticles3D = null
+var _rain_ground_mist: GPUParticles3D = null
 var _beacon_light: OmniLight3D = null
 var _neon_light: OmniLight3D = null
 var _flicker_played: bool = false
@@ -57,8 +59,14 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	_time += delta
 
-	if _rain_particles != null and _player != null and is_instance_valid(_player):
-		_rain_particles.global_position = _player.global_position + Vector3(0.0, 6.0, -1.5)
+	if _player != null and is_instance_valid(_player):
+		var p_pos: Vector3 = _player.global_position
+		if _rain_particles != null:
+			_rain_particles.global_position = p_pos + Vector3(0.0, 6.0, -1.5)
+		if _rain_bg_particles != null:
+			_rain_bg_particles.global_position = p_pos + Vector3(0.0, 6.8, -3.5)
+		if _rain_ground_mist != null:
+			_rain_ground_mist.global_position = Vector3(p_pos.x, p_pos.y + 0.06, p_pos.z - 0.8)
 
 	# Baliza roja de navegación parpadeando sobre el puente del barco
 	if _beacon_light != null:
@@ -87,10 +95,10 @@ func _build_ocean_and_pier_architecture() -> void:
 	doors_root.name = "InteractiveDoors"
 	add_child(doors_root)
 
-	# Materiales húmedos de puerto nocturno
-	var water_mat: StandardMaterial3D = _make_mat(Color(0.014, 0.032, 0.048, 1.0), 0.10, 0.18, 0.90)
-	var asphalt_mat: StandardMaterial3D = _make_mat(Color(0.085, 0.092, 0.102, 1.0), 0.24, 0.06, 0.65)
-	var pier_concrete_mat: StandardMaterial3D = _make_mat(Color(0.13, 0.135, 0.14, 1.0), 0.36, 0.05, 0.45)
+	# Materiales húmedos de puerto nocturno con Parallax y charcos reflectantes animados
+	var water_mat: StandardMaterial3D = _make_mat(Color(0.014, 0.032, 0.048, 1.0), 0.08, 0.22, 0.92)
+	var asphalt_mat: Material = _make_wet_asphalt_shader_mat(Color(0.085, 0.092, 0.105, 1.0), Color(0.024, 0.030, 0.040, 1.0), 0.56, 0.38)
+	var pier_concrete_mat: Material = _make_wet_asphalt_shader_mat(Color(0.14, 0.145, 0.155, 1.0), Color(0.045, 0.052, 0.062, 1.0), 0.44, 0.32)
 	var wood_crate_mat: StandardMaterial3D = _make_mat(Color(0.28, 0.20, 0.13, 1.0), 0.78, 0.0, 0.10)
 	var steel_dark_mat: StandardMaterial3D = _make_mat(Color(0.12, 0.14, 0.16, 1.0), 0.42, 0.78, 0.15)
 	var cont_red: StandardMaterial3D = _make_mat(Color(0.38, 0.11, 0.10, 1.0), 0.56, 0.48, 0.22)
@@ -580,41 +588,106 @@ func _build_reflection_probes() -> void:
 		probe.name = str(cfg["name"])
 		probe.position = cfg["pos"] as Vector3
 		probe.size = cfg["size"] as Vector3
-		probe.intensity = 0.72
+		probe.intensity = 0.96
+		probe.max_distance = 28.0
 		probe.box_projection = true
 		add_child(probe)
 
 
 func _build_rain_system() -> void:
+	var streak_shader: Shader = load("res://shaders/rain_streak.gdshader") as Shader
+
 	_rain_particles = GPUParticles3D.new()
 	_rain_particles.name = "DockNightRain"
-	_rain_particles.amount = 140 if _is_low_perf else 340
-	_rain_particles.lifetime = 0.95
-	_rain_particles.preprocess = 0.8
+	_rain_particles.amount = 180 if _is_low_perf else 520
+	_rain_particles.lifetime = 0.85
+	_rain_particles.preprocess = 0.85
 	_rain_particles.visibility_aabb = AABB(Vector3(-12.0, -10.0, -12.0), Vector3(24.0, 20.0, 24.0))
 
 	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(9.5, 1.2, 9.5)
-	pmat.direction = Vector3(0.06, -1.0, 0.04)
-	pmat.spread = 3.5
-	pmat.initial_velocity_min = 13.5
-	pmat.initial_velocity_max = 17.5
-	pmat.gravity = Vector3(0.0, -16.0, 0.0)
+	pmat.emission_box_extents = Vector3(8.5, 1.0, 9.0)
+	pmat.direction = Vector3(0.10, -1.0, 0.045).normalized()
+	pmat.spread = 2.2
+	pmat.initial_velocity_min = 15.0
+	pmat.initial_velocity_max = 19.5
+	pmat.gravity = Vector3(0.0, -14.0, 0.0)
 	_rain_particles.process_material = pmat
 
-	var drop_mat: StandardMaterial3D = StandardMaterial3D.new()
-	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	drop_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-	drop_mat.albedo_color = Color(0.66, 0.78, 0.92, 0.30)
+	var drop_mat: Material = null
+	if streak_shader != null:
+		var smat: ShaderMaterial = ShaderMaterial.new()
+		smat.shader = streak_shader
+		smat.set_shader_parameter(&"streak_color", Color(0.68, 0.82, 0.95, 0.34))
+		smat.set_shader_parameter(&"tilt_x", 0.10)
+		drop_mat = smat
+	else:
+		var fallback: StandardMaterial3D = StandardMaterial3D.new()
+		fallback.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fallback.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fallback.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+		fallback.albedo_color = Color(0.66, 0.78, 0.92, 0.30)
+		drop_mat = fallback
 
 	var drop_mesh: QuadMesh = QuadMesh.new()
-	drop_mesh.size = Vector2(0.014, 0.44)
+	drop_mesh.size = Vector2(0.012, 0.56)
 	drop_mesh.material = drop_mat
 	_rain_particles.draw_pass_1 = drop_mesh
-
 	add_child(_rain_particles)
+
+	# Capa de fondo en escritorio para profundidad atmosférica sobre contenedores y barco
+	if not _is_low_perf and streak_shader != null:
+		_rain_bg_particles = GPUParticles3D.new()
+		_rain_bg_particles.name = "DockNightRainBG"
+		_rain_bg_particles.amount = 220
+		_rain_bg_particles.lifetime = 0.95
+		_rain_bg_particles.preprocess = 0.95
+		_rain_bg_particles.visibility_aabb = AABB(Vector3(-18.0, -12.0, -18.0), Vector3(36.0, 22.0, 36.0))
+		var bg_mat: ShaderMaterial = ShaderMaterial.new()
+		bg_mat.shader = streak_shader
+		bg_mat.set_shader_parameter(&"streak_color", Color(0.55, 0.74, 0.90, 0.18))
+		bg_mat.set_shader_parameter(&"tilt_x", 0.11)
+		var bg_quad: QuadMesh = QuadMesh.new()
+		bg_quad.size = Vector2(0.018, 0.74)
+		bg_quad.material = bg_mat
+		_rain_bg_particles.draw_pass_1 = bg_quad
+		var bg_pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
+		bg_pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		bg_pmat.emission_box_extents = Vector3(13.0, 1.2, 14.0)
+		bg_pmat.direction = Vector3(0.11, -1.0, 0.05).normalized()
+		bg_pmat.spread = 2.4
+		bg_pmat.initial_velocity_min = 13.5
+		bg_pmat.initial_velocity_max = 17.5
+		bg_pmat.gravity = Vector3(0.0, -10.0, 0.0)
+		_rain_bg_particles.process_material = bg_pmat
+		add_child(_rain_bg_particles)
+
+	# Micro-salpicaduras continuas al ras del muelle/cubierta donde golpea la lluvia
+	_rain_ground_mist = GPUParticles3D.new()
+	_rain_ground_mist.name = "DockRainGroundSplashes"
+	_rain_ground_mist.amount = 42 if _is_low_perf else 125
+	_rain_ground_mist.lifetime = 0.24
+	_rain_ground_mist.preprocess = 0.24
+	_rain_ground_mist.visibility_aabb = AABB(Vector3(-10.0, -1.0, -10.0), Vector3(20.0, 3.0, 20.0))
+	var gm_mat: StandardMaterial3D = StandardMaterial3D.new()
+	gm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	gm_mat.albedo_color = Color(0.72, 0.86, 0.96, 0.34)
+	var gm_mesh: QuadMesh = QuadMesh.new()
+	gm_mesh.size = Vector2(0.044, 0.038)
+	gm_mesh.material = gm_mat
+	_rain_ground_mist.draw_pass_1 = gm_mesh
+	var gm_proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	gm_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	gm_proc.emission_box_extents = Vector3(6.2, 0.03, 7.0)
+	gm_proc.direction = Vector3(0.0, 1.0, 0.0)
+	gm_proc.spread = 58.0
+	gm_proc.initial_velocity_min = 0.65
+	gm_proc.initial_velocity_max = 1.45
+	gm_proc.gravity = Vector3(0.0, -9.8, 0.0)
+	_rain_ground_mist.process_material = gm_proc
+	add_child(_rain_ground_mist)
 
 
 func _prepare_splash_assets() -> void:
@@ -782,3 +855,19 @@ func _make_mat(col: Color, rough: float, met: float, clearcoat_val: float) -> St
 		m.clearcoat = clearcoat_val
 		m.clearcoat_roughness = 0.28
 	return m
+
+
+func _make_wet_asphalt_shader_mat(dry_col: Color, wet_col: Color, puddles: float, ripples: float) -> Material:
+	var sh: Shader = load("res://shaders/wet_asphalt_puddles.gdshader") as Shader
+	if sh == null:
+		return _make_mat(dry_col, 0.28, 0.06, 0.55)
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"asphalt_dry_color", dry_col)
+	sm.set_shader_parameter(&"asphalt_wet_color", wet_col)
+	sm.set_shader_parameter(&"puddle_coverage", puddles)
+	sm.set_shader_parameter(&"puddle_sharpness", 6.8)
+	sm.set_shader_parameter(&"rain_ripple_strength", ripples)
+	sm.set_shader_parameter(&"rain_speed", 2.75)
+	sm.set_shader_parameter(&"parallax_depth", 0.022 if not _is_low_perf else 0.012)
+	return sm

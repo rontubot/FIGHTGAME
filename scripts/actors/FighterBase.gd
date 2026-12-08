@@ -38,6 +38,9 @@ var _voice_pitch_mult: float = 1.0
 var _prev_planted_lean_mag: float = 0.0
 var _was_on_floor_prev: bool = true
 var _air_peak_fall_speed: float = 0.0
+var _last_hit_world_dir: Vector3 = Vector3.ZERO
+var _last_hit_impulse_strength: float = 1.0
+var _last_hit_bone_suffix: String = "Spine2"
 
 
 func _ready() -> void:
@@ -174,6 +177,27 @@ func receive_hit(
 ) -> bool:
 	if combat_component == null:
 		return false
+	if hit_direction.length_squared() > 0.001:
+		_last_hit_world_dir = hit_direction.normalized()
+	elif attacker != null and is_instance_valid(attacker):
+		var d_att: Vector3 = global_position - attacker.global_position
+		d_att.y = 0.0
+		if d_att.length_squared() > 0.001:
+			_last_hit_world_dir = d_att.normalized()
+	if attack_data != null:
+		var is_heavy_or_ko: bool = attack_data.is_ko_finisher or attack_data.attack_type == CombatEnums.AttackType.HEAVY
+		_last_hit_impulse_strength = 1.85 if attack_data.is_ko_finisher else (1.35 if is_heavy_or_ko else 0.95)
+		match attack_data.attack_height:
+			CombatEnums.AttackHeight.HIGH:
+				_last_hit_bone_suffix = "Head"
+			CombatEnums.AttackHeight.LOW:
+				_last_hit_bone_suffix = "Hips"
+			_:
+				_last_hit_bone_suffix = "Spine2"
+	if forced_body_part == CombatEnums.BodyPart.HEAD:
+		_last_hit_bone_suffix = "Head"
+	elif forced_body_part == CombatEnums.BodyPart.LEGS:
+		_last_hit_bone_suffix = "Hips"
 	return combat_component.receive_hit(attacker, attack_data, hit_direction, impact_world_pos, forced_body_part)
 
 
@@ -481,6 +505,7 @@ func _on_attack_phase_changed(attack_data: AttackData, phase: CombatEnums.Combat
 		# Aviso sonoro sutil de carga pesada cuando alguien prepara un golpe de nocaut lento en frío
 		SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), -3.0, _voice_pitch_mult * 0.86, 260)
 	elif phase == CombatEnums.CombatState.ACTIVE:
+		_apply_strike_impulse_to_nearby_corpses(attack_data)
 		var is_heavy: bool = attack_data.attack_type == CombatEnums.AttackType.HEAVY or attack_data.is_ko_finisher
 		if is_raw_ko:
 			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.2 + fat_db_drop * 0.65, 0.84 * fat_pitch_drop, 65)
@@ -511,6 +536,29 @@ func _on_attack_landed(_target: Node3D, attack_data: AttackData, was_blocked: bo
 		return
 	var is_heavy: bool = attack_data.attack_type == CombatEnums.AttackType.HEAVY or attack_data.is_ko_finisher
 	stickman_animator.notify_strike_connected(was_blocked, is_heavy, attack_data.hitbox_socket)
+
+
+func _apply_strike_impulse_to_nearby_corpses(attack_data: AttackData) -> void:
+	if not is_inside_tree() or visual_root == null:
+		return
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	var fwd: Vector3 = -visual_root.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+	var strike_origin: Vector3 = global_position + fwd * 0.72 + Vector3(0.0, 0.30, 0.0)
+	var is_heavy: bool = attack_data.attack_type == CombatEnums.AttackType.HEAVY or attack_data.is_ko_finisher
+	var imp_vec: Vector3 = (fwd + Vector3(0.0, 0.28, 0.0)).normalized() * (18.0 if is_heavy else 10.5)
+	for node: Node in tree.get_nodes_in_group(&"enemies"):
+		if node == self or not (node is FighterBase):
+			continue
+		var other: FighterBase = node as FighterBase
+		if other.combat_component != null and other.combat_component.is_alive():
+			continue
+		if other.humanoid_driver != null and other.humanoid_driver.is_ragdoll_active():
+			if other.global_position.distance_squared_to(global_position) < 9.0:
+				other.humanoid_driver.apply_external_corpse_impulse(strike_origin, imp_vec, 1.15)
 
 
 func _on_parry_executed_visual(attacker: Node3D, _attack_data: AttackData) -> void:
@@ -729,9 +777,13 @@ func _on_fighter_died(_victim: Node3D) -> void:
 	trigger_physical_hit_reaction([], 0.0)
 	collision_layer = 0
 	collision_mask = 1
+	velocity = Vector3.ZERO
 	if stickman_animator != null:
 		stickman_animator.set_combat_state(CombatEnums.CombatState.DEAD)
-	elif visual_root != null:
+	if humanoid_driver != null:
+		humanoid_driver.set_weapon_visible(false)
+		humanoid_driver.activate_ragdoll_physics(_last_hit_world_dir, _last_hit_impulse_strength, _last_hit_bone_suffix)
+	elif stickman_animator == null and visual_root != null:
 		var tween: Tween = create_tween()
 		tween.tween_property(visual_root, "rotation:x", -PI * 0.48, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 		tween.parallel().tween_property(visual_root, "position:y", -0.55, 0.28)

@@ -16,6 +16,8 @@ var weapon_visual: Node3D = null
 var hurtbox_areas: Array[Area3D] = []
 
 const HURTBOX_COLLISION_LAYER: int = 64
+const CORPSE_COLLISION_LAYER: int = 16
+const CORPSE_COLLISION_MASK: int = 17 # Capa 1 (Mundo/Escaleras/Puertas/Cajas) + Capa 16 (Otros cadáveres)
 
 var _visual_root: Node3D = null
 var _stickman: ProceduralStickmanAnimator = null
@@ -24,9 +26,24 @@ var _initialized: bool = false
 var _is_low_perf: bool = false
 var _is_player_owner: bool = false
 var _owner_combat: CombatComponent = null
+var _owner_fighter: Node3D = null
 var _dead_settle_timer: float = 0.0
 var _lod_frame_counter: int = 0
 var _bone_index_cache: Dictionary = {}
+
+## Sistema de física Ragdoll articulado 1:1 en escala real (metros) para cadáveres:
+## funciona con modelos Mixamo 0.01 o 1.0, colisiona con pisos/escaleras/puertas/cajas y reacciona al caminar encima.
+var _ragdoll_active: bool = false
+var _ragdoll_frozen: bool = false
+var _ragdoll_root: Node3D = null
+var _ragdoll_parts: Array[Dictionary] = []
+var _ragdoll_body_by_suffix: Dictionary = {}
+var _ragdoll_hips_body: RigidBody3D = null
+var _ragdoll_hips_local_offset: Vector3 = Vector3.ZERO
+var _ragdoll_interp_bones: Array[Dictionary] = []
+var _ragdoll_settle_timer: float = 0.0
+var _ragdoll_wake_timer: float = 0.0
+var _ragdoll_nudge_cooldown: float = 0.0
 
 ## Mapeo jerárquico padre -> hijo: cada entrada enlaza un hueso del Skeleton3D con un joint del rig procedural
 var _bone_links: Array[Dictionary] = []
@@ -94,6 +111,7 @@ func ensure_initialized() -> void:
 		_stickman = _visual_root.get_node_or_null("StickmanAnimator") as ProceduralStickmanAnimator
 		var owner_node: Node = _visual_root.get_parent()
 		if owner_node != null:
+			_owner_fighter = owner_node as Node3D
 			_is_player_owner = (owner_node is PlayerController) or owner_node.is_in_group(&"player")
 			_owner_combat = owner_node.get_node_or_null("Components/CombatComponent") as CombatComponent
 
@@ -138,11 +156,410 @@ func set_weapon_visible(show_weapon: bool) -> void:
 		weapon_visual.visible = show_weapon
 
 
+func is_ragdoll_active() -> bool:
+	return _ragdoll_active
+
+
+## Activa física real de Ragdoll articulado (11 cuerpos rígidos 1:1 en metros + articulaciones ConeTwist3D)
+## partiendo desde la pose exacta del frame del impacto mortal (cero salto visual y 100% inmune a escala 0.01 Mixamo).
+func activate_ragdoll_physics(
+	impulse_dir: Vector3 = Vector3.ZERO,
+	impulse_strength: float = 1.0,
+	struck_bone_suffix: String = "Spine2"
+) -> void:
+	if _ragdoll_active or skeleton == null or not is_inside_tree():
+		return
+	_ragdoll_active = true
+	_ragdoll_frozen = false
+	_ragdoll_settle_timer = 0.0
+	_ragdoll_wake_timer = 3.2
+
+	# Desactivar hurtboxes del cadáver para no interceptar golpes dirigidos a enemigos vivos
+	for area: Area3D in hurtbox_areas:
+		if is_instance_valid(area):
+			area.monitorable = false
+			area.collision_layer = 0
+
+	# Relajar manos del cadáver con curvatura natural (nunca palma tiesa abierta)
+	_apply_hand_fingers(_finger_entries_l, _thumb_entries_l, 0.36, 0.04, false, 0.0)
+	_apply_hand_fingers(_finger_entries_r, _thumb_entries_r, 0.36, 0.04, false, 1.7)
+
+	# Contenedor en coordenadas reales de mundo (top_level = true -> escala 1.0 limpia)
+	_ragdoll_root = Node3D.new()
+	_ragdoll_root.name = "RagdollRig"
+	_ragdoll_root.top_level = true
+	add_child(_ragdoll_root)
+	_ragdoll_root.global_transform = Transform3D.IDENTITY
+
+	_ragdoll_parts.clear()
+	_ragdoll_body_by_suffix.clear()
+	_ragdoll_interp_bones.clear()
+	_ragdoll_hips_body = null
+
+	var phys_mat: PhysicsMaterial = PhysicsMaterial.new()
+	phys_mat.friction = 0.84
+	phys_mat.bounce = 0.05
+
+	var specs: Array[Dictionary] = [
+		{"suffix": "Hips", "child": "Spine", "parent": "", "mass": 14.5, "radius": 0.135, "min_len": 0.18, "max_len": 0.28, "swing": 0.0, "twist": 0.0},
+		{"suffix": "Spine2", "child": "Neck", "parent": "Hips", "mass": 20.0, "radius": 0.145, "min_len": 0.28, "max_len": 0.42, "swing": 34.0, "twist": 24.0},
+		{"suffix": "Head", "child": "HeadTop_End", "parent": "Spine2", "mass": 4.8, "radius": 0.105, "min_len": 0.16, "max_len": 0.24, "swing": 42.0, "twist": 34.0},
+		{"suffix": "LeftArm", "child": "LeftForeArm", "parent": "Spine2", "mass": 3.2, "radius": 0.060, "min_len": 0.22, "max_len": 0.34, "swing": 76.0, "twist": 38.0},
+		{"suffix": "LeftForeArm", "child": "LeftHand", "parent": "LeftArm", "mass": 2.2, "radius": 0.050, "min_len": 0.22, "max_len": 0.32, "swing": 62.0, "twist": 26.0},
+		{"suffix": "RightArm", "child": "RightForeArm", "parent": "Spine2", "mass": 3.2, "radius": 0.060, "min_len": 0.22, "max_len": 0.34, "swing": 76.0, "twist": 38.0},
+		{"suffix": "RightForeArm", "child": "RightHand", "parent": "RightArm", "mass": 2.2, "radius": 0.050, "min_len": 0.22, "max_len": 0.32, "swing": 62.0, "twist": 26.0},
+		{"suffix": "LeftUpLeg", "child": "LeftLeg", "parent": "Hips", "mass": 8.5, "radius": 0.086, "min_len": 0.34, "max_len": 0.48, "swing": 64.0, "twist": 28.0},
+		{"suffix": "LeftLeg", "child": "LeftFoot", "parent": "LeftUpLeg", "mass": 5.0, "radius": 0.066, "min_len": 0.34, "max_len": 0.48, "swing": 58.0, "twist": 18.0},
+		{"suffix": "RightUpLeg", "child": "RightLeg", "parent": "Hips", "mass": 8.5, "radius": 0.086, "min_len": 0.34, "max_len": 0.48, "swing": 64.0, "twist": 28.0},
+		{"suffix": "RightLeg", "child": "RightFoot", "parent": "RightUpLeg", "mass": 5.0, "radius": 0.066, "min_len": 0.34, "max_len": 0.48, "swing": 58.0, "twist": 18.0},
+	]
+
+	var skel_global_xf: Transform3D = skeleton.global_transform
+	var skel_global_basis_ortho: Basis = skel_global_xf.basis.orthonormalized()
+
+	for spec: Dictionary in specs:
+		var suffix: String = str(spec["suffix"])
+		var b_idx: int = _find_bone_by_suffix(suffix)
+		if b_idx < 0:
+			continue
+
+		var bone_pose_global: Transform3D = skeleton.get_bone_global_pose(b_idx)
+		var bone_world_origin: Vector3 = skel_global_xf * bone_pose_global.origin
+		var bone_world_basis: Basis = (skel_global_basis_ortho * bone_pose_global.basis).orthonormalized()
+
+		var seg_vec: Vector3 = Vector3.ZERO
+		var child_suffix: String = str(spec["child"])
+		var c_idx: int = _find_bone_by_suffix(child_suffix)
+		if c_idx >= 0:
+			var child_world_origin: Vector3 = skel_global_xf * skeleton.get_bone_global_pose(c_idx).origin
+			seg_vec = child_world_origin - bone_world_origin
+		if seg_vec.length_squared() < 0.0025:
+			seg_vec = bone_world_basis.y * float(spec["min_len"])
+
+		var seg_len: float = clampf(seg_vec.length(), float(spec["min_len"]), float(spec["max_len"]))
+		var seg_dir: Vector3 = seg_vec.normalized()
+		var cap_basis: Basis = _build_capsule_basis_from_y(seg_dir, bone_world_basis.z)
+		var mid_pos: Vector3 = bone_world_origin + seg_dir * (seg_len * 0.5)
+		# Elevar levemente si algún hueso arranca rozando el piso para evitar enganche inicial
+		var floor_min_y: float = (_owner_fighter.global_position.y if _owner_fighter != null else 0.0) + float(spec["radius"]) + 0.02
+		mid_pos.y = maxf(mid_pos.y, floor_min_y)
+
+		var body: RigidBody3D = RigidBody3D.new()
+		body.name = "Rag_" + suffix
+		body.mass = float(spec["mass"])
+		body.physics_material_override = phys_mat
+		body.collision_layer = CORPSE_COLLISION_LAYER
+		body.collision_mask = CORPSE_COLLISION_MASK
+		body.linear_damp = 1.65
+		body.angular_damp = 3.2
+		body.can_sleep = true
+		body.set_meta(&"corpse_owner", _owner_fighter)
+		_ragdoll_root.add_child(body)
+		body.global_transform = Transform3D(cap_basis, mid_pos)
+
+		var col: CollisionShape3D = CollisionShape3D.new()
+		var cap: CapsuleShape3D = CapsuleShape3D.new()
+		var rad: float = float(spec["radius"])
+		cap.radius = rad
+		cap.height = maxf(seg_len * 0.90, rad * 2.06)
+		col.shape = cap
+		body.add_child(col)
+
+		var body_to_bone: Basis = (cap_basis.inverse() * bone_world_basis).orthonormalized()
+		var part_entry: Dictionary = {
+			"suffix": suffix,
+			"bone_idx": b_idx,
+			"parent_idx": skeleton.get_bone_parent(b_idx),
+			"body": body,
+			"body_to_bone": body_to_bone,
+			"joint_origin_0": bone_world_origin,
+			"cap_basis_0": cap_basis,
+			"parent_suffix": str(spec["parent"]),
+			"swing": float(spec["swing"]),
+			"twist": float(spec["twist"]),
+		}
+		_ragdoll_parts.append(part_entry)
+		_ragdoll_body_by_suffix[suffix] = body
+
+		if suffix == "Hips":
+			_ragdoll_hips_body = body
+			_ragdoll_hips_local_offset = cap_basis.inverse() * (bone_world_origin - mid_pos)
+
+	# Crear articulaciones ConeTwistJoint3D en los pivotes anatómicos exactos y excluir colisiones adyacentes
+	for part: Dictionary in _ragdoll_parts:
+		var p_suffix: String = str(part["parent_suffix"])
+		if p_suffix.is_empty() or not _ragdoll_body_by_suffix.has(p_suffix):
+			continue
+		var parent_body: RigidBody3D = _ragdoll_body_by_suffix[p_suffix] as RigidBody3D
+		var child_body: RigidBody3D = part["body"] as RigidBody3D
+		PhysicsServer3D.body_add_collision_exception(child_body.get_rid(), parent_body.get_rid())
+
+		var joint: ConeTwistJoint3D = ConeTwistJoint3D.new()
+		joint.name = "Joint_" + str(part["suffix"])
+		_ragdoll_root.add_child(joint)
+		joint.global_transform = Transform3D(part["cap_basis_0"] as Basis, part["joint_origin_0"] as Vector3)
+		joint.node_a = parent_body.get_path()
+		joint.node_b = child_body.get_path()
+		joint.exclude_nodes_from_collision = true
+		joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, deg_to_rad(float(part["swing"])))
+		joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, deg_to_rad(float(part["twist"])))
+		joint.set_param(ConeTwistJoint3D.PARAM_SOFTNESS, 0.85)
+		joint.set_param(ConeTwistJoint3D.PARAM_RELAXATION, 1.0)
+		joint.set_param(ConeTwistJoint3D.PARAM_BIAS, 0.35)
+
+	# Excluir roces internos entre extremidades superiores/inferiores y pelvis para desplome limpio
+	var exc_pairs: Array[Array] = [
+		["Hips", "LeftArm"], ["Hips", "RightArm"],
+		["LeftUpLeg", "RightUpLeg"], ["LeftArm", "Head"], ["RightArm", "Head"],
+		["Spine2", "LeftUpLeg"], ["Spine2", "RightUpLeg"],
+	]
+	for pair: Array in exc_pairs:
+		var a_k: String = str(pair[0])
+		var b_k: String = str(pair[1])
+		if _ragdoll_body_by_suffix.has(a_k) and _ragdoll_body_by_suffix.has(b_k):
+			var ba: RigidBody3D = _ragdoll_body_by_suffix[a_k] as RigidBody3D
+			var bb: RigidBody3D = _ragdoll_body_by_suffix[b_k] as RigidBody3D
+			PhysicsServer3D.body_add_collision_exception(ba.get_rid(), bb.get_rid())
+
+	# Cachear huesos intermedios de columna/cuello/clavículas para interpolación suave durante el ragdoll
+	var interp_specs: Array[Dictionary] = [
+		{"suffix": "Spine", "a": "Hips", "b": "Spine2", "w": 0.36},
+		{"suffix": "Spine1", "a": "Hips", "b": "Spine2", "w": 0.70},
+		{"suffix": "Neck", "a": "Spine2", "b": "Head", "w": 0.48},
+		{"suffix": "LeftShoulder", "a": "Spine2", "b": "LeftArm", "w": 0.25},
+		{"suffix": "RightShoulder", "a": "Spine2", "b": "RightArm", "w": 0.25},
+	]
+	for ispec: Dictionary in interp_specs:
+		var ib_idx: int = _find_bone_by_suffix(str(ispec["suffix"]))
+		var ia_idx: int = _find_bone_by_suffix(str(ispec["a"]))
+		var ic_idx: int = _find_bone_by_suffix(str(ispec["b"]))
+		if ib_idx >= 0 and ia_idx >= 0 and ic_idx >= 0:
+			var rest_rel_a: Basis = (skeleton.get_bone_global_rest(ia_idx).basis.inverse() * skeleton.get_bone_global_rest(ib_idx).basis).orthonormalized()
+			_ragdoll_interp_bones.append({
+				"bone_idx": ib_idx,
+				"parent_idx": skeleton.get_bone_parent(ib_idx),
+				"a_idx": ia_idx,
+				"b_idx": ic_idx,
+				"weight": float(ispec["w"]),
+				"rest_rel_a": rest_rel_a,
+			})
+
+	# Aplicar impulso físico direccional del golpe mortal (proyección orgánica según la dirección del nocaut)
+	var dir: Vector3 = Vector3(impulse_dir.x, 0.0, impulse_dir.z)
+	if dir.length_squared() < 0.001 and _visual_root != null:
+		dir = _visual_root.global_transform.basis.z
+		dir.y = 0.0
+	dir = dir.normalized() if dir.length_squared() > 0.001 else Vector3.BACK
+	var mag: float = clampf(impulse_strength, 0.75, 2.2)
+	var hit_vec: Vector3 = (dir + Vector3(0.0, 0.22, 0.0)).normalized()
+
+	var target_key: String = struck_bone_suffix if _ragdoll_body_by_suffix.has(struck_bone_suffix) else "Spine2"
+	var hit_body: RigidBody3D = _ragdoll_body_by_suffix.get(target_key, null) as RigidBody3D
+	if hit_body != null:
+		hit_body.apply_central_impulse(hit_vec * (28.0 * mag))
+		hit_body.apply_torque_impulse(Vector3(randf_range(-3.0, 3.0), randf_range(-5.5, 5.5), randf_range(-3.0, 3.0)) * mag)
+	if _ragdoll_hips_body != null and _ragdoll_hips_body != hit_body:
+		_ragdoll_hips_body.apply_central_impulse((dir + Vector3(0.0, 0.10, 0.0)).normalized() * (18.0 * mag))
+	var chest_b: RigidBody3D = _ragdoll_body_by_suffix.get("Spine2", null) as RigidBody3D
+	if chest_b != null and chest_b != hit_body:
+		chest_b.apply_central_impulse(hit_vec * (16.0 * mag))
+
+
+## Permite que golpes cercanos, explosiones o empujones despierten y muevan físicamente el cadáver.
+func apply_external_corpse_impulse(world_pos: Vector3, impulse: Vector3, radius: float = 0.90) -> void:
+	if not _ragdoll_active or _ragdoll_parts.is_empty():
+		return
+	var r_sq: float = radius * radius
+	var hit_any: bool = false
+	for part: Dictionary in _ragdoll_parts:
+		var body: RigidBody3D = part["body"] as RigidBody3D
+		if body == null or not is_instance_valid(body):
+			continue
+		var d_sq: float = body.global_position.distance_squared_to(world_pos)
+		if d_sq <= r_sq:
+			if not hit_any:
+				_wake_ragdoll(2.6)
+				hit_any = true
+			var atten: float = clampf(1.0 - sqrt(d_sq) / maxf(0.1, radius), 0.20, 1.0)
+			body.apply_central_impulse(impulse * atten)
+
+
+func _wake_ragdoll(duration: float) -> void:
+	if not _ragdoll_active:
+		return
+	_ragdoll_wake_timer = maxf(_ragdoll_wake_timer, duration)
+	_ragdoll_settle_timer = 0.0
+	if _ragdoll_frozen:
+		_ragdoll_frozen = false
+		for part: Dictionary in _ragdoll_parts:
+			var body: RigidBody3D = part["body"] as RigidBody3D
+			if body != null and is_instance_valid(body):
+				body.freeze = false
+				body.sleeping = false
+
+
+func _build_capsule_basis_from_y(y_axis: Vector3, ref_z: Vector3) -> Basis:
+	var up: Vector3 = y_axis.normalized()
+	var fwd: Vector3 = ref_z - up * ref_z.dot(up)
+	if fwd.length_squared() < 0.001:
+		var alt: Vector3 = Vector3.FORWARD if absf(up.z) < 0.85 else Vector3.RIGHT
+		fwd = alt - up * alt.dot(up)
+	fwd = fwd.normalized()
+	var right: Vector3 = up.cross(fwd).normalized()
+	fwd = right.cross(up).normalized()
+	return Basis(right, up, fwd).orthonormalized()
+
+
+func _physics_process(delta: float) -> void:
+	if not _ragdoll_active or _ragdoll_hips_body == null or not is_instance_valid(_ragdoll_hips_body):
+		return
+
+	if _ragdoll_wake_timer > 0.0:
+		_ragdoll_wake_timer = maxf(0.0, _ragdoll_wake_timer - delta)
+	if _ragdoll_nudge_cooldown > 0.0:
+		_ragdoll_nudge_cooldown = maxf(0.0, _ragdoll_nudge_cooldown - delta)
+
+	# Interacción física viva: al caminar/correr o pelear encima de un cadáver, los pies/cuerpo desplazan sus extremidades
+	if _ragdoll_nudge_cooldown <= 0.0 and is_inside_tree():
+		var tree: SceneTree = get_tree()
+		if tree != null:
+			var hips_pos: Vector3 = _ragdoll_hips_body.global_position
+			for grp: StringName in [&"player", &"enemies"]:
+				for node: Node in tree.get_nodes_in_group(grp):
+					if node == _owner_fighter or not (node is CharacterBody3D):
+						continue
+					var mover: CharacterBody3D = node as CharacterBody3D
+					var m_pos: Vector3 = mover.global_position
+					if absf(m_pos.y - hips_pos.y) > 1.35:
+						continue
+					if m_pos.distance_squared_to(hips_pos) > 2.40:
+						continue
+					var mv: Vector3 = mover.velocity
+					mv.y = 0.0
+					var m_spd: float = mv.length()
+					if m_spd < 0.35:
+						continue
+					var foot_pos: Vector3 = m_pos + Vector3(0.0, 0.22, 0.0)
+					var push_dir: Vector3 = mv / m_spd
+					var touched: bool = false
+					for part: Dictionary in _ragdoll_parts:
+						var body: RigidBody3D = part["body"] as RigidBody3D
+						if body == null or not is_instance_valid(body):
+							continue
+						var to_b: Vector3 = body.global_position - foot_pos
+						to_b.y *= 0.65
+						if to_b.length_squared() <= 0.34: # radio ~0.58m alrededor del paso
+							if not touched:
+								_wake_ragdoll(2.4)
+								touched = true
+							var lat: Vector3 = Vector3(to_b.x, 0.0, to_b.z)
+							var nudge_dir: Vector3 = (push_dir * 0.68 + (lat.normalized() if lat.length_squared() > 0.001 else push_dir) * 0.32 + Vector3(0.0, 0.14, 0.0)).normalized()
+							var imp_scale: float = clampf(m_spd * 1.15, 0.8, 5.2) * clampf(body.mass * 0.24, 0.65, 3.4)
+							body.apply_central_impulse(nudge_dir * imp_scale)
+					if touched:
+						_ragdoll_nudge_cooldown = 0.10
+						break
+
+	# Auto-asentamiento para máximo rendimiento (60 FPS incluso con 10+ cadáveres en WebGL2):
+	# cuando el cuerpo lleva quieto > 4.2s se congela y se despierta al instante si alguien lo patea/pisa.
+	if not _ragdoll_frozen:
+		_ragdoll_settle_timer += delta
+		var chest_b: RigidBody3D = _ragdoll_body_by_suffix.get("Spine2", null) as RigidBody3D
+		var max_lin: float = _ragdoll_hips_body.linear_velocity.length()
+		var max_ang: float = _ragdoll_hips_body.angular_velocity.length()
+		if chest_b != null and is_instance_valid(chest_b):
+			max_lin = maxf(max_lin, chest_b.linear_velocity.length())
+			max_ang = maxf(max_ang, chest_b.angular_velocity.length())
+		if _ragdoll_wake_timer <= 0.0 and ((_ragdoll_settle_timer > 4.2 and max_lin < 0.12 and max_ang < 0.22) or _ragdoll_settle_timer > 8.5):
+			_ragdoll_frozen = true
+			for part: Dictionary in _ragdoll_parts:
+				var body: RigidBody3D = part["body"] as RigidBody3D
+				if body != null and is_instance_valid(body):
+					body.linear_velocity = Vector3.ZERO
+					body.angular_velocity = Vector3.ZERO
+					body.freeze = true
+
+
+func _sync_ragdoll_to_skeleton() -> void:
+	if skeleton == null or _ragdoll_parts.is_empty() or _ragdoll_hips_body == null or not is_instance_valid(_ragdoll_hips_body):
+		return
+
+	var skel_global_xf: Transform3D = skeleton.global_transform
+	var skel_global_inv: Transform3D = skel_global_xf.affine_inverse()
+	var skel_basis_inv: Basis = skel_global_xf.basis.orthonormalized().inverse()
+	var skel_global_map: Dictionary = {}
+
+	# 1. Posición mundial real de la cadera -> posición local del hueso Hips en el Skeleton3D
+	if _hips_bone_idx >= 0:
+		var hips_b_ortho: Basis = _ragdoll_hips_body.global_transform.basis.orthonormalized()
+		var cur_hips_world: Vector3 = _ragdoll_hips_body.global_position + hips_b_ortho * _ragdoll_hips_local_offset
+		skeleton.set_bone_pose_position(_hips_bone_idx, skel_global_inv * cur_hips_world)
+
+	# 2. Calcular orientaciones globales en espacio del Skeleton3D para los 11 huesos físicos
+	for part: Dictionary in _ragdoll_parts:
+		var body: RigidBody3D = part["body"] as RigidBody3D
+		if body == null or not is_instance_valid(body):
+			continue
+		var b_idx: int = int(part["bone_idx"])
+		var body_to_bone: Basis = part["body_to_bone"] as Basis
+		var desired_world_b: Basis = (body.global_transform.basis.orthonormalized() * body_to_bone).orthonormalized()
+		skel_global_map[b_idx] = (skel_basis_inv * desired_world_b).orthonormalized()
+
+	# 3. Interpolar suavemente vértebras intermedias (Spine, Spine1, Neck, clavículas) para evitar quiebres
+	for entry: Dictionary in _ragdoll_interp_bones:
+		var bi: int = int(entry["bone_idx"])
+		var ai: int = int(entry["a_idx"])
+		var ci: int = int(entry["b_idx"])
+		if skel_global_map.has(ai) and skel_global_map.has(ci):
+			var ba: Basis = skel_global_map[ai] as Basis
+			var bc: Basis = skel_global_map[ci] as Basis
+			var rest_rel_a: Basis = entry["rest_rel_a"] as Basis
+			var qa: Quaternion = (ba * rest_rel_a).orthonormalized().get_rotation_quaternion().normalized()
+			var qb: Quaternion = bc.get_rotation_quaternion().normalized()
+			if qa.dot(qb) < 0.0:
+				qb = -qb
+			var qm: Quaternion = qa.slerp(qb, float(entry["weight"])).normalized()
+			skel_global_map[bi] = Basis(qm).orthonormalized()
+
+	# 4. Aplicar rotaciones locales limpias en orden padre -> hijo sobre el Skeleton3D
+	var ordered_indices: Array[int] = []
+	for part: Dictionary in _ragdoll_parts:
+		var bi: int = int(part["bone_idx"])
+		if not ordered_indices.has(bi):
+			ordered_indices.append(bi)
+	for entry: Dictionary in _ragdoll_interp_bones:
+		var bi: int = int(entry["bone_idx"])
+		if not ordered_indices.has(bi):
+			ordered_indices.append(bi)
+	ordered_indices.sort()
+
+	for bi: int in ordered_indices:
+		if not skel_global_map.has(bi):
+			continue
+		var desired_g: Basis = skel_global_map[bi] as Basis
+		var p_idx: int = skeleton.get_bone_parent(bi)
+		var parent_g: Basis
+		if p_idx >= 0 and skel_global_map.has(p_idx):
+			parent_g = skel_global_map[p_idx] as Basis
+		elif p_idx >= 0:
+			parent_g = skeleton.get_bone_global_pose(p_idx).basis.orthonormalized()
+		else:
+			parent_g = Basis.IDENTITY
+		var local_b: Basis = (parent_g.inverse() * desired_g).orthonormalized()
+		skeleton.set_bone_pose_rotation(bi, local_b.get_rotation_quaternion().normalized())
+
+
 func _process(delta: float) -> void:
 	if skeleton == null or _stickman == null or _visual_root == null or _bone_links.is_empty():
 		return
 
-	# Congelar animación de cadáveres una vez asentados en el suelo (ahorra 100% CPU/skinning)
+	# Si el Ragdoll físico está activo, transferir poses 1:1 desde los RigidBody3D (cero CPU al congelarse)
+	if _ragdoll_active:
+		if not _ragdoll_frozen:
+			_sync_ragdoll_to_skeleton()
+		return
+
+	# Respaldo de seguridad: si el luchador murió sin activar ragdoll aún, activarlo de inmediato
 	if not _is_player_owner and _owner_combat != null and not _owner_combat.is_alive():
 		_dead_settle_timer += delta
 		if _dead_settle_timer > 2.2:
@@ -955,15 +1372,17 @@ func _configure_character_meshes_and_materials(root_node: Node) -> void:
 
 		if mi.mesh != null:
 			var model_key: String = model_scene.resource_path if model_scene != null else "model"
+			var is_indoor_stage: bool = _detect_indoor_stage()
 			for surf_i: int in range(mi.mesh.get_surface_count()):
 				var base_mat: Material = mi.get_active_material(surf_i)
 				if base_mat is StandardMaterial3D:
-					var cache_key: String = "%s|%s|%d|%d|%d" % [
+					var cache_key: String = "%s|%s|%d|%d|%d|%d" % [
 						model_key,
 						mi.name,
 						surf_i,
 						1 if apply_wet_rain_sheen else 0,
 						1 if _is_low_perf else 0,
+						1 if is_indoor_stage else 0,
 					]
 					var mat_cache: Dictionary = SettingsManager.runtime_material_cache if SettingsManager != null else {}
 					var cached_mat: StandardMaterial3D = mat_cache.get(cache_key, null) as StandardMaterial3D
@@ -983,7 +1402,7 @@ func _configure_character_meshes_and_materials(root_node: Node) -> void:
 						dup.cull_mode = BaseMaterial3D.CULL_DISABLED
 						dup.clearcoat_enabled = false
 						dup.metallic = 0.0
-						dup.roughness = clampf(maxf(dup.roughness, 0.70), 0.70, 0.88)
+						dup.roughness = clampf(maxf(dup.roughness, 0.72), 0.72, 0.88)
 					elif surf_is_lash:
 						dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 						dup.alpha_scissor_threshold = 0.28
@@ -993,16 +1412,30 @@ func _configure_character_meshes_and_materials(root_node: Node) -> void:
 					else:
 						dup.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 						dup.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
-						if apply_wet_rain_sheen:
-							dup.roughness = clampf(dup.roughness * 0.72, 0.26, 0.78)
+						if apply_wet_rain_sheen and not is_indoor_stage:
+							# Exterior lluvioso (Callejón / Muelle): brillo húmedo realista de cuero/tela mojada (nunca plástico)
+							dup.roughness = clampf(dup.roughness * 0.86, 0.44, 0.82)
+							dup.metallic_specular = 0.44
 							if not _is_low_perf:
 								dup.clearcoat_enabled = true
-								dup.clearcoat = 0.28
-								dup.clearcoat_roughness = 0.28
+								dup.clearcoat = 0.14
+								dup.clearcoat_roughness = 0.42
 							else:
 								dup.clearcoat_enabled = false
+						else:
+							# Interior (Pasillos Stage 2) o ropa seca: acabado mate/cuero satinado cinematográfico
+							dup.roughness = clampf(maxf(dup.roughness, 0.56), 0.56, 0.88)
+							dup.metallic_specular = 0.34
+							dup.clearcoat_enabled = false
 					if SettingsManager != null:
 						SettingsManager.runtime_material_cache[cache_key] = dup
 					mi.set_surface_override_material(surf_i, dup)
 	for child: Node in root_node.get_children():
 		_configure_character_meshes_and_materials(child)
+
+
+func _detect_indoor_stage() -> bool:
+	var tree: SceneTree = get_tree()
+	if tree == null or tree.current_scene == null:
+		return false
+	return tree.current_scene.find_child("HallwayAtmosphereBuilder", true, false) != null

@@ -81,17 +81,17 @@ func _build_three_floor_tenement() -> void:
 	doors_root.name = "InteractiveDoors"
 	add_child(doors_root)
 
-	# Paleta icónica Daredevil S1E2: yeso verde-ocre envejecido, zócalo oscuro, concreto industrial y ladrillo del ático
-	var floor_mat: StandardMaterial3D = _make_mat(Color(0.14, 0.11, 0.085, 1.0), 0.44, 0.05, 0.25)
-	var concrete_mat: StandardMaterial3D = _make_mat(Color(0.18, 0.17, 0.16, 1.0), 0.72, 0.06, 0.08)
+	# Paleta icónica Daredevil S1E2 con Parallax Occlusion procedural y reflejos reales en pisos, zócalos, yeso y ladrillo
+	var floor_mat: Material = _make_hallway_parallax_mat(0, Color(0.16, 0.125, 0.092, 1.0), Color(0.095, 0.072, 0.052, 1.0), 1.05, 0.022, 0.36, 0.68)
+	var concrete_mat: Material = _make_hallway_parallax_mat(1, Color(0.19, 0.18, 0.17, 1.0), Color(0.13, 0.125, 0.12, 1.0), 0.95, 0.014, 0.74, 0.14)
 	var ceil_mat: StandardMaterial3D = _make_mat(Color(0.15, 0.14, 0.12, 1.0), 0.88, 0.0, 0.0)
-	var upper_wall_mat: StandardMaterial3D = _make_mat(Color(0.28, 0.27, 0.20, 1.0), 0.82, 0.0, 0.04)
-	var floor2_wall_mat: StandardMaterial3D = _make_mat(Color(0.24, 0.25, 0.21, 1.0), 0.84, 0.0, 0.04)
-	var lower_wainscot_mat: StandardMaterial3D = _make_mat(Color(0.16, 0.13, 0.10, 1.0), 0.68, 0.05, 0.12)
+	var upper_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.30, 0.28, 0.20, 1.0), Color(0.21, 0.20, 0.14, 1.0), 0.72, 0.015, 0.82, 0.08)
+	var floor2_wall_mat: Material = _make_hallway_parallax_mat(1, Color(0.26, 0.26, 0.21, 1.0), Color(0.18, 0.19, 0.15, 1.0), 0.72, 0.015, 0.84, 0.08)
+	var lower_wainscot_mat: Material = _make_hallway_parallax_mat(2, Color(0.17, 0.135, 0.10, 1.0), Color(0.095, 0.075, 0.055, 1.0), 1.0, 0.026, 0.56, 0.34)
 	var room_wall_mat: StandardMaterial3D = _make_mat(Color(0.20, 0.19, 0.16, 1.0), 0.86, 0.0, 0.0)
-	var brick_boss_mat: StandardMaterial3D = _make_mat(Color(0.24, 0.14, 0.12, 1.0), 0.85, 0.04, 0.03)
-	var pillar_mat: StandardMaterial3D = _make_mat(Color(0.22, 0.21, 0.19, 1.0), 0.78, 0.08, 0.05)
-	var rail_mat: StandardMaterial3D = _make_mat(Color(0.15, 0.16, 0.17, 1.0), 0.42, 0.78, 0.12)
+	var brick_boss_mat: Material = _make_attic_brick_mat()
+	var pillar_mat: Material = _make_hallway_parallax_mat(1, Color(0.24, 0.225, 0.20, 1.0), Color(0.16, 0.15, 0.135, 1.0), 1.05, 0.018, 0.76, 0.12)
+	var rail_mat: StandardMaterial3D = _make_mat(Color(0.15, 0.16, 0.17, 1.0), 0.40, 0.82, 0.14)
 
 	# =========================================================================
 	# PISO 1 (y = 0.0, z = +11.0 .. -17.0): Pasillo clásico Daredevil
@@ -615,7 +615,8 @@ func _build_reflection_probes() -> void:
 		probe.name = str(cfg["name"])
 		probe.position = cfg["pos"] as Vector3
 		probe.size = cfg["size"] as Vector3
-		probe.intensity = 0.72
+		probe.intensity = 0.95
+		probe.max_distance = 20.0
 		probe.box_projection = true
 		probe.interior = true
 		add_child(probe)
@@ -763,3 +764,42 @@ func _make_mat(col: Color, rough: float, met: float, clearcoat_val: float) -> St
 		m.clearcoat = clearcoat_val
 		m.clearcoat_roughness = 0.35
 	return m
+
+
+func _make_hallway_parallax_mat(
+	mode: int,
+	col_a: Color,
+	col_b: Color,
+	uv_sc: float,
+	parallax: float,
+	rough: float,
+	refl: float
+) -> Material:
+	var sh: Shader = load("res://shaders/hallway_surface_parallax.gdshader") as Shader
+	if sh == null:
+		return _make_mat(col_a, rough, 0.04, refl * 0.35)
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"surface_mode", mode)
+	sm.set_shader_parameter(&"base_color_a", col_a)
+	sm.set_shader_parameter(&"base_color_b", col_b)
+	sm.set_shader_parameter(&"uv_scale", uv_sc)
+	sm.set_shader_parameter(&"parallax_strength", parallax * (0.55 if _is_low_perf else 1.0))
+	sm.set_shader_parameter(&"base_roughness", rough)
+	sm.set_shader_parameter(&"reflection_strength", refl)
+	return sm
+
+
+func _make_attic_brick_mat() -> Material:
+	var sh: Shader = load("res://shaders/wet_brick_wall.gdshader") as Shader
+	if sh == null:
+		return _make_mat(Color(0.24, 0.14, 0.12, 1.0), 0.85, 0.04, 0.03)
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"brick_color_a", Color(0.25, 0.145, 0.12, 1.0))
+	sm.set_shader_parameter(&"brick_color_b", Color(0.16, 0.095, 0.082, 1.0))
+	sm.set_shader_parameter(&"mortar_color", Color(0.08, 0.075, 0.07, 1.0))
+	sm.set_shader_parameter(&"brick_scale", Vector2(2.6, 5.2))
+	sm.set_shader_parameter(&"wetness", 0.16)
+	sm.set_shader_parameter(&"parallax_depth", 0.022 if not _is_low_perf else 0.012)
+	return sm

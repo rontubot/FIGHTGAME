@@ -13,6 +13,8 @@ extends Node3D
 var _player: Node3D = null
 var _enemies_container: Node = null
 var _rain_particles: GPUParticles3D = null
+var _rain_bg_particles: GPUParticles3D = null
+var _rain_ground_mist: GPUParticles3D = null
 var _neon_light: OmniLight3D = null
 var _neon_label: Label3D = null
 var _time: float = 0.0
@@ -50,9 +52,15 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	_time += delta
 
-	# Seguir suavemente al jugador con el volumen local de lluvia (máxima densidad, mínimo costo GPU)
-	if _rain_particles != null and _player != null and is_instance_valid(_player):
-		_rain_particles.global_position = _player.global_position + Vector3(0.0, 5.4, -1.2)
+	# Seguir suavemente al jugador con las capas de lluvia y micro-salpicaduras en charcos (máxima densidad, mínimo costo GPU)
+	if _player != null and is_instance_valid(_player):
+		var p_pos: Vector3 = _player.global_position
+		if _rain_particles != null:
+			_rain_particles.global_position = p_pos + Vector3(0.0, 5.4, -1.2)
+		if _rain_bg_particles != null:
+			_rain_bg_particles.global_position = p_pos + Vector3(0.0, 6.2, -3.5)
+		if _rain_ground_mist != null:
+			_rain_ground_mist.global_position = Vector3(p_pos.x, p_pos.y + 0.06, p_pos.z - 0.8)
 
 	# Parpadeo eléctrico natural del neón BirraVerde sincronizado con chispazo de audio 3D
 	if _neon_light != null:
@@ -406,44 +414,119 @@ func _build_reflection_probe() -> void:
 	probe.position = Vector3(0.0, 3.2, -1.5)
 	probe.size = Vector3(13.0, 9.5, 38.0)
 	probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	probe.intensity = 1.15
+	probe.intensity = 1.25
+	probe.max_distance = 24.0
 	probe.box_projection = true
 	probe.interior = false
 	add_child(probe)
 
 
 func _build_rain_system() -> void:
+	var streak_shader: Shader = load("res://shaders/rain_streak.gdshader") as Shader
+
+	# Capa 1: Lluvia cercana/media fina con estela difuminada y ángulo coherente al viento nocturno
 	_rain_particles = GPUParticles3D.new()
 	_rain_particles.name = "NightRainParticles"
-	_rain_particles.amount = 180 if _is_low_perf else 540
-	_rain_particles.lifetime = 0.72
-	_rain_particles.preprocess = 0.72
+	_rain_particles.amount = 220 if _is_low_perf else 680
+	_rain_particles.lifetime = 0.68
+	_rain_particles.preprocess = 0.68
 	_rain_particles.visibility_aabb = AABB(Vector3(-12.0, -8.0, -12.0), Vector3(24.0, 14.0, 24.0))
 
-	var rain_mat: StandardMaterial3D = StandardMaterial3D.new()
-	rain_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rain_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rain_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-	rain_mat.albedo_color = Color(0.70, 0.84, 0.90, 0.24)
+	var rain_mat: Material = null
+	if streak_shader != null:
+		var smat: ShaderMaterial = ShaderMaterial.new()
+		smat.shader = streak_shader
+		smat.set_shader_parameter(&"streak_color", Color(0.74, 0.88, 0.95, 0.34))
+		smat.set_shader_parameter(&"tilt_x", 0.095)
+		rain_mat = smat
+	else:
+		var fallback_mat: StandardMaterial3D = StandardMaterial3D.new()
+		fallback_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fallback_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fallback_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+		fallback_mat.albedo_color = Color(0.70, 0.84, 0.90, 0.24)
+		rain_mat = fallback_mat
 
 	var streak: QuadMesh = QuadMesh.new()
-	streak.size = Vector2(0.012, 0.46)
+	streak.size = Vector2(0.011, 0.56)
 	streak.material = rain_mat
 	_rain_particles.draw_pass_1 = streak
 
 	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(7.5, 0.5, 9.0)
-	pmat.direction = Vector3(0.08, -1.0, 0.04).normalized()
-	pmat.spread = 2.0
-	pmat.initial_velocity_min = 14.5
-	pmat.initial_velocity_max = 18.5
-	pmat.gravity = Vector3(0.0, -4.0, 0.0)
+	pmat.emission_box_extents = Vector3(6.8, 0.6, 8.5)
+	pmat.direction = Vector3(0.095, -1.0, 0.04).normalized()
+	pmat.spread = 1.6
+	pmat.initial_velocity_min = 16.0
+	pmat.initial_velocity_max = 21.0
+	pmat.gravity = Vector3(0.0, -5.0, 0.0)
 	_rain_particles.process_material = pmat
-
 	add_child(_rain_particles)
+
+	# Capa 2 (Escritorio): Cortina lejana de lluvia atmosférica para profundidad parallax entre farolas y edificios
+	if not _is_low_perf and streak_shader != null:
+		_rain_bg_particles = GPUParticles3D.new()
+		_rain_bg_particles.name = "NightRainCurtainBG"
+		_rain_bg_particles.amount = 260
+		_rain_bg_particles.lifetime = 0.82
+		_rain_bg_particles.preprocess = 0.82
+		_rain_bg_particles.visibility_aabb = AABB(Vector3(-16.0, -10.0, -18.0), Vector3(32.0, 18.0, 36.0))
+
+		var bg_mat: ShaderMaterial = ShaderMaterial.new()
+		bg_mat.shader = streak_shader
+		bg_mat.set_shader_parameter(&"streak_color", Color(0.56, 0.74, 0.86, 0.17))
+		bg_mat.set_shader_parameter(&"tilt_x", 0.105)
+		var bg_quad: QuadMesh = QuadMesh.new()
+		bg_quad.size = Vector2(0.018, 0.74)
+		bg_quad.material = bg_mat
+		_rain_bg_particles.draw_pass_1 = bg_quad
+
+		var bg_pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
+		bg_pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		bg_pmat.emission_box_extents = Vector3(11.0, 1.0, 14.0)
+		bg_pmat.direction = Vector3(0.105, -1.0, 0.045).normalized()
+		bg_pmat.spread = 2.0
+		bg_pmat.initial_velocity_min = 14.0
+		bg_pmat.initial_velocity_max = 18.5
+		bg_pmat.gravity = Vector3(0.0, -3.5, 0.0)
+		_rain_bg_particles.process_material = bg_pmat
+		add_child(_rain_bg_particles)
+
+	# Capa 3: Micro-salpicaduras continuas de gotas impactando contra el asfalto y charcos alrededor del jugador
+	_rain_ground_mist = GPUParticles3D.new()
+	_rain_ground_mist.name = "RainGroundMicroSplashes"
+	_rain_ground_mist.amount = 46 if _is_low_perf else 145
+	_rain_ground_mist.lifetime = 0.24
+	_rain_ground_mist.preprocess = 0.24
+	_rain_ground_mist.visibility_aabb = AABB(Vector3(-10.0, -1.0, -10.0), Vector3(20.0, 3.0, 20.0))
+
+	var gm_mat: StandardMaterial3D = StandardMaterial3D.new()
+	gm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	gm_mat.albedo_color = Color(0.76, 0.89, 0.94, 0.34)
+	var gm_mesh: QuadMesh = QuadMesh.new()
+	gm_mesh.size = Vector2(0.042, 0.036)
+	gm_mesh.material = gm_mat
+	_rain_ground_mist.draw_pass_1 = gm_mesh
+
+	var gm_proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	gm_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	gm_proc.emission_box_extents = Vector3(5.8, 0.03, 7.2)
+	gm_proc.direction = Vector3(0.0, 1.0, 0.0)
+	gm_proc.spread = 58.0
+	gm_proc.initial_velocity_min = 0.65
+	gm_proc.initial_velocity_max = 1.45
+	gm_proc.gravity = Vector3(0.0, -9.8, 0.0)
+	_rain_ground_mist.process_material = gm_proc
+	add_child(_rain_ground_mist)
+
 	if _player != null:
-		_rain_particles.global_position = _player.global_position + Vector3(0.0, 5.4, -1.2)
+		var p_pos: Vector3 = _player.global_position
+		_rain_particles.global_position = p_pos + Vector3(0.0, 5.4, -1.2)
+		if _rain_bg_particles != null:
+			_rain_bg_particles.global_position = p_pos + Vector3(0.0, 6.2, -3.5)
+		_rain_ground_mist.global_position = Vector3(p_pos.x, p_pos.y + 0.06, p_pos.z - 0.8)
 
 
 func _make_wet_mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:

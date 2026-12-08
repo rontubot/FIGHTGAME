@@ -3805,6 +3805,9 @@ func _handle_death() -> void:
 func _set_state(new_state: CombatEnums.CombatState) -> void:
 	if current_state == new_state:
 		return
+	# Un luchador muerto jamás puede revertir a IDLE / GUARDING / STUNNED por timers o callbacks asíncronos
+	if current_state == CombatEnums.CombatState.DEAD:
+		return
 	var old_state: CombatEnums.CombatState = current_state
 	current_state = new_state
 	state_changed.emit(old_state, new_state)
