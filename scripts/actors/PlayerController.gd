@@ -53,6 +53,7 @@ var _aim_selected_target: Node3D = null
 var _aim_selected_height: CombatEnums.AttackHeight = CombatEnums.AttackHeight.HIGH
 var _breath_timer: float = 1.6
 var _injury_intensity: float = 0.0
+var _lucidity_weight: float = 0.0
 var _cardiac_phase: float = 0.0
 var _cardiac_lub_fired: bool = false
 var _cardiac_dub_fired: bool = false
@@ -86,6 +87,7 @@ func _ready() -> void:
 	if combat_component != null:
 		combat_component.camera_impact_impulse.connect(_on_camera_impact_impulse)
 		combat_component.counter_slowmo_triggered.connect(_on_counter_slowmo_triggered)
+		combat_component.lucidity_focus_triggered.connect(_on_lucidity_focus_triggered)
 		combat_component.leg_stumble_triggered.connect(_on_player_leg_stumble)
 	if env_component != null:
 		env_component.obstacle_bumped.connect(_on_obstacle_bumped)
@@ -868,8 +870,28 @@ func _on_counter_slowmo_triggered(duration_sec: float) -> void:
 	_fov_tween.tween_property(camera_3d, "fov", _base_camera_fov, maxf(0.18, duration_sec * 0.48)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
+func _on_lucidity_focus_triggered(real_duration: float, _inspiration_duration: float) -> void:
+	# Inhalación firme de adrenalina + enfoque táctico suave de cámara (sin mareo) para ver claro qué hacer
+	SoundManager.play_breath(&"breath_heavy", 0.5, _voice_pitch_mult * 1.06)
+	SoundManager.play_sfx(&"whoosh_light", -2.5, 0.86, 120)
+	if camera_3d == null:
+		return
+	if _fov_tween != null and _fov_tween.is_valid():
+		_fov_tween.kill()
+	var target_fov: float = maxf(52.0, _base_camera_fov - 4.6)
+	_fov_tween = create_tween()
+	_fov_tween.set_ignore_time_scale(true)
+	_fov_tween.tween_property(camera_3d, "fov", target_fov, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_fov_tween.tween_interval(maxf(0.35, real_duration * 0.62))
+	_fov_tween.tween_property(camera_3d, "fov", _base_camera_fov, 0.42).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
 func get_injury_intensity() -> float:
 	return _injury_intensity
+
+
+func get_lucidity_weight() -> float:
+	return _lucidity_weight
 
 
 func get_heartbeat_pulse() -> float:
@@ -913,11 +935,20 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 	_injury_intensity = lerpf(_injury_intensity, target_sev, clampf(delta * (5.2 if target_sev < _injury_intensity else 4.8), 0.0, 1.0))
 	if target_sev <= 0.001 and _injury_intensity < 0.008:
 		_injury_intensity = 0.0
-	SoundManager.set_wounded_audio_intensity(_injury_intensity)
 
-	if _injury_intensity > 0.05:
+	# En Momento de Lucidez, el mareo y el audio amortiguado se despejan para dar claridad mental total
+	var real_dt: float = delta / maxf(0.05, Engine.time_scale)
+	var target_lucid: float = combat_component.get_lucidity_focus_weight() if combat_component != null else 0.0
+	_lucidity_weight = lerpf(_lucidity_weight, target_lucid, clampf(real_dt * (12.0 if target_lucid > _lucidity_weight else 5.5), 0.0, 1.0))
+	if target_lucid <= 0.001 and _lucidity_weight < 0.006:
+		_lucidity_weight = 0.0
+	var lucid_damp: float = 1.0 - _lucidity_weight * 0.88
+	var eff_audio_sev: float = _injury_intensity * lucid_damp
+	SoundManager.set_wounded_audio_intensity(eff_audio_sev)
+
+	if eff_audio_sev > 0.05:
 		# Ritmo cardíaco real "tuc - TUC ... tuc - TUC" (68 BPM herido -> 122 BPM crítico) en canal dedicado
-		var bpm: float = lerpf(68.0, 122.0, _injury_intensity)
+		var bpm: float = lerpf(68.0, 122.0, eff_audio_sev)
 		var beat_period: float = 60.0 / bpm
 		_cardiac_phase += delta / beat_period
 		if _cardiac_phase >= 1.0:
@@ -925,24 +956,24 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 			_cardiac_lub_fired = false
 			_cardiac_dub_fired = false
 
-		var s2_phase: float = lerpf(0.27, 0.33, _injury_intensity)
+		var s2_phase: float = lerpf(0.27, 0.33, eff_audio_sev)
 		if not _cardiac_lub_fired and _cardiac_phase >= 0.0:
 			_cardiac_lub_fired = true
-			_heartbeat_pulse = 0.88
-			var lub_db: float = lerpf(-3.8, 3.0, _injury_intensity)
+			_heartbeat_pulse = 0.88 * lucid_damp
+			var lub_db: float = lerpf(-3.8, 3.0, eff_audio_sev)
 			SoundManager.play_heartbeat(&"heartbeat_lub", lub_db, 1.0)
 		elif not _cardiac_dub_fired and _cardiac_phase >= s2_phase:
 			_cardiac_dub_fired = true
-			_heartbeat_pulse = 1.0
-			var dub_db: float = lerpf(-2.8, 3.8, _injury_intensity)
+			_heartbeat_pulse = 1.0 * lucid_damp
+			var dub_db: float = lerpf(-2.8, 3.8, eff_audio_sev)
 			SoundManager.play_heartbeat(&"heartbeat_dub", dub_db, 1.0)
 
-		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, lerpf(3.0, 4.6, _injury_intensity) * delta)
+		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, lerpf(3.0, 4.6, eff_audio_sev) * delta)
 	else:
 		_cardiac_phase = 0.0
 		_cardiac_lub_fired = false
 		_cardiac_dub_fired = false
-		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, 6.0 * delta)
+		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, 6.0 * real_dt)
 
 
 func _update_protagonist_breathing(delta: float) -> void:
@@ -986,8 +1017,8 @@ func _update_camera_shake(delta: float) -> void:
 	if camera_pivot == null:
 		return
 
-	var sev: float = _injury_intensity
-	var hb: float = _heartbeat_pulse
+	var sev: float = _injury_intensity * (1.0 - _lucidity_weight * 0.92)
+	var hb: float = _heartbeat_pulse * (1.0 - _lucidity_weight * 0.90)
 	var sway_offset: Vector3 = Vector3.ZERO
 	if sev > 0.05:
 		# Balanceo inestable de mareo + golpe sutil en cada latido del corazón

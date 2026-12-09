@@ -25,6 +25,8 @@ signal counter_choreography_phase(style: CombatEnums.CounterStyle, phase: int)
 signal grapple_victim_phase_changed(phase: int)
 signal arkham_counter_executed(target: Node3D, plan: Dictionary)
 signal counter_slowmo_triggered(duration_sec: float)
+signal lucidity_focus_triggered(real_duration: float, inspiration_duration: float)
+signal inspired_strike_executed(attack_data: AttackData)
 signal structure_broken(victim: Node3D)
 signal takedown_started(attacker: Node3D, victim: Node3D)
 signal takedown_finished(attacker: Node3D, victim: Node3D)
@@ -170,11 +172,17 @@ var _parry_window_msec: int = 260
 var _is_critical_recovery_dodge: bool = false
 var _critical_slowmo_used: bool = false
 var _critical_parry_guard_timer: float = 0.0
+var _lucidity_cooldown_timer: float = 0.0
+var _lucidity_focus_timer: float = 0.0
+var _lucidity_focus_duration: float = 2.25
+var _inspired_strike_timer: float = 0.0
+var _is_lucidity_slowmo_active: bool = false
 
 
 func _exit_tree() -> void:
-	if _is_counter_slowmo_active:
+	if _is_counter_slowmo_active or _is_lucidity_slowmo_active:
 		_is_counter_slowmo_active = false
+		_is_lucidity_slowmo_active = false
 		Engine.time_scale = 1.0
 
 
@@ -230,6 +238,14 @@ func setup(
 func _physics_process(delta: float) -> void:
 	if current_state == CombatEnums.CombatState.DEAD:
 		return
+
+	var real_dt: float = delta / maxf(0.05, Engine.time_scale)
+	if _lucidity_cooldown_timer > 0.0:
+		_lucidity_cooldown_timer = maxf(0.0, _lucidity_cooldown_timer - real_dt)
+	if _lucidity_focus_timer > 0.0:
+		_lucidity_focus_timer = maxf(0.0, _lucidity_focus_timer - real_dt)
+	if _inspired_strike_timer > 0.0:
+		_inspired_strike_timer = maxf(0.0, _inspired_strike_timer - real_dt)
 
 	if _recent_damage_timer > 0.0:
 		_recent_damage_timer = maxf(0.0, _recent_damage_timer - delta)
@@ -1257,11 +1273,12 @@ func request_smart_tap_dodge(wasd_input: Vector2) -> bool:
 		_state_timer = crit_dur
 		# Recompensa inicial de apoyo al acomodar el cuerpo; el grueso del equilibrio se recupera al evadir físicamente el golpe
 		if bool(crit_res.get("was_projectile", false)):
-			_set_structure(current_structure + max_structure * 0.36)
-			restore_stamina(18.0)
 			_is_critical_recovery_dodge = false
-			if target_group == &"enemies":
-				_trigger_counter_slowmo(0.46, 0.30)
+			if not _try_trigger_critical_lucidity(true):
+				_set_structure(current_structure + max_structure * 0.36)
+				restore_stamina(18.0)
+				if target_group == &"enemies":
+					_trigger_counter_slowmo(0.46, 0.30)
 		else:
 			_set_structure(maxf(current_structure, max_structure * 0.14))
 		if owner_body != null:
@@ -1335,11 +1352,12 @@ func request_combat_dash(local_dir_2d: Vector2, dash_duration: float = 0.24) -> 
 		_set_state(CombatEnums.CombatState.DODGING)
 		_state_timer = crit_dur
 		if bool(crit_res.get("was_projectile", false)):
-			_set_structure(current_structure + max_structure * 0.36)
-			restore_stamina(18.0)
 			_is_critical_recovery_dodge = false
-			if target_group == &"enemies":
-				_trigger_counter_slowmo(0.46, 0.30)
+			if not _try_trigger_critical_lucidity(true):
+				_set_structure(current_structure + max_structure * 0.36)
+				restore_stamina(18.0)
+				if target_group == &"enemies":
+					_trigger_counter_slowmo(0.46, 0.30)
 		else:
 			_set_structure(maxf(current_structure, max_structure * 0.14))
 		if owner_body != null:
@@ -3393,6 +3411,22 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 			prepared_attack.set_meta(&"boss_healthy_unblockable", true)
 			prepared_attack.set_meta(&"boss_soft_low_balance_attack", false)
 
+	var is_inspired_strike: bool = false
+	if target_group == &"enemies" and _inspired_strike_timer > 0.0 and prepared_attack != null:
+		is_inspired_strike = true
+		_inspired_strike_timer = 0.0
+		prepared_attack = prepared_attack.duplicate() as AttackData
+		prepared_attack.startup_time = maxf(0.065, prepared_attack.startup_time * 0.56)
+		prepared_attack.active_time = maxf(0.11, prepared_attack.active_time * 0.85)
+		prepared_attack.recovery_time = maxf(0.12, prepared_attack.recovery_time * 0.72)
+		prepared_attack.hp_damage *= 1.24
+		prepared_attack.structure_damage *= 1.38
+		prepared_attack.knockback_force *= 1.18
+		prepared_attack.set_meta(&"inspired_strike", true)
+		restore_stamina(8.0)
+		_release_lucidity_slowmo_early(0.18)
+		inspired_strike_executed.emit(prepared_attack)
+
 	active_attack = prepared_attack
 	_last_attack_id = prepared_attack.attack_id
 	_last_anim_state = prepared_attack.animation_state
@@ -3422,7 +3456,9 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 	var is_straight_strike: bool = anim_l.contains("jab") or anim_l.contains("cross") or anim_l.contains("superman") or anim_l.contains("thrust")
 	var is_hook_strike: bool = anim_l.contains("hook") or anim_l.contains("overhand") or anim_l.contains("haymaker") or anim_l.contains("backfist")
 	var strike_reach_mult: float = 1.28 if is_straight_strike else (1.20 if is_hook_strike else 1.12)
-	var lunge_dur: float = clampf(maxf(prepared_attack.startup_time, 0.14), 0.14, 0.22)
+	if is_inspired_strike:
+		strike_reach_mult *= 1.18
+	var lunge_dur: float = clampf(maxf(prepared_attack.startup_time, 0.10 if is_inspired_strike else 0.14), 0.10 if is_inspired_strike else 0.14, 0.22)
 	if soft_lock_target != null:
 		_face_target_instantly(soft_lock_target)
 		var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
@@ -3451,8 +3487,8 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 		_perform_free_strike_step(free_dir, free_step, lunge_dur)
 
 	_set_state(CombatEnums.CombatState.STARTUP)
-	var limb_slow: float = get_limb_startup_multiplier(prepared_attack.hitbox_socket)
-	var effective_startup: float = maxf(0.06, prepared_attack.startup_time * limb_slow)
+	var limb_slow: float = 1.0 if is_inspired_strike else get_limb_startup_multiplier(prepared_attack.hitbox_socket)
+	var effective_startup: float = maxf(0.055, prepared_attack.startup_time * limb_slow)
 	# Ritmo variable realista en NPCs: jabs rápidos difíciles de contraatacar vs ganchos y pesados más lentos/engañadores
 	if target_group == &"player":
 		effective_startup = _compute_enemy_variable_startup(prepared_attack) * lerpf(1.0, limb_slow, 0.75)
@@ -4101,11 +4137,11 @@ func _spawn_contact_impact_fx(
 
 
 func _trigger_hitstop(duration: float) -> void:
-	if _is_counter_slowmo_active or Engine.time_scale < 0.85:
+	if _is_counter_slowmo_active or _is_lucidity_slowmo_active or Engine.time_scale < 0.85:
 		return
 	Engine.time_scale = 0.22
 	get_tree().create_timer(clampf(duration, 0.02, 0.075), true, false, true).timeout.connect(func() -> void:
-		if not _is_counter_slowmo_active and is_equal_approx(Engine.time_scale, 0.22):
+		if not _is_counter_slowmo_active and not _is_lucidity_slowmo_active and is_equal_approx(Engine.time_scale, 0.22):
 			Engine.time_scale = 1.0
 	)
 
@@ -4118,6 +4154,7 @@ func _trigger_counter_slowmo(target_scale: float = 0.36, real_duration: float = 
 		_slowmo_tween.kill()
 
 	_is_counter_slowmo_active = true
+	_is_lucidity_slowmo_active = false
 	counter_slowmo_triggered.emit(clamped_dur)
 
 	var enter_t: float = 0.055
@@ -4132,6 +4169,88 @@ func _trigger_counter_slowmo(target_scale: float = 0.36, real_duration: float = 
 	_slowmo_tween.tween_callback(func() -> void:
 		Engine.time_scale = 1.0
 		_is_counter_slowmo_active = false
+	)
+
+
+## Momento de Lucidez por adrenalina: cuando el jugador está muy herido/desequilibrado y consigue un esquive limpio,
+## despeja la visión/cámara en cámara lenta (~1.38s reales) para leer la pelea y potencia con rapidez explosiva su siguiente ataque.
+func get_lucidity_focus_weight() -> float:
+	if _lucidity_focus_timer <= 0.0 or _lucidity_focus_duration <= 0.01:
+		return 0.0
+	var elapsed: float = _lucidity_focus_duration - _lucidity_focus_timer
+	var fade_in: float = clampf(elapsed / 0.14, 0.0, 1.0)
+	var fade_out: float = clampf(_lucidity_focus_timer / 0.65, 0.0, 1.0)
+	return minf(fade_in, fade_out)
+
+
+func has_inspired_strike_ready() -> bool:
+	return _inspired_strike_timer > 0.0
+
+
+func _try_trigger_critical_lucidity(had_threat: bool) -> bool:
+	if target_group != &"enemies" or not is_alive():
+		return false
+	if _lucidity_cooldown_timer > 0.0:
+		return false
+	var hp_r: float = current_hp / maxf(1.0, max_hp)
+	var wound_f: float = get_wound_difficulty_factor()
+	var low_bal: bool = current_structure <= max_structure * 0.38 or _is_critical_recovery_dodge
+	var is_wounded_crit: bool = (hp_r <= 0.54 or wound_f >= 0.32)
+	if not is_wounded_crit and not (hp_r <= 0.68 and low_bal):
+		return false
+	if not had_threat and not low_bal:
+		return false
+
+	_lucidity_cooldown_timer = 7.5
+	_lucidity_focus_duration = 2.30
+	_lucidity_focus_timer = _lucidity_focus_duration
+	_inspired_strike_timer = 3.25
+
+	# Recuperación real de equilibrio y segundo aliento
+	_set_structure(current_structure + max_structure * 0.34)
+	restore_stamina(24.0)
+	_trigger_lucidity_slowmo(0.32, 1.38)
+	lucidity_focus_triggered.emit(1.38, 3.25)
+	camera_impact_impulse.emit(0.14)
+	return true
+
+
+func _trigger_lucidity_slowmo(target_scale: float = 0.32, real_duration: float = 1.38) -> void:
+	var clamped_dur: float = clampf(real_duration, 0.85, 1.80)
+	var clamped_scale: float = clampf(target_scale, 0.24, 0.60)
+	if _slowmo_tween != null and _slowmo_tween.is_valid():
+		_slowmo_tween.kill()
+
+	_is_counter_slowmo_active = true
+	_is_lucidity_slowmo_active = true
+	var enter_t: float = 0.09
+	var hold_t: float = clamped_dur * 0.62
+	var exit_t: float = maxf(0.28, clamped_dur - enter_t - hold_t)
+
+	_slowmo_tween = create_tween()
+	_slowmo_tween.set_ignore_time_scale(true)
+	_slowmo_tween.tween_method(_set_engine_time_scale, Engine.time_scale, clamped_scale, enter_t).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_slowmo_tween.tween_interval(hold_t)
+	_slowmo_tween.tween_method(_set_engine_time_scale, clamped_scale, 1.0, exit_t).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_slowmo_tween.tween_callback(func() -> void:
+		Engine.time_scale = 1.0
+		_is_counter_slowmo_active = false
+		_is_lucidity_slowmo_active = false
+	)
+
+
+func _release_lucidity_slowmo_early(exit_duration: float = 0.18) -> void:
+	if not _is_lucidity_slowmo_active:
+		return
+	if _slowmo_tween != null and _slowmo_tween.is_valid():
+		_slowmo_tween.kill()
+	_slowmo_tween = create_tween()
+	_slowmo_tween.set_ignore_time_scale(true)
+	_slowmo_tween.tween_method(_set_engine_time_scale, Engine.time_scale, 1.0, clampf(exit_duration, 0.10, 0.30)).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_slowmo_tween.tween_callback(func() -> void:
+		Engine.time_scale = 1.0
+		_is_counter_slowmo_active = false
+		_is_lucidity_slowmo_active = false
 	)
 
 
@@ -4606,10 +4725,12 @@ func _get_dodge_component(node: Node) -> AdaptiveDodgeComponent:
 	return null
 
 
-func _on_dodge_started(maneuver: CombatEnums.DodgeManeuver, _is_perfect: bool, _attacker: Node3D) -> void:
+func _on_dodge_started(maneuver: CombatEnums.DodgeManeuver, is_perfect: bool, _attacker: Node3D) -> void:
 	_recent_evade_maneuver = maneuver
 	_recent_evade_timer = maxf(_recent_evade_timer, 0.85)
 	_set_state(CombatEnums.CombatState.DODGING)
+	if is_perfect or _is_critical_recovery_dodge:
+		_try_trigger_critical_lucidity(true)
 
 
 func _on_dodge_finished(maneuver: CombatEnums.DodgeManeuver) -> void:
@@ -4622,8 +4743,13 @@ func _on_dodge_finished(maneuver: CombatEnums.DodgeManeuver) -> void:
 
 func _on_planted_evade_reward(maneuver: CombatEnums.DodgeManeuver, _attacker: Node3D) -> void:
 	_recent_evade_maneuver = maneuver
-	_recent_evade_timer = 1.10
-	# Recompensa por esquive limpio: si venía de situación crítica sin equilibrio, devuelve un impulso fuerte de Equilibrio + foco
+	_recent_evade_timer = 1.15
+	# Si el jugador está muy herido o recuperándose de desequilibrio, dispara el Momento de Lucidez (cámara lenta + ataque inspirado rápido)
+	var triggered_lucidity: bool = _try_trigger_critical_lucidity(true)
+	if triggered_lucidity:
+		_is_critical_recovery_dodge = false
+		return
+	# Recompensa estándar por esquive limpio
 	if _is_critical_recovery_dodge:
 		_is_critical_recovery_dodge = false
 		restore_stamina(22.0)

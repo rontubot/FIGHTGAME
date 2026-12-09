@@ -113,6 +113,15 @@ func _ready() -> void:
 			_player.combat_component.takedown_started.connect(func(_a: Node3D, _v: Node3D) -> void:
 				_show_feedback("★ REMATE KO", Color(1.0, 0.85, 0.28, 1.0), 1.3)
 			)
+			_player.combat_component.lucidity_focus_triggered.connect(func(_rd: float, _id: float) -> void:
+				_blur_intensity *= 0.12
+				_blur_vignette *= 0.12
+				_show_feedback("★ LUCIDEZ — CONTRAATAQUE RÁPIDO", Color(0.40, 0.98, 0.84, 1.0), 1.6)
+			)
+			_player.combat_component.inspired_strike_executed.connect(func(atk: AttackData) -> void:
+				var sx: float = -1.0 if (atk != null and atk.hitbox_socket in [&"hand_l", &"foot_l"]) else 1.0
+				trigger_motion_blur_burst(Vector2(sx, -0.10), 0.48, 0.36)
+			)
 			_on_hp_changed(_player.combat_component.current_hp, _player.combat_component.max_hp)
 			_on_stamina_changed(_player.combat_component.current_stamina, _player.combat_component.max_stamina)
 			_on_structure_changed(_player.combat_component.current_structure, _player.combat_component.max_structure)
@@ -270,14 +279,17 @@ func _update_impact_blur_overlay(delta: float) -> void:
 	# Recuperación realista progresiva: cuando estás herido la conmoción tarda más en disiparse
 	var injury_sev: float = 0.0
 	var hb_pulse: float = 0.0
+	var lucid_w: float = 0.0
 	if _player != null and _player.combat_component != null and _player.combat_component.is_alive():
 		injury_sev = _player.get_injury_intensity()
 		hb_pulse = _player.get_heartbeat_pulse()
+		lucid_w = _player.get_lucidity_weight()
 
-	var decay_rate: float = lerpf(1.30, 0.62, clampf(_blur_intensity + injury_sev * 0.45, 0.0, 1.0))
-	_blur_intensity = move_toward(_blur_intensity, 0.0, decay_rate * delta)
-	_blur_chromatic = move_toward(_blur_chromatic, 0.0, 0.020 * delta)
-	_blur_vignette = move_toward(_blur_vignette, 0.0, 0.62 * delta)
+	var real_dt: float = delta / maxf(0.05, Engine.time_scale)
+	var decay_rate: float = lerpf(1.30, 0.62, clampf(_blur_intensity + injury_sev * 0.45, 0.0, 1.0)) * lerpf(1.0, 3.2, lucid_w)
+	_blur_intensity = move_toward(_blur_intensity, 0.0, decay_rate * real_dt)
+	_blur_chromatic = move_toward(_blur_chromatic, 0.0, 0.020 * real_dt)
+	_blur_vignette = move_toward(_blur_vignette, 0.0, 0.62 * real_dt)
 
 	_low_hp_pulse_weight = lerpf(_low_hp_pulse_weight, injury_sev, clampf(delta * 5.0, 0.0, 1.0))
 	if injury_sev <= 0.001 and _low_hp_pulse_weight < 0.006:
@@ -365,7 +377,7 @@ func _update_impact_blur_overlay(delta: float) -> void:
 		_motion_blur_radial = 0.0
 		_motion_blur_vec = Vector2.ZERO
 
-	var has_active_fx: bool = eff_blur > 0.003 or eff_vig > 0.003 or _low_hp_pulse_weight > 0.003 or _motion_blur_strength > 0.003
+	var has_active_fx: bool = eff_blur > 0.003 or eff_vig > 0.003 or _low_hp_pulse_weight > 0.003 or _motion_blur_strength > 0.003 or lucid_w > 0.003
 	if _impact_blur_rect != null:
 		_impact_blur_rect.visible = has_active_fx
 	if not has_active_fx:
@@ -380,6 +392,7 @@ func _update_impact_blur_overlay(delta: float) -> void:
 	_impact_blur_mat.set_shader_parameter(&"motion_blur_vec", _motion_blur_vec)
 	_impact_blur_mat.set_shader_parameter(&"motion_blur_radial", _motion_blur_radial)
 	_impact_blur_mat.set_shader_parameter(&"motion_blur_strength", _motion_blur_strength)
+	_impact_blur_mat.set_shader_parameter(&"lucidity_focus", lucid_w)
 
 
 func _on_player_hit_received_blur(_attacker: Node3D, attack_data: AttackData, hp_dmg: float, _st_dmg: float, was_blocked: bool) -> void:
