@@ -632,7 +632,7 @@ func _process(delta: float) -> void:
 			_smoothed_hips_pos = target_hips_pos
 			_hips_pos_initialized = true
 		else:
-			var hips_rate: float = 52.0 if _stickman.is_strike_active() else 24.0
+			var hips_rate: float = 28.0 if _stickman.is_strike_active() else 24.0
 			var hips_alpha: float = 1.0 - exp(-hips_rate * dt)
 			_smoothed_hips_pos = _smoothed_hips_pos.lerp(target_hips_pos, hips_alpha)
 		base_hips_pose_pos = _smoothed_hips_pos
@@ -671,10 +671,8 @@ func _process(delta: float) -> void:
 		var ref_tpose_inv: Basis = link["ref_tpose_inv"] as Basis
 		var delta_basis_char: Basis = (cur_joint_basis_char * ref_tpose_inv).orthonormalized()
 
-		# Mezcla suave progresiva para vértebras (Spine/Spine1) y clavículas; durante golpes activos las clavículas extienden al 100%
+		# Mezcla suave progresiva para vértebras (Spine/Spine1) y clavículas (LeftShoulder/RightShoulder) sin romper el hombro 3D
 		var blend_parent: float = float(link["blend_with_parent"])
-		if _stickman.is_strike_active() and (joint_node == _stickman.clavicle_l or joint_node == _stickman.clavicle_r):
-			blend_parent = 0.0
 		if blend_parent > 0.0 and link.has("parent_joint"):
 			var pj: Node3D = link["parent_joint"] as Node3D
 			if pj != null:
@@ -706,7 +704,7 @@ func _process(delta: float) -> void:
 				target_q = -target_q
 			var slerp_rate: float = float(link.get("slerp_rate", 26.0))
 			if _stickman.is_strike_active():
-				slerp_rate = maxf(slerp_rate, 115.0)
+				slerp_rate = maxf(slerp_rate, 48.0)
 			elif _stickman.is_parkour_airborne():
 				slerp_rate = maxf(slerp_rate, 46.0)
 			var alpha: float = 1.0 - exp(-slerp_rate * dt)
