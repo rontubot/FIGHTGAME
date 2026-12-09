@@ -1,4 +1,4 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene load_steps=18 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/actors/Player.tscn" id="1_player_scene"]
 [ext_resource type="PackedScene" path="res://scenes/props/ThrowableProp.tscn" id="2_throwable_scene"]
@@ -9,13 +9,26 @@
 [ext_resource type="Script" path="res://scripts/ui/CombatHUD.gd" id="7_combat_hud"]
 [ext_resource type="Script" path="res://scripts/ui/StagePauseMenu.gd" id="8_pause_menu"]
 [ext_resource type="Script" path="res://scripts/stage/DocksAtmosphereBuilder.gd" id="9_docks_builder"]
+[ext_resource type="Shader" path="res://shaders/night_moon_sky.gdshader" id="10_moon_sky_shader"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_docks_moon_sky"]
+shader = ExtResource("10_moon_sky_shader")
+shader_parameter/moon_direction = Vector3(0.12, 0.18, -0.976)
+shader_parameter/zenith_color = Color(0.018, 0.030, 0.058, 1)
+shader_parameter/horizon_color = Color(0.064, 0.102, 0.160, 1)
+shader_parameter/moon_color = Color(0.92, 0.96, 1, 1)
+shader_parameter/moon_size = 0.028
+shader_parameter/cloud_speed = 0.020
+
+[sub_resource type="Sky" id="Sky_docks_moon"]
+sky_material = SubResource("ShaderMaterial_docks_moon_sky")
 
 [sub_resource type="Environment" id="Environment_docks"]
-background_mode = 1
-background_color = Color(0.010, 0.016, 0.026, 1)
+background_mode = 2
+sky = SubResource("Sky_docks_moon")
 ambient_light_source = 2
-ambient_light_color = Color(0.09, 0.14, 0.21, 1)
-ambient_light_energy = 0.25
+ambient_light_color = Color(0.24, 0.34, 0.48, 1)
+ambient_light_energy = 0.38
 tonemap_mode = 3
 tonemap_exposure = 1.04
 tonemap_white = 6.0
@@ -38,6 +51,7 @@ glow_hdr_threshold = 1.08
 fog_enabled = true
 fog_light_color = Color(0.036, 0.062, 0.096, 1)
 fog_density = 0.017
+fog_sky_affect = 0.12
 volumetric_fog_enabled = true
 volumetric_fog_density = 0.020
 volumetric_fog_albedo = Color(0.22, 0.31, 0.42, 1)

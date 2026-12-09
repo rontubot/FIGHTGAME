@@ -339,9 +339,9 @@ func _build_back_streetlight_and_horizon() -> void:
 	var exit_glow: MeshInstance3D = _add_box(lamp_root, Vector3(4.80, 3.15, 7.6), Vector3(0.06, 0.18, 0.48), exit_box_mat)
 	exit_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Edificio de ladrillo PBR oscuro cerrando el fondo del callejón en penumbra
-	var bg_bldg_mat: StandardMaterial3D = _make_pbr_prop_mat("brick", Color(0.10, 0.12, 0.15, 1.0), 0.78, 0.04, Vector3(11.0, 9.5, 1.0))
-	_add_box(lamp_root, Vector3(0.0, 6.5, -21.5), Vector3(16.0, 14.0, 2.0), bg_bldg_mat)
+	# Edificio de ladrillo PBR oscuro cerrando el fondo del callejón (altura baja para dejar ver la luna llena encima)
+	var bg_bldg_mat: StandardMaterial3D = _make_pbr_prop_mat("brick", Color(0.16, 0.20, 0.26, 1.0), 0.78, 0.04, Vector3(11.0, 4.6, 1.0))
+	_add_box(lamp_root, Vector3(0.0, 3.2, -22.2), Vector3(16.0, 6.4, 2.0), bg_bldg_mat)
 
 	# Ventana iluminada cálida con textura PBR de cristales/marcos (sin bloque plano amarillo)
 	var warm_win_mat: StandardMaterial3D = _make_pbr_prop_mat("window", Color(0.92, 0.78, 0.56, 1.0), 0.22, 0.10, Vector3(1.0, 1.0, 1.0))

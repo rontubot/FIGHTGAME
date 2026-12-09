@@ -1,4 +1,4 @@
-[gd_scene load_steps=41 format=3]
+[gd_scene load_steps=44 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/actors/Player.tscn" id="1_player_scene"]
 [ext_resource type="PackedScene" path="res://scenes/props/ThrowableProp.tscn" id="2_throwable_scene"]
@@ -24,15 +24,28 @@
 [ext_resource type="Texture2D" path="res://assets/textures/pbr/dock_concrete_albedo.jpg" id="22_concrete_albedo"]
 [ext_resource type="Texture2D" path="res://assets/textures/pbr/dock_concrete_normal.png" id="23_concrete_normal"]
 [ext_resource type="Texture2D" path="res://assets/textures/pbr/dock_concrete_orm.png" id="24_concrete_orm"]
+[ext_resource type="Shader" path="res://shaders/night_moon_sky.gdshader" id="25_moon_sky_shader"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_moon_sky"]
+shader = ExtResource("25_moon_sky_shader")
+shader_parameter/moon_direction = Vector3(-0.03, 0.235, -0.971)
+shader_parameter/zenith_color = Color(0.016, 0.028, 0.056, 1)
+shader_parameter/horizon_color = Color(0.056, 0.092, 0.150, 1)
+shader_parameter/moon_color = Color(0.92, 0.96, 1, 1)
+shader_parameter/moon_size = 0.030
+shader_parameter/cloud_speed = 0.018
+
+[sub_resource type="Sky" id="Sky_night_moon"]
+sky_material = SubResource("ShaderMaterial_moon_sky")
 
 [sub_resource type="Environment" id="Environment_night"]
-background_mode = 1
-background_color = Color(0.012, 0.018, 0.028, 1)
+background_mode = 2
+sky = SubResource("Sky_night_moon")
 ambient_light_source = 2
-ambient_light_color = Color(0.16, 0.22, 0.30, 1)
-ambient_light_energy = 0.24
+ambient_light_color = Color(0.24, 0.35, 0.50, 1)
+ambient_light_energy = 0.38
 tonemap_mode = 3
-tonemap_exposure = 1.02
+tonemap_exposure = 1.04
 tonemap_white = 6.0
 ssr_enabled = true
 ssr_max_steps = 64
@@ -40,19 +53,20 @@ ssr_fade_in = 0.05
 ssr_fade_out = 2.4
 ssr_depth_tolerance = 0.24
 ssao_enabled = true
-ssao_radius = 0.65
-ssao_intensity = 1.85
-ssao_power = 1.55
-ssao_detail = 0.70
+ssao_radius = 0.62
+ssao_intensity = 1.65
+ssao_power = 1.48
+ssao_detail = 0.68
 glow_enabled = true
-glow_intensity = 0.78
-glow_strength = 0.96
-glow_bloom = 0.28
+glow_intensity = 0.80
+glow_strength = 0.98
+glow_bloom = 0.30
 glow_blend_mode = 1
-glow_hdr_threshold = 0.98
+glow_hdr_threshold = 0.96
 fog_enabled = true
-fog_light_color = Color(0.022, 0.034, 0.048, 1)
-fog_density = 0.024
+fog_light_color = Color(0.042, 0.066, 0.102, 1)
+fog_density = 0.018
+fog_sky_affect = 0.12
 volumetric_fog_enabled = false
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
@@ -67,8 +81,8 @@ shader_parameter/orm_tex = ExtResource("14_asphalt_orm")
 shader_parameter/use_textures = true
 shader_parameter/texture_scale = 0.38
 shader_parameter/normal_strength = 1.45
-shader_parameter/asphalt_dry_color = Color(0.24, 0.25, 0.28, 1)
-shader_parameter/asphalt_wet_color = Color(0.08, 0.09, 0.11, 1)
+shader_parameter/asphalt_dry_color = Color(0.20, 0.22, 0.25, 1)
+shader_parameter/asphalt_wet_color = Color(0.11, 0.13, 0.16, 1)
 shader_parameter/puddle_coverage = 0.40
 shader_parameter/puddle_sharpness = 8.4
 shader_parameter/rain_ripple_strength = 0.40
@@ -91,8 +105,8 @@ shader_parameter/orm_tex = ExtResource("17_brick_orm")
 shader_parameter/use_textures = true
 shader_parameter/texture_scale = 0.72
 shader_parameter/normal_strength = 1.5
-shader_parameter/wall_tint = Color(0.44, 0.39, 0.36, 1)
-shader_parameter/wetness = 0.82
+shader_parameter/wall_tint = Color(0.52, 0.47, 0.44, 1)
+shader_parameter/wetness = 0.80
 shader_parameter/parallax_depth = 0.028
 
 [sub_resource type="BoxMesh" id="BoxMesh_side_wall"]
@@ -100,11 +114,11 @@ material = SubResource("ShaderMaterial_wet_brick")
 size = Vector3(1, 9, 40)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_end_wall"]
-size = Vector3(12, 9, 1)
+size = Vector3(12, 6.2, 1)
 
 [sub_resource type="BoxMesh" id="BoxMesh_end_wall"]
 material = SubResource("ShaderMaterial_wet_brick")
-size = Vector3(12, 9, 1)
+size = Vector3(12, 6.2, 1)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_low_obs"]
 size = Vector3(2.2, 0.9, 1.0)
@@ -167,9 +181,9 @@ environment = SubResource("Environment_night")
 [node name="Lighting" type="Node3D" parent="."]
 
 [node name="MoonDirectionalLight" type="DirectionalLight3D" parent="Lighting"]
-transform = Transform3D(0.984808, -0.165149, 0.05366, 0, 0.309017, 0.951057, -0.173648, -0.936606, 0.304322, 0, 12, 0)
-light_color = Color(0.56, 0.74, 0.98, 1)
-light_energy = 0.34
+transform = Transform3D(-0.9539, 0.2038, -0.2199, 0, 0.7333, 0.6797, 0.2998, 0.6484, -0.6997, 0, 12, 0)
+light_color = Color(0.68, 0.82, 1.0, 1)
+light_energy = 0.46
 shadow_enabled = true
 shadow_bias = 0.025
 shadow_normal_bias = 0.52
@@ -179,15 +193,15 @@ directional_shadow_max_distance = 32.0
 [node name="StreetLampSouth" type="SpotLight3D" parent="Lighting"]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, -3.75, 4.62, 11.2)
 light_color = Color(1.0, 0.78, 0.48, 1)
-light_energy = 7.8
+light_energy = 3.6
 shadow_enabled = false
 distance_fade_enabled = true
 distance_fade_begin = 28.0
 distance_fade_length = 6.0
 spot_range = 12.5
 spot_attenuation = 1.45
-spot_angle = 54.0
-spot_angle_attenuation = 1.75
+spot_angle = 58.0
+spot_angle_attenuation = 1.85
 
 [node name="StreetLampCenter" type="SpotLight3D" parent="Lighting"]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 3.75, 4.62, -1.5)
@@ -246,6 +260,7 @@ metadata/env_structure_bonus = 30.0
 shape = SubResource("BoxShape3D_side_wall")
 
 [node name="MeshInstance3D" type="MeshInstance3D" parent="Environment/Walls/WestWall"]
+cast_shadow = 0
 mesh = SubResource("BoxMesh_side_wall")
 
 [node name="EastWall" type="StaticBody3D" parent="Environment/Walls" groups=["env_wall"]]
@@ -259,6 +274,7 @@ metadata/env_structure_bonus = 30.0
 shape = SubResource("BoxShape3D_side_wall")
 
 [node name="MeshInstance3D" type="MeshInstance3D" parent="Environment/Walls/EastWall"]
+cast_shadow = 0
 mesh = SubResource("BoxMesh_side_wall")
 
 [node name="SouthGateWall" type="StaticBody3D" parent="Environment/Walls" groups=["env_wall"]]
@@ -272,10 +288,11 @@ metadata/env_structure_bonus = 25.0
 shape = SubResource("BoxShape3D_end_wall")
 
 [node name="MeshInstance3D" type="MeshInstance3D" parent="Environment/Walls/SouthGateWall"]
+cast_shadow = 0
 mesh = SubResource("BoxMesh_end_wall")
 
 [node name="NorthAlleyWall" type="StaticBody3D" parent="Environment/Walls" groups=["env_wall"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.5, -21.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.1, -21.5)
 collision_layer = 1
 collision_mask = 0
 metadata/env_damage_bonus = 12.0
@@ -285,6 +302,7 @@ metadata/env_structure_bonus = 30.0
 shape = SubResource("BoxShape3D_end_wall")
 
 [node name="MeshInstance3D" type="MeshInstance3D" parent="Environment/Walls/NorthAlleyWall"]
+cast_shadow = 0
 mesh = SubResource("BoxMesh_end_wall")
 
 [node name="Obstacles" type="Node3D" parent="Environment"]
