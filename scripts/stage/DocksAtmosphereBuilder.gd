@@ -152,8 +152,13 @@ func _build_ocean_and_pier_architecture() -> void:
 	_add_static_box(root, "Z1_Pallet_2", Vector3(-2.6, 0.44, 10.4), Vector3(1.4, 0.88, 1.1), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
 	_add_static_box(root, "Z1_Pallet_3", Vector3(2.8, 0.44, -3.4), Vector3(1.2, 0.88, 1.4), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
 
-	# 3. Zona 2: Muelle sobre el agua (z = -14.0 .. -40.2, ancho 11.6m -> x = ±5.8)
-	_add_static_box(root, "Pier_DeckSlab", Vector3(0.0, -0.30, -27.1), Vector3(12.2, 0.60, 26.4), pier_concrete_mat, [], 0.0, 0.0)
+	# 3. Zona 2: Muelle sobre el agua (z = -14.00 .. -40.30, ancho 12.2m -> x = ±6.1, CERO solapamiento con DockYard_Slab)
+	_add_static_box(root, "Pier_DeckSlab", Vector3(0.0, -0.30, -27.15), Vector3(12.2, 0.60, 26.30), pier_concrete_mat, [], 0.0, 0.0)
+	# Junta de dilatación metálica PBR limpia conectando Zona 1 (asfalto) y Zona 2 (hormigón del muelle) sin Z-fighting
+	_add_visual_box(root, "Sector1_2_ExpansionJoint", Vector3(0.0, 0.008, -14.0), Vector3(12.2, 0.016, 0.34), steel_dark_mat)
+	# Remates laterales de contención cerrando el estrechamiento entre contenedores (x = ±6.9) y el muelle (x = ±5.85)
+	_add_static_box(root, "Sector1_2_SeawallCap_E", Vector3(6.85, 0.52, -14.0), Vector3(2.1, 1.04, 0.42), steel_dark_mat, [&"env_wall"], 12.0, 30.0)
+	_add_static_box(root, "Sector1_2_SeawallCap_W", Vector3(-6.85, 0.52, -14.0), Vector3(2.1, 1.04, 0.42), steel_dark_mat, [&"env_wall"], 12.0, 30.0)
 	# Pilotes del muelle bajando al agua oscura
 	for pz: float in [-16.0, -22.0, -28.0, -34.0, -39.5]:
 		for px: float in [-5.4, 0.0, 5.4]:
@@ -173,8 +178,9 @@ func _build_ocean_and_pier_architecture() -> void:
 	_add_static_box(root, "Pier_WestCont_S", Vector3(-6.2, 1.4, -18.0), Vector3(2.2, 2.8, 8.0), cont_blue, [&"env_wall"], 13.0, 34.0)
 	_add_static_box(root, "Pier_WestCont_N", Vector3(-6.2, 1.4, -35.2), Vector3(2.2, 2.8, 9.6), cont_red, [&"env_wall"], 13.0, 34.0)
 
-	# Caseta PUERTO 04 (x = -5.6..-9.4, z = -22.2..-29.8) con vano de puerta en z = -26.0
-	_add_static_box(root, "Shed_Floor", Vector3(-7.6, -0.30, -26.0), Vector3(4.2, 0.60, 8.0), pier_concrete_mat, [], 0.0, 0.0)
+	# Caseta PUERTO 04 (x = -6.10..-9.70 sin solapar Pier_DeckSlab que termina en x = -6.10; z = -22.2..-29.8)
+	_add_static_box(root, "Shed_Floor", Vector3(-7.90, -0.30, -26.0), Vector3(3.60, 0.60, 8.0), pier_concrete_mat, [], 0.0, 0.0)
+	_add_visual_box(root, "Shed_DoorThreshold", Vector3(-5.6, 0.008, -26.0), Vector3(0.32, 0.016, 1.32), steel_dark_mat)
 	_add_static_box(root, "Shed_Roof", Vector3(-7.6, 3.25, -26.0), Vector3(4.4, 0.28, 8.2), steel_dark_mat, [], 0.0, 0.0)
 	_add_static_box(root, "Shed_BackWall", Vector3(-9.5, 1.6, -26.0), Vector3(0.26, 3.2, 8.0), shed_mat, [&"env_wall"], 12.0, 32.0)
 	_add_static_box(root, "Shed_SouthWall", Vector3(-7.6, 1.6, -22.1), Vector3(4.0, 3.2, 0.26), shed_mat, [&"env_wall"], 12.0, 32.0)
@@ -294,15 +300,15 @@ func _build_cargo_ship_ss_nocturno() -> void:
 		doors_root.name = "InteractiveDoors"
 		add_child(doors_root)
 
-	var deck_mat: StandardMaterial3D = _make_mat(Color(0.15, 0.16, 0.17, 1.0), 0.34, 0.58, 0.42)
-	var hull_upper_mat: StandardMaterial3D = _make_mat(Color(0.11, 0.12, 0.14, 1.0), 0.52, 0.62, 0.20)
-	var hull_red_mat: StandardMaterial3D = _make_mat(Color(0.34, 0.08, 0.07, 1.0), 0.58, 0.35, 0.24)
-	var cabin_white_mat: StandardMaterial3D = _make_mat(Color(0.28, 0.29, 0.30, 1.0), 0.64, 0.30, 0.15)
-	var rail_mat: StandardMaterial3D = _make_mat(Color(0.22, 0.24, 0.26, 1.0), 0.40, 0.80, 0.18)
-	var crane_yellow: StandardMaterial3D = _make_mat(Color(0.68, 0.48, 0.12, 1.0), 0.48, 0.55, 0.18)
-	var cont_blue: StandardMaterial3D = _make_mat(Color(0.10, 0.22, 0.38, 1.0), 0.52, 0.48, 0.22)
-	var cont_red: StandardMaterial3D = _make_mat(Color(0.40, 0.12, 0.10, 1.0), 0.54, 0.46, 0.22)
-	var crate_mat: StandardMaterial3D = _make_mat(Color(0.30, 0.21, 0.14, 1.0), 0.78, 0.0, 0.08)
+	var deck_mat: Material = _make_gritty_dock_mat(2, Color(0.24, 0.27, 0.30, 1.0), Color(0.20, 0.10, 0.05, 1.0), 0.46, 0.62, 0.58, 0.42, 0.68)
+	var hull_upper_mat: Material = _make_gritty_dock_mat(2, Color(0.18, 0.20, 0.23, 1.0), Color(0.24, 0.11, 0.05, 1.0), 0.38, 0.68, 0.55, 0.52, 0.62)
+	var hull_red_mat: Material = _make_gritty_dock_mat(0, Color(0.42, 0.11, 0.09, 1.0), Color(0.18, 0.07, 0.04, 1.0), 0.36, 0.72, 0.62, 0.56, 0.38)
+	var cabin_white_mat: Material = _make_gritty_dock_mat(0, Color(0.42, 0.44, 0.46, 1.0), Color(0.20, 0.14, 0.09, 1.0), 0.45, 0.58, 0.46, 0.62, 0.26)
+	var rail_mat: Material = _make_gritty_dock_mat(2, Color(0.28, 0.31, 0.34, 1.0), Color(0.22, 0.11, 0.05, 1.0), 0.55, 0.60, 0.52, 0.40, 0.78)
+	var crane_yellow: Material = _make_gritty_dock_mat(0, Color(0.76, 0.56, 0.16, 1.0), Color(0.24, 0.12, 0.05, 1.0), 0.48, 0.62, 0.48, 0.48, 0.52)
+	var cont_blue: Material = _make_gritty_dock_mat(0, Color(0.18, 0.36, 0.58, 1.0), Color(0.22, 0.11, 0.055, 1.0), 0.42, 0.64, 0.56, 0.52, 0.52)
+	var cont_red: Material = _make_gritty_dock_mat(0, Color(0.68, 0.20, 0.18, 1.0), Color(0.24, 0.11, 0.055, 1.0), 0.42, 0.66, 0.56, 0.54, 0.52)
+	var crate_mat: Material = _make_gritty_dock_mat(1, Color(0.74, 0.62, 0.48, 1.0), Color(0.20, 0.14, 0.09, 1.0), 0.68, 0.58, 0.42, 0.74, 0.04)
 	var cabin_window_mat: StandardMaterial3D = StandardMaterial3D.new()
 	cabin_window_mat.albedo_color = Color(1.0, 0.86, 0.58, 1.0)
 	cabin_window_mat.emission_enabled = true
@@ -315,10 +321,10 @@ func _build_cargo_ship_ss_nocturno() -> void:
 	_build_smooth_ramp_with_steps(ship_root, "BoardingGangplank", -40.0, -48.0, PIER_Y, DECK_Y, 1.70, 16, deck_mat, rail_mat, true)
 
 	# =========================================================================
-	# CASCO EXTERIOR DEL BUQUE CARGUERO "SS NOCTURNO" (largo 58m, manga 13.4m)
+	# CASCO EXTERIOR DEL BUQUE CARGUERO "SS NOCTURNO" (bajo la cubierta y = 2.20 para CERO Z-fighting con MainDeck_Slab)
 	# =========================================================================
-	_add_visual_box(ship_root, "Hull_LowerRed", Vector3(0.0, -0.55, -75.5), Vector3(13.2, 2.8, 56.5), hull_red_mat)
-	_add_visual_box(ship_root, "Hull_UpperSteel", Vector3(0.0, 1.50, -75.5), Vector3(13.5, 1.8, 56.5), hull_upper_mat)
+	_add_visual_box(ship_root, "Hull_LowerRed", Vector3(0.0, -0.55, -76.0), Vector3(13.2, 2.8, 55.6), hull_red_mat)
+	_add_visual_box(ship_root, "Hull_UpperSteel", Vector3(0.0, 1.38, -76.0), Vector3(13.5, 1.64, 55.6), hull_upper_mat)
 	# Proa estilizada al norte (z = -103.5..-109)
 	_add_visual_box(ship_root, "Hull_BowTaper", Vector3(0.0, 1.8, -106.0), Vector3(8.4, 5.2, 5.4), hull_upper_mat)
 
@@ -373,9 +379,10 @@ func _build_cargo_ship_ss_nocturno() -> void:
 	_add_static_box(ship_root, "SuperStruct_Face_E", Vector3(4.1, DECK_Y + 1.5, -76.0), Vector3(4.6, 3.0, 0.30), cabin_white_mat, [&"env_wall"], 13.0, 34.0)
 
 	# =========================================================================
-	# ZONA 5: CORREDOR INTERIOR DEL BARCO + ESCALERA AL PUENTE SUPERIOR
+	# ZONA 5: CORREDOR INTERIOR DEL BARCO + ESCALERA AL PUENTE SUPERIOR (z = -76.00 .. -80.00 sin solapar MainDeck_Slab)
 	# =========================================================================
-	_add_static_box(ship_root, "ShipCorridor_Slab", Vector3(0.0, DECK_Y - 0.18, -78.0), Vector3(12.8, 0.36, 4.2), deck_mat, [], 0.0, 0.0)
+	_add_static_box(ship_root, "ShipCorridor_Slab", Vector3(0.0, DECK_Y - 0.18, -78.0), Vector3(12.8, 0.36, 4.0), deck_mat, [], 0.0, 0.0)
+	_add_visual_box(ship_root, "Sector4_5_DoorSill", Vector3(0.0, DECK_Y + 0.008, -76.0), Vector3(3.9, 0.016, 0.28), rail_mat)
 	_add_static_box(ship_root, "ShipCorridor_Ceil", Vector3(0.0, BRIDGE_Y - 0.18, -77.9), Vector3(12.8, 0.36, 3.8), cabin_white_mat, [], 0.0, 0.0)
 	_add_static_box(ship_root, "ShipCorridor_Wall_W", Vector3(-2.1, DECK_Y + 1.5, -78.0), Vector3(0.24, 3.0, 4.2), cabin_white_mat, [&"env_wall"], 12.0, 32.0)
 	_add_static_box(ship_root, "ShipCorridor_Wall_E", Vector3(2.1, DECK_Y + 1.5, -78.0), Vector3(0.24, 3.0, 4.2), cabin_white_mat, [&"env_wall"], 12.0, 32.0)
@@ -408,7 +415,8 @@ func _build_cargo_ship_ss_nocturno() -> void:
 	_add_static_box(ship_root, "Wheelhouse_HeadL", Vector3(-3.55, BRIDGE_Y + 3.15, -102.6), Vector3(1.5, 1.7, 0.45), cabin_white_mat, [&"env_wall"], 10.0, 24.0)
 	_add_static_box(ship_root, "Wheelhouse_HeadR", Vector3(3.55, BRIDGE_Y + 3.15, -102.6), Vector3(1.5, 1.7, 0.45), cabin_white_mat, [&"env_wall"], 10.0, 24.0)
 	_add_static_box(ship_root, "Wheelhouse_Back", Vector3(0.0, BRIDGE_Y + 2.0, -105.6), Vector3(12.2, 4.0, 0.4), cabin_white_mat, [&"env_wall"], 12.0, 32.0)
-	_add_static_box(ship_root, "Wheelhouse_Floor", Vector3(0.0, BRIDGE_Y - 0.18, -104.0), Vector3(12.2, 0.36, 3.2), deck_mat, [], 0.0, 0.0)
+	_add_static_box(ship_root, "Wheelhouse_Floor", Vector3(0.0, BRIDGE_Y - 0.18, -104.05), Vector3(12.2, 0.36, 3.10), deck_mat, [], 0.0, 0.0)
+	_add_visual_box(ship_root, "Sector6_WheelhouseSill", Vector3(0.0, BRIDGE_Y + 0.008, -102.5), Vector3(11.8, 0.016, 0.26), rail_mat)
 	_add_visual_box(ship_root, "Wheelhouse_Windows", Vector3(0.0, BRIDGE_Y + 2.55, -102.32), Vector3(4.8, 1.05, 0.08), cabin_window_mat)
 	_add_visual_box(ship_root, "RadarMast", Vector3(0.0, BRIDGE_Y + 6.2, -103.2), Vector3(0.32, 4.8, 0.32), rail_mat)
 	_add_visual_box(ship_root, "RadarBar", Vector3(0.0, BRIDGE_Y + 8.1, -103.2), Vector3(2.8, 0.18, 0.24), rail_mat)
@@ -504,6 +512,7 @@ func _build_smooth_ramp_with_steps(
 	b_bm.size = Vector3(half_w * 2.0, 0.28, bevel_len)
 	b_bm.material = deck_mat
 	b_mi.mesh = b_bm
+	b_mi.position = Vector3(0.0, -0.006, 0.0)
 	bevel_body.add_child(b_mi)
 
 	var base_mi: MeshInstance3D = MeshInstance3D.new()
