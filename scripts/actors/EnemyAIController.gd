@@ -636,7 +636,7 @@ func _physics_process(delta: float) -> void:
 		velocity.z = move_toward(velocity.z, 0.0, 10.5 * delta)
 		move_and_slide()
 		update_locomotion_animation(velocity)
-	elif combat_component.can_stagger_move():
+	elif combat_component.can_stagger_move() and not combat_component.has_active_knockback_or_rebound():
 		# Breve tambaleo en el sitio sin alejarse corriendo fuera del alcance de combos del jugador
 		var retreat_spd: float = 0.34 if (dist_to_player < 1.05 and combat_component.current_state == CombatEnums.CombatState.STUNNED) else 0.0
 		var retreat_dir: Vector3 = -dir_to_player
@@ -645,7 +645,7 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		update_locomotion_animation(velocity)
 	else:
-		if not combat_component.has_active_lunge():
+		if not combat_component.has_active_lunge() and not combat_component.has_active_knockback_or_rebound():
 			velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
 			velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
 		var ai_locked_cin: bool = (env_component != null and env_component.is_vaulting) or combat_component.current_state in [

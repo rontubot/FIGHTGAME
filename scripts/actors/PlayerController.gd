@@ -374,7 +374,7 @@ func _physics_process(delta: float) -> void:
 				move_and_slide()
 				_handle_dynamic_object_collisions(desired_vel, false)
 				update_locomotion_animation(velocity)
-			elif combat_component.can_stagger_move():
+			elif combat_component.can_stagger_move() and not combat_component.has_active_knockback_or_rebound():
 				is_sprinting = false
 				if stickman_animator != null:
 					stickman_animator.set_sprinting(false)
@@ -391,7 +391,7 @@ func _physics_process(delta: float) -> void:
 				is_sprinting = false
 				if stickman_animator != null:
 					stickman_animator.set_sprinting(false)
-				if not combat_component.has_active_lunge():
+				if not combat_component.has_active_lunge() and not combat_component.has_active_knockback_or_rebound():
 					velocity.x = move_toward(velocity.x, 0.0, friction * 1.25 * delta)
 					velocity.z = move_toward(velocity.z, 0.0, friction * 1.25 * delta)
 				# Ejecutar siempre física real (gravedad + floor_snap + move_and_slide) salvo en saltos de parkour/remates:

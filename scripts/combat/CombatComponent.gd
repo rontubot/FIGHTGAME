@@ -120,6 +120,7 @@ var _hit_victims_this_attack: Array[Node3D] = []
 var _prev_strike_socket_pos: Vector3 = Vector3.ZERO
 var _strike_query_sphere: SphereShape3D = null
 var _knockback_velocity: Vector3 = Vector3.ZERO
+var _wall_rebound_velocity: Vector3 = Vector3.ZERO
 var _lunge_velocity: Vector3 = Vector3.ZERO
 var _lunge_timer: float = 0.0
 var _lunge_target: Node3D = null
@@ -373,26 +374,38 @@ func _physics_process(delta: float) -> void:
 		_lunge_velocity = Vector3.ZERO
 		_lunge_target = null
 
-	# Gestión de knockback físico y detección de impacto contra puertas (`env_door`), paredes (`env_wall`), props y otros cuerpos
+	# Gestión de rebote físico tras impactar pared/obstáculo (desplaza al luchador hacia afuera de la pared durante el micro-stun)
+	if _wall_rebound_velocity.length_squared() > 0.04 and owner_body != null:
+		owner_body.velocity.x = _wall_rebound_velocity.x
+		owner_body.velocity.z = _wall_rebound_velocity.z
+		owner_body.move_and_slide()
+		_wall_rebound_velocity = _wall_rebound_velocity.move_toward(Vector3.ZERO, 13.5 * delta)
+
+	# Gestión de knockback físico y detección de impacto contra puertas (`env_door`), paredes (`env_wall` / muros Capa 1), props y otros cuerpos
 	if _knockback_velocity.length_squared() > 0.04 and owner_body != null:
+		var kb_dir_cur: Vector3 = _knockback_velocity.normalized()
+		var kb_spd_cur: float = _knockback_velocity.length()
 		owner_body.velocity.x = _knockback_velocity.x
 		owner_body.velocity.z = _knockback_velocity.z
 		owner_body.move_and_slide()
 		if not _wall_slam_checked and env_component != null:
-			var kb_spd: float = _knockback_velocity.length()
-			var slam_info: Dictionary = env_component.check_knockback_environment_collision(kb_spd, _knockback_velocity.normalized())
+			var slam_info: Dictionary = env_component.check_knockback_environment_collision(kb_spd_cur, kb_dir_cur)
 			if bool(slam_info.get("hit", false)):
 				_wall_slam_checked = true
 				_apply_wall_slam_bonus(
 					float(slam_info.get("hp_bonus", 10.0)),
 					float(slam_info.get("structure_bonus", 25.0)),
-					bool(slam_info.get("hard_slam", true))
+					bool(slam_info.get("hard_slam", true)),
+					slam_info.get("wall_normal", -kb_dir_cur) as Vector3,
+					slam_info.get("hit_pos", owner_body.global_position + Vector3(0.0, 1.1, 0.0)) as Vector3,
+					float(slam_info.get("impact_speed", kb_spd_cur)),
+					kb_dir_cur
 				)
-		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 28.0 * delta)
+		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 16.5 * delta)
 	elif owner_body != null and env_component != null and not _wall_slam_checked and current_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.STRUCTURE_BROKEN]:
-		# Incluso al tambalearse desbalanceado tras un golpe, si choca contra pared/puerta/mueble cercano sufre golpe ambiental
+		# Incluso al tambalearse desbalanceado tras un golpe, si choca contra pared/puerta/mueble cercano sufre rebote + micro-stun
 		var drift_spd: float = Vector2(owner_body.velocity.x, owner_body.velocity.z).length()
-		if drift_spd >= 1.15:
+		if drift_spd >= 1.30:
 			var drift_dir: Vector3 = Vector3(owner_body.velocity.x, 0.0, owner_body.velocity.z).normalized()
 			var bump_info: Dictionary = env_component.check_knockback_environment_collision(drift_spd, drift_dir)
 			if bool(bump_info.get("hit", false)):
@@ -400,7 +413,11 @@ func _physics_process(delta: float) -> void:
 				_apply_wall_slam_bonus(
 					float(bump_info.get("hp_bonus", 5.0)),
 					float(bump_info.get("structure_bonus", 18.0)),
-					false
+					false,
+					bump_info.get("wall_normal", -drift_dir) as Vector3,
+					bump_info.get("hit_pos", owner_body.global_position + Vector3(0.0, 1.1, 0.0)) as Vector3,
+					float(bump_info.get("impact_speed", drift_spd)),
+					drift_dir
 				)
 
 	# Máquina de estados de fases de ataque y recuperación
@@ -3076,23 +3093,33 @@ func receive_hit(
 		last_balance_loss_dir = loss_dir
 	physical_impact_applied.emit(hit_zone, local_hit_dir, connection_magnitude, was_blocked, balance_ratio, loss_dir)
 
-	# Retroceso contenido y realista (sin salir volando lejos): la energía se absorbe en el cuerpo y en la pérdida de equilibrio.
-	# Solo empujones explícitos (shove/counter/ledge) o golpes muy pesados desplazan un paso más largo.
+	# Retroceso físico proporcional a la potencia real del golpe (simétrico para jugador y NPCs):
+	# - Jabs suaves: retroceso corto que mantiene el combo fluido.
+	# - Golpes potentes (cross/hooks fuertes, pesados/KO, patadas, armas, empujones y contras): empujan claramente atrás
+	#   y, si el rival está cerca de una pared, provocan choque + rebote físico + micro-stun.
 	var is_shove_or_push: bool = (
 		attack_data.attack_type == CombatEnums.AttackType.COUNTER
 		or String(attack_data.attack_id).contains("shove")
 		or String(attack_data.attack_id).contains("push")
 	)
-	var kb_mult: float = 0.20
+	var is_power_blow: bool = (
+		attack_data.attack_type == CombatEnums.AttackType.HEAVY
+		or attack_data.guard_break
+		or attack_data.knockback_force >= 3.6
+		or bool(attack_data.get_meta(&"is_ko_strike", false))
+	)
+	var kb_mult: float = 0.30
 	if was_blocked:
-		kb_mult = 0.14
+		kb_mult = 0.36 if is_power_blow else 0.16
 	elif is_shove_or_push:
-		kb_mult = 0.48
-	elif attack_data.attack_type == CombatEnums.AttackType.HEAVY:
-		kb_mult = 0.25
-	# Si el equilibrio está bajo (< 40%), el paso de tambaleo es un poco más pronunciado en la dirección del golpe
-	if not was_blocked and balance_ratio < 0.40:
-		kb_mult *= 1.22
+		kb_mult = 0.96
+	elif attack_data.attack_type == CombatEnums.AttackType.HEAVY or bool(attack_data.get_meta(&"is_ko_strike", false)):
+		kb_mult = 0.88
+	elif is_power_blow:
+		kb_mult = 0.62
+	# Si el equilibrio está bajo (< 45%), los golpes empujan notablemente más hacia atrás
+	if not was_blocked and balance_ratio < 0.45:
+		kb_mult *= 1.28
 
 	var world_stumble_dir: Vector3 = kb_dir
 	if visual_root != null and not was_blocked and not is_shove_or_push:
@@ -3102,7 +3129,10 @@ func receive_hit(
 			world_stumble_dir.y = 0.0
 			world_stumble_dir = world_stumble_dir.normalized() if world_stumble_dir.length_squared() > 0.001 else kb_dir
 
-	var kb_force: float = clampf(attack_data.knockback_force * mass_ratio * kb_mult * clampf(connection_magnitude, 0.45, 1.35), 0.40, 4.2 if is_shove_or_push else 2.35)
+	var max_kb_cap: float = 7.4 if is_shove_or_push else (6.8 if is_power_blow else 3.8)
+	if was_blocked:
+		max_kb_cap = 3.6 if is_power_blow else 1.8
+	var kb_force: float = clampf(attack_data.knockback_force * mass_ratio * kb_mult * clampf(connection_magnitude, 0.55, 1.35), 0.55, max_kb_cap)
 	# Redirección ambiental en Golpes de Nocaut: proyecta al rival hacia la pared/puerta/caja/borde leído en el entorno
 	if not was_blocked and attack_data.has_meta(&"ko_redirect_dir"):
 		var redir_v: Variant = attack_data.get_meta(&"ko_redirect_dir")
@@ -3116,6 +3146,7 @@ func receive_hit(
 		kb_force *= (1.0 + chest_pain_kb * 0.32)
 
 	_knockback_velocity = world_stumble_dir * kb_force
+	_wall_rebound_velocity = Vector3.ZERO
 	_wall_slam_checked = false
 
 	var is_ko_strike: bool = bool(attack_data.get_meta(&"is_ko_strike", false))
@@ -4189,13 +4220,55 @@ func has_active_lunge() -> bool:
 	return _lunge_timer > 0.0
 
 
-func _apply_wall_slam_bonus(hp_bonus: float, structure_bonus: float, hard_slam: bool = true) -> void:
+func has_active_knockback_or_rebound() -> bool:
+	return _knockback_velocity.length_squared() > 0.04 or _wall_rebound_velocity.length_squared() > 0.04
+
+
+func _apply_wall_slam_bonus(
+	hp_bonus: float,
+	structure_bonus: float,
+	hard_slam: bool = true,
+	wall_normal: Vector3 = Vector3.ZERO,
+	hit_pos: Vector3 = Vector3.ZERO,
+	impact_speed: float = 3.2,
+	impact_dir: Vector3 = Vector3.ZERO
+) -> void:
 	if not is_alive():
 		return
+	_cancel_active_attack()
+	_lunge_timer = 0.0
+	_lunge_velocity = Vector3.ZERO
 	_set_hp(current_hp - hp_bonus)
 	_set_structure(current_structure - structure_bonus)
 	_knockback_velocity = Vector3.ZERO
-	camera_impact_impulse.emit(0.52 if hard_slam else 0.24)
+
+	# Rebote físico real desde la pared hacia afuera (tanto para jugador como para NPCs)
+	var flat_n: Vector3 = Vector3(wall_normal.x, 0.0, wall_normal.z)
+	if flat_n.length_squared() < 0.01:
+		flat_n = Vector3(-impact_dir.x, 0.0, -impact_dir.z)
+	flat_n = flat_n.normalized() if flat_n.length_squared() > 0.01 else _get_forward_dir()
+	var bounce_dir: Vector3 = flat_n
+	var flat_in: Vector3 = Vector3(impact_dir.x, 0.0, impact_dir.z)
+	if flat_in.length_squared() > 0.01:
+		var refl: Vector3 = flat_in.normalized().bounce(flat_n)
+		refl.y = 0.0
+		if refl.length_squared() > 0.01:
+			bounce_dir = flat_n.lerp(refl.normalized(), 0.30).normalized()
+	var bounce_spd: float = clampf(impact_speed * 0.58, 2.35, 4.45)
+	_wall_rebound_velocity = bounce_dir * bounce_spd
+
+	# Feedback sonoro, visual y de cámara del impacto + rebote contra la pared
+	var fx_pos: Vector3 = hit_pos if hit_pos.length_squared() > 0.01 else (owner_body.global_position + Vector3(0.0, 1.15, 0.0) if owner_body != null else Vector3.ZERO)
+	SoundManager.play_sfx_3d(&"wall_slam", fx_pos, 1.8 if hard_slam else -1.5, randf_range(0.86, 1.04), 90)
+	SoundManager.play_sfx_3d(&"exert_heavy" if hard_slam else &"exert_light", fx_pos + Vector3(0.0, 0.35, 0.0), 0.0, randf_range(0.88, 1.08), 160)
+	if owner_body != null and current_hp < max_hp * 0.65:
+		var tree_b: SceneTree = get_tree()
+		if tree_b != null and tree_b.current_scene != null and owner_body.get_world_3d() != null:
+			spawn_blood_splatter_on_surface(tree_b.current_scene, owner_body.get_world_3d(), fx_pos, -flat_n, false, true, randf_range(0.28, 0.46))
+	if dodge_component != null:
+		dodge_component.show_counter_feedback_failure("¡CONTRA LA PARED!" if hard_slam else "¡REBOTE PARED!")
+
+	camera_impact_impulse.emit(0.56 if hard_slam else 0.30)
 	if current_hp <= 0.0:
 		_handle_death()
 		return
@@ -4203,13 +4276,12 @@ func _apply_wall_slam_bonus(hp_bonus: float, structure_bonus: float, hard_slam: 
 		_set_state(CombatEnums.CombatState.STRUCTURE_BROKEN)
 		_state_timer = structure_broken_duration
 		structure_broken.emit(owner_body)
-	elif hard_slam:
-		_set_state(CombatEnums.CombatState.WALL_SLAMMED)
-		_state_timer = wall_slam_stun_duration
 	else:
-		_set_state(CombatEnums.CombatState.STUNNED)
-		_stun_total_duration = 0.52
-		_state_timer = 0.52
+		# Micro-stun limpio tras el rebote contra la pared (simétrico para jugador y NPCs)
+		var micro_stun: float = clampf(0.68 if hard_slam else 0.46, 0.38, wall_slam_stun_duration)
+		_set_state(CombatEnums.CombatState.WALL_SLAMMED)
+		_stun_total_duration = micro_stun
+		_state_timer = micro_stun
 
 
 func _cancel_active_attack() -> void:
@@ -4223,6 +4295,7 @@ func _cancel_active_attack() -> void:
 func _handle_death() -> void:
 	_cancel_active_attack()
 	_knockback_velocity = Vector3.ZERO
+	_wall_rebound_velocity = Vector3.ZERO
 	_set_state(CombatEnums.CombatState.DEAD)
 	died.emit(owner_body)
 

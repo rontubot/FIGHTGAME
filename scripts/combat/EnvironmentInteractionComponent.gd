@@ -850,11 +850,12 @@ func _validate_vault_landing(obstacle: Node3D, apex_pos: Vector3, end_pos: Vecto
 ## Evalúa colisiones del último `move_and_slide()` cuando el dueño recibe knockback, tambaleo o desequilibrio.
 ## Soporta: Puertas (`env_door`), Paredes (`env_wall`), Obstáculos (`env_low_obstacle`), Props físicos y Choque dominó entre luchadores.
 func check_knockback_environment_collision(knockback_speed: float, knockback_dir: Vector3 = Vector3.ZERO) -> Dictionary:
-	if owner_body == null or knockback_speed < 1.15:
+	if owner_body == null or knockback_speed < 1.30:
 		return {"hit": false}
 
-	var impact_scale: float = clampf(knockback_speed / 5.2, 0.55, 1.45)
-	var impact_dir: Vector3 = knockback_dir.normalized() if knockback_dir.length_squared() > 0.01 else -_get_forward_dir()
+	var impact_scale: float = clampf(knockback_speed / 4.8, 0.55, 1.55)
+	var impact_dir: Vector3 = Vector3(knockback_dir.x, 0.0, knockback_dir.z)
+	impact_dir = impact_dir.normalized() if impact_dir.length_squared() > 0.01 else -_get_forward_dir()
 
 	var count: int = owner_body.get_slide_collision_count()
 	for i: int in range(count):
@@ -863,14 +864,18 @@ func check_knockback_environment_collision(knockback_speed: float, knockback_dir
 		if not (collider is Node):
 			continue
 		var col_node: Node = collider as Node
+		var col_n: Vector3 = col.get_normal()
+		var col_p: Vector3 = col.get_position()
+		var flat_n: Vector3 = Vector3(col_n.x, 0.0, col_n.z)
+		flat_n = flat_n.normalized() if flat_n.length_squared() > 0.01 else -impact_dir
 
 		# 1. PUERTA INTERACTIVA (`env_door`): la puerta se azota/abre violentamente al chocar el cuerpo
 		if col_node.is_in_group(GROUP_DOOR):
 			var door_ctrl: InteractiveDoor = _resolve_door_controller(col_node)
 			if door_ctrl != null:
 				door_ctrl.slam_with_body(owner_body, impact_dir, impact_scale * 1.15)
-			var hp_door: float = float(col_node.get_meta(&"env_damage_bonus", 13.0)) * clampf(impact_scale, 0.7, 1.35)
-			var st_door: float = float(col_node.get_meta(&"env_structure_bonus", 36.0)) * clampf(impact_scale, 0.75, 1.35)
+			var hp_door: float = float(col_node.get_meta(&"env_damage_bonus", 12.0)) * clampf(impact_scale, 0.65, 1.35)
+			var st_door: float = float(col_node.get_meta(&"env_structure_bonus", 32.0)) * clampf(impact_scale, 0.72, 1.35)
 			wall_slam_occurred.emit(owner_body, col_node, hp_door, st_door)
 			return {
 				"hit": true,
@@ -878,13 +883,26 @@ func check_knockback_environment_collision(knockback_speed: float, knockback_dir
 				"hp_bonus": hp_door,
 				"structure_bonus": st_door,
 				"node": col_node,
-				"hard_slam": knockback_speed >= 2.2,
+				"wall_normal": flat_n,
+				"hit_pos": col_p,
+				"impact_speed": knockback_speed,
+				"hard_slam": knockback_speed >= 3.0,
 			}
 
-		# 2. PARED (`env_wall`): impacto fuerte o rebote por desequilibrio contra la pared
-		if col_node.is_in_group(GROUP_WALL):
+		# 2. PARED / COLUMNA / BARANDILLA (`env_wall` o cualquier muro sólido vertical en Capa 1)
+		var is_solid_vertical_wall: bool = (
+			col_node.is_in_group(GROUP_WALL)
+			or (
+				col_node is StaticBody3D
+				and (((col_node as StaticBody3D).collision_layer & 1) != 0)
+				and absf(col_n.y) < 0.45
+				and not col_node.is_in_group(GROUP_LOW_OBSTACLE)
+				and impact_dir.dot(-flat_n) > 0.22
+			)
+		)
+		if is_solid_vertical_wall:
 			var hp_bonus: float = float(col_node.get_meta(&"env_damage_bonus", default_wall_hp_bonus)) * clampf(impact_scale, 0.55, 1.35)
-			var st_bonus: float = float(col_node.get_meta(&"env_structure_bonus", default_wall_structure_bonus)) * clampf(impact_scale, 0.65, 1.35)
+			var st_bonus: float = float(col_node.get_meta(&"env_structure_bonus", default_wall_structure_bonus)) * clampf(impact_scale, 0.68, 1.35)
 			wall_slam_occurred.emit(owner_body, col_node, hp_bonus, st_bonus)
 			return {
 				"hit": true,
@@ -892,7 +910,10 @@ func check_knockback_environment_collision(knockback_speed: float, knockback_dir
 				"hp_bonus": hp_bonus,
 				"structure_bonus": st_bonus,
 				"node": col_node,
-				"hard_slam": knockback_speed >= 2.1,
+				"wall_normal": flat_n,
+				"hit_pos": col_p,
+				"impact_speed": knockback_speed,
+				"hard_slam": knockback_speed >= 3.0,
 			}
 
 		# 3. OBSTÁCULO / MOBILIARIO (`env_low_obstacle`): choque físico real con caja, mesa o radiador (se mueve, astilla y puede romperse!)
@@ -901,7 +922,7 @@ func check_knockback_environment_collision(knockback_speed: float, knockback_dir
 			var obs_ctrl: InteractiveObstacle = InteractiveObstacle.get_controller(col_node)
 			if obs_ctrl != null:
 				shattered_obs = obs_ctrl.apply_physical_impact(impact_dir, impact_scale * 1.35, 38.0 * impact_scale)
-			var hp_obs: float = (10.5 if shattered_obs else 6.5) * clampf(impact_scale, 0.6, 1.35)
+			var hp_obs: float = (10.0 if shattered_obs else 6.0) * clampf(impact_scale, 0.6, 1.35)
 			var st_bonus_obs: float = (float(col_node.get_meta(&"env_structure_bonus", default_obstacle_structure_bonus)) + (12.0 if shattered_obs else 0.0)) * clampf(impact_scale, 0.7, 1.35)
 			wall_slam_occurred.emit(owner_body, col_node, hp_obs, st_bonus_obs)
 			return {
@@ -910,7 +931,10 @@ func check_knockback_environment_collision(knockback_speed: float, knockback_dir
 				"hp_bonus": hp_obs,
 				"structure_bonus": st_bonus_obs,
 				"node": col_node,
-				"hard_slam": knockback_speed >= 2.2 or shattered_obs,
+				"wall_normal": flat_n,
+				"hit_pos": col_p,
+				"impact_speed": knockback_speed,
+				"hard_slam": knockback_speed >= 3.0 or shattered_obs,
 			}
 
 		# 4. PROP ARROJABLE FÍSICO (`RigidBody3D`): sale volando por el impacto y hace tropezar al luchador
@@ -924,6 +948,9 @@ func check_knockback_environment_collision(knockback_speed: float, knockback_dir
 				"hp_bonus": 4.5,
 				"structure_bonus": 16.0,
 				"node": col_node,
+				"wall_normal": flat_n,
+				"hit_pos": col_p,
+				"impact_speed": knockback_speed,
 				"hard_slam": false,
 			}
 
@@ -946,8 +973,45 @@ func check_knockback_environment_collision(knockback_speed: float, knockback_dir
 				"hp_bonus": 3.0,
 				"structure_bonus": 14.0,
 				"node": col_node,
+				"wall_normal": flat_n,
+				"hit_pos": col_p,
+				"impact_speed": knockback_speed,
 				"hard_slam": false,
 			}
+
+	# 6. RESPALDO POR RAYCAST DE PROXIMIDAD: si el luchador ya estaba pegado a una pared al recibir el golpe potente,
+	# garantizar rebote físico y micro-stun inmediato aunque la cápsula ya estuviera rozando el muro.
+	var world: World3D = owner_body.get_world_3d()
+	if world != null and world.direct_space_state != null:
+		var ray_orig: Vector3 = owner_body.global_position + Vector3(0.0, 1.05, 0.0)
+		var q_wall: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_orig, ray_orig + impact_dir * 0.62, 1)
+		q_wall.exclude = [owner_body.get_rid()]
+		var hit_w: Dictionary = world.direct_space_state.intersect_ray(q_wall)
+		if not hit_w.is_empty():
+			var w_n: Vector3 = hit_w["normal"] as Vector3
+			if absf(w_n.y) < 0.45:
+				var flat_wn: Vector3 = Vector3(w_n.x, 0.0, w_n.z).normalized()
+				var hit_col: Object = hit_w.get("collider", null)
+				var hit_node: Node = hit_col as Node if hit_col is Node else null
+				var hp_b: float = default_wall_hp_bonus * clampf(impact_scale, 0.55, 1.35)
+				var st_b: float = default_wall_structure_bonus * clampf(impact_scale, 0.68, 1.35)
+				if hit_node != null and hit_node.is_in_group(GROUP_DOOR):
+					var d_ctrl: InteractiveDoor = _resolve_door_controller(hit_node)
+					if d_ctrl != null:
+						d_ctrl.slam_with_body(owner_body, impact_dir, impact_scale * 1.15)
+				if hit_node != null:
+					wall_slam_occurred.emit(owner_body, hit_node, hp_b, st_b)
+				return {
+					"hit": true,
+					"group": GROUP_WALL,
+					"hp_bonus": hp_b,
+					"structure_bonus": st_b,
+					"node": hit_node,
+					"wall_normal": flat_wn,
+					"hit_pos": hit_w["position"] as Vector3,
+					"impact_speed": knockback_speed,
+					"hard_slam": knockback_speed >= 3.0,
+				}
 
 	return {"hit": false}
 
