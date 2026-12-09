@@ -704,13 +704,10 @@ func can_pin_stance_feet() -> bool:
 		return false
 	if _combat_state not in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
 		return false
-	# Solo anclar ligeramente en caminata frontal/trasera estable (jamás al girar en el sitio o desplazarse lateralmente)
+	# Activo en toda caminata, strafe, retroceso y paso de combate (el pie apoyado se clava al piso sin patinar;
+	# el límite de ángulo y carril lateral en HumanoidSkeletonDriver evita cualquier torcedura al girar).
 	var planar_v: Vector2 = Vector2(_smoothed_local_vel.x, _smoothed_local_vel.z)
-	var spd: float = planar_v.length()
-	if spd < 0.28 or absf(_smoothed_angular_vel) > 1.65:
-		return false
-	var lat_ratio: float = absf(planar_v.x) / spd
-	return lat_ratio < 0.55
+	return planar_v.length() >= 0.14 or _turn_step_weight > 0.12
 
 
 ## Oculta las mallas geométricas placeholder cuando hay un modelo 3D real (`HumanoidSkeletonDriver`),
@@ -1142,9 +1139,9 @@ func _process(delta: float) -> void:
 
 	if planar_speed > 0.07:
 		_turn_step_weight = move_toward(_turn_step_weight, 0.0, 6.5 * dt)
-		# Sincronización exacta de zancada con la distancia real recorrida (caminata tradicional natural)
+		# Sincronización 1:1 de zancada con la distancia real recorrida para que el pie clavado no patine ni salte al despegar
 		var w_stride: float = _get_wounded_loco_weight()
-		var stride_len: float = lerpf(1.88, 1.24, w_stride) if _is_sprinting else (0.86 if _is_stealth_mode else lerpf(lerpf(1.38, 0.96, w_stride), 1.18, _combat_readiness))
+		var stride_len: float = lerpf(1.78, 1.20, w_stride) if _is_sprinting else (0.82 if _is_stealth_mode else lerpf(lerpf(1.28, 0.92, w_stride), 1.08, _combat_readiness))
 		_step_phase = fposmod(_step_phase + (planar_speed * dt / stride_len) * TAU, TAU)
 		var cur_u_l: float = fposmod(_step_phase / TAU, 1.0)
 		var cur_u_r: float = fposmod(cur_u_l + 0.5, 1.0)
@@ -2108,46 +2105,46 @@ func _sample_human_leg_cycle(u: float, stride_deg: float, swing_knee_deg: float,
 	var ankle_x: float = 0.0
 	var vault_y: float = 0.0
 
-	# Caminata humana tradicional erguida (péndulo invertido limpio: apoyo suave, pierna recta al pasar el peso, flexión fluida en vuelo)
-	var load_knee: float = -30.0 if is_sprint else -14.5
-	var mid_knee: float = -12.0 if is_sprint else -4.5
+	# Caminata humana tradicional erguida con pisada firme (peso claro en talón, apoyo sólido erguido y empuje real de punta)
+	var load_knee: float = -34.0 if is_sprint else -18.5
+	var mid_knee: float = -13.0 if is_sprint else -5.5
 
 	if uc < 0.15:
-		# 1. HEEL-STRIKE + LOADING RESPONSE: entra el talón limpio y la rodilla absorbe suavemente sin agacharse de más
+		# 1. HEEL-STRIKE + LOADING RESPONSE: el talón se planta firme y la rodilla absorbe el peso real del paso
 		var t: float = smoothstep(0.0, 1.0, uc / 0.15)
-		hip_x = lerpf(stride_deg * 0.96, stride_deg * 0.58, t)
-		knee_x = lerpf(-5.5, load_knee, t)
-		ankle_x = lerpf(13.0 if not is_sprint else 16.0, -2.0, t)
-		vault_y = lerpf(-0.005, -0.017 if not is_sprint else -0.032, t)
+		hip_x = lerpf(stride_deg * 0.98, stride_deg * 0.58, t)
+		knee_x = lerpf(-6.0, load_knee, t)
+		ankle_x = lerpf(15.0 if not is_sprint else 18.0, -3.0, t)
+		vault_y = lerpf(-0.006, -0.022 if not is_sprint else -0.036, t)
 	elif uc < 0.45:
-		# 2. MID-STANCE VAULT: la pierna de apoyo se extiende erguida y natural mientras el cuerpo avanza sobre el pie plantado
+		# 2. MID-STANCE VAULT: el cuerpo avanza sobre el pie fijo mientras la pierna de apoyo se extiende limpia
 		var t: float = smoothstep(0.0, 1.0, (uc - 0.15) / 0.30)
-		hip_x = lerpf(stride_deg * 0.58, -stride_deg * 0.52, t)
+		hip_x = lerpf(stride_deg * 0.58, -stride_deg * 0.54, t)
 		knee_x = lerpf(load_knee, mid_knee, t)
-		ankle_x = lerpf(-2.0, 9.0 if not is_sprint else 12.0, t)
-		vault_y = lerpf(-0.015, 0.019 if not is_sprint else 0.034, sin(t * PI * 0.85))
+		ankle_x = lerpf(-3.0, 10.5 if not is_sprint else 13.0, t)
+		vault_y = lerpf(-0.019, 0.021 if not is_sprint else 0.036, sin(t * PI * 0.85))
 	elif uc < 0.60:
-		# 3. TERMINAL STANCE / TOE-OFF: empuje natural desde la punta del pie trasero
+		# 3. TERMINAL STANCE / TOE-OFF: empuje marcado desde la punta del pie contra el suelo
 		var t: float = smoothstep(0.0, 1.0, (uc - 0.45) / 0.15)
-		hip_x = lerpf(-stride_deg * 0.52, -stride_deg * 0.92, t)
-		knee_x = lerpf(mid_knee, -28.0 if not is_sprint else -44.0, t)
-		ankle_x = lerpf(9.0 if not is_sprint else 12.0, -20.0 if not is_sprint else -32.0, t)
-		vault_y = lerpf(0.012, -0.008, t)
+		hip_x = lerpf(-stride_deg * 0.54, -stride_deg * 0.96, t)
+		knee_x = lerpf(mid_knee, -31.0 if not is_sprint else -46.0, t)
+		ankle_x = lerpf(10.5 if not is_sprint else 13.0, -24.0 if not is_sprint else -35.0, t)
+		vault_y = lerpf(0.014, -0.010, t)
 	elif uc < 0.87:
-		# 4. SWING PHASE: rodilla se flexiona con naturalidad hacia adelante despejando el suelo
+		# 4. SWING PHASE: rodilla sube clara al frente para despegar el pie limpio del suelo
 		var t: float = smoothstep(0.0, 1.0, (uc - 0.60) / 0.27)
 		var peak_fold: float = sin(t * PI)
-		hip_x = lerpf(-stride_deg * 0.92, stride_deg * 0.98, t)
-		var base_fold: float = lerpf(-28.0 if not is_sprint else -44.0, -14.0, t)
+		hip_x = lerpf(-stride_deg * 0.96, stride_deg * 1.00, t)
+		var base_fold: float = lerpf(-31.0 if not is_sprint else -46.0, -15.0, t)
 		knee_x = base_fold - peak_fold * maxf(0.0, swing_knee_deg - 24.0)
-		ankle_x = lerpf(-18.0 if not is_sprint else -30.0, 8.0, smoothstep(0.0, 1.0, t))
+		ankle_x = lerpf(-22.0 if not is_sprint else -32.0, 9.0, smoothstep(0.0, 1.0, t))
 		vault_y = 0.0
 	else:
-		# 5. TERMINAL SWING: la pierna se extiende al frente lista para apoyar el talón
+		# 5. TERMINAL SWING: la pierna se proyecta limpia hacia adelante lista para plantar el talón
 		var t: float = smoothstep(0.0, 1.0, (uc - 0.87) / 0.13)
-		hip_x = lerpf(stride_deg * 0.98, stride_deg * 0.96, t)
-		knee_x = lerpf(-14.0, -5.5, t)
-		ankle_x = lerpf(8.0, 13.0 if not is_sprint else 16.0, t)
+		hip_x = lerpf(stride_deg * 1.00, stride_deg * 0.98, t)
+		knee_x = lerpf(-15.0, -6.0, t)
+		ankle_x = lerpf(9.0, 15.0 if not is_sprint else 18.0, t)
 		vault_y = 0.0
 
 	return Vector4(hip_x, knee_x, ankle_x, vault_y)
@@ -2362,9 +2359,9 @@ func _pose_relaxed_street(move_ratio: float) -> Dictionary:
 		"ankle_r": Vector3(4.5, 0.0, 0.0),
 	}
 
-	var walk_stride: float = lerpf(31.0, 21.0, w_loco)
-	var walk_lift: float = lerpf(52.0, 36.0, w_loco)
-	_apply_true_directional_legs(p, maxf(move_ratio, walk_presence), 2.0, -2.0, -5.0, -5.0, walk_stride, walk_lift, 9.0, false)
+	var walk_stride: float = lerpf(33.5, 22.0, w_loco)
+	var walk_lift: float = lerpf(56.0, 38.0, w_loco)
+	_apply_true_directional_legs(p, maxf(move_ratio, walk_presence), 2.0, -2.0, -5.0, -5.0, walk_stride, walk_lift, 9.5, false)
 
 	# Si lleva un arma (tubo/palo) fuera de combate: brazo relajado cerca de la cadera acompañando el paso con naturalidad
 	if _has_weapon:

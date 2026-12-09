@@ -96,6 +96,8 @@ var _foot_pin_active_l: bool = false
 var _foot_pin_active_r: bool = false
 var _foot_pin_world_l: Vector3 = Vector3.ZERO
 var _foot_pin_world_r: Vector3 = Vector3.ZERO
+var _foot_pin_yaw_l: float = 0.0
+var _foot_pin_yaw_r: float = 0.0
 var _foot_ik_smooth_l: Vector3 = Vector3.ZERO
 var _foot_ik_smooth_r: Vector3 = Vector3.ZERO
 var _foot_ik_init_l: bool = false
@@ -813,9 +815,11 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 			skeleton.set_bone_pose_position(_hips_bone_idx, base_hips_pose_pos + _visual_to_skel_pos_basis * Vector3(0.0, _ground_offset_y, 0.0))
 		return
 
-	# 2. Calcular objetivos exactos de pie con ANCLAJE EN ESPACIO MUNDIAL (elimina el patinaje/deslizamiento al caminar)
-	var target_l: Vector3 = _compute_grounded_foot_target(true, fl_fk, ground_y_l, plant_l, allow_pin, dt)
-	var target_r: Vector3 = _compute_grounded_foot_target(false, fr_fk, ground_y_r, plant_r, allow_pin, dt)
+	# 2. Calcular objetivos exactos de pie con ANCLAJE SÓLIDO EN EL SUELO (pie fijo real sin patinar ni abrir piernas)
+	var can_pin_l: bool = allow_pin and (plant_r < 0.95 or _foot_pin_active_l)
+	var can_pin_r: bool = allow_pin and (plant_l < 0.95 or _foot_pin_active_r)
+	var target_l: Vector3 = _compute_grounded_foot_target(true, fl_fk, ground_y_l, plant_l, can_pin_l, dt)
+	var target_r: Vector3 = _compute_grounded_foot_target(false, fr_fk, ground_y_r, plant_r, can_pin_r, dt)
 
 	# 3. Ajuste inteligente de cadera: NUNCA levanta al personaje cuando se agacha;
 	# SOLO baja la pelvis lo mínimo necesario para que ambos pies plantados lleguen cómodos al piso/escalón con rodilla atlética.
@@ -870,43 +874,59 @@ func _compute_grounded_foot_target(
 	var target: Vector3 = fk_foot_char
 	var pin_active: bool = _foot_pin_active_l if is_left else _foot_pin_active_r
 	var pin_world: Vector3 = _foot_pin_world_l if is_left else _foot_pin_world_r
+	var pin_yaw: float = _foot_pin_yaw_l if is_left else _foot_pin_yaw_r
+	var cur_yaw: float = _visual_root.global_rotation.y
 
-	if allow_pin and plant >= 0.72:
+	# Si el personaje giró fuerte (> 32°) respecto al ángulo en que plantó el pie, soltar el pin para evitar torceduras/piernas abiertas
+	if pin_active and absf(angle_difference(pin_yaw, cur_yaw)) > 0.56:
+		pin_active = false
+
+	if allow_pin and plant >= 0.70:
 		if not pin_active:
 			pin_active = true
 			pin_world = _visual_root.to_global(Vector3(fk_foot_char.x, ground_y, fk_foot_char.z))
-	elif not allow_pin or plant < 0.42:
+			pin_yaw = cur_yaw
+	elif not allow_pin or plant < 0.36:
 		pin_active = false
 
 	if pin_active:
 		var pin_char: Vector3 = _visual_root.to_local(pin_world)
+		# Mantener cada pie dentro de su carril lateral anatómico natural (cero postura de cangrejo/sumo y cero cruce de piernas)
+		if is_left:
+			pin_char.x = clampf(pin_char.x, -0.32, 0.04)
+		else:
+			pin_char.x = clampf(pin_char.x, -0.04, 0.32)
 		var off_xz: Vector2 = Vector2(pin_char.x - fk_foot_char.x, pin_char.z - fk_foot_char.z)
-		var max_pin_stretch: float = 0.13
+		var max_pin_stretch: float = 0.34
 		if off_xz.length() > max_pin_stretch:
 			off_xz = off_xz.normalized() * max_pin_stretch
 			pin_char.x = fk_foot_char.x + off_xz.x
 			pin_char.z = fk_foot_char.z + off_xz.y
 			pin_world = _visual_root.to_global(Vector3(pin_char.x, ground_y, pin_char.z))
-		var pin_w: float = smoothstep(0.45, 0.80, plant) * 0.52
+		# Anclaje firme al 95% durante el apoyo para que el pie se quede REALMENTE fijo en el suelo sin patinar
+		var pin_w: float = smoothstep(0.36, 0.74, plant) * 0.95
 		target.x = lerpf(fk_foot_char.x, pin_char.x, pin_w)
 		target.z = lerpf(fk_foot_char.z, pin_char.z, pin_w)
 
 	if is_left:
 		_foot_pin_active_l = pin_active
 		_foot_pin_world_l = pin_world
+		_foot_pin_yaw_l = pin_yaw
 	else:
 		_foot_pin_active_r = pin_active
 		_foot_pin_world_r = pin_world
+		_foot_pin_yaw_r = pin_yaw
 
 	# Altura exacta al suelo: cuando el pie está apoyado (plant -> 1), la suela queda 100% pegada al piso (0mm flotación);
 	# cuando está en vuelo (plant -> 0), conserva el arco de elevación sin hundirse jamás bajo el suelo.
 	var clamped_fk_y: float = maxf(fk_foot_char.y, ground_y)
 	target.y = lerpf(clamped_fk_y, ground_y, clampf(plant, 0.0, 1.0))
 
-	# Suavizado rápido para eliminar micro-vibraciones en transiciones de apoyo/despegue
+	# Suavizado rápido para eliminar micro-vibraciones sin retrasar el pie clavado en el suelo
 	var init_done: bool = _foot_ik_init_l if is_left else _foot_ik_init_r
 	var prev_s: Vector3 = _foot_ik_smooth_l if is_left else _foot_ik_smooth_r
-	var alpha: float = 1.0 - exp(-36.0 * dt)
+	var smooth_rate: float = 55.0 if pin_active else 38.0
+	var alpha: float = 1.0 - exp(-smooth_rate * dt)
 	var smoothed: Vector3 = target if not init_done else prev_s.lerp(target, alpha)
 	# Garantizar siempre que la altura final nunca quede debajo del suelo
 	smoothed.y = maxf(smoothed.y, ground_y - 0.002)
