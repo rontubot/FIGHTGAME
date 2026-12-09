@@ -1006,33 +1006,33 @@ func _update_camera_shake(delta: float) -> void:
 			_camera_pitch = clampf(_camera_pitch + pitch_drift, deg_to_rad(min_pitch_deg), deg_to_rad(max_pitch_deg))
 			camera_pivot.rotation.x = _camera_pitch
 
-	# Sensación física real de agachada y SLIP de boxeador en la cámara (baja altura + inclinación lateral al esquivar)
+	# Sensación física real de agachada profunda y SLIP de boxeador en la cámara (baja altura + inclinación lateral marcada al esquivar)
 	var dodge_cam_offset: Vector3 = Vector3.ZERO
 	var dodge_cam_roll_deg: float = 0.0
 	if _combat_dash_timer > 0.0:
 		var dash_u: float = clampf(1.0 - (_combat_dash_timer / maxf(0.05, _combat_dash_duration_active)), 0.0, 1.0)
 		var dash_env: float = sin(dash_u * PI)
-		var slip_x: float = _combat_dash_local_dir.x if absf(_combat_dash_local_dir.x) > 0.15 else (0.45 * maxf(0.0, _combat_dash_local_dir.y))
-		dodge_cam_offset = Vector3(slip_x * 0.14 * dash_env, -(0.24 + maxf(0.0, _combat_dash_local_dir.y) * 0.08) * dash_env, 0.0)
-		dodge_cam_roll_deg = -slip_x * 4.4 * dash_env
+		var slip_x: float = _combat_dash_local_dir.x if absf(_combat_dash_local_dir.x) > 0.15 else (0.50 * maxf(0.0, _combat_dash_local_dir.y))
+		dodge_cam_offset = Vector3(slip_x * 0.22 * dash_env, -(0.34 + maxf(0.0, _combat_dash_local_dir.y) * 0.12) * dash_env, 0.0)
+		dodge_cam_roll_deg = -slip_x * 6.0 * dash_env
 	elif dodge_component != null:
 		if dodge_component.is_planted_stance:
 			var pl: Vector2 = dodge_component.planted_lean
 			var p_duck: float = clampf(-pl.y, 0.0, 1.0)
-			dodge_cam_offset = Vector3(pl.x * 0.16, -(p_duck * 0.38 + absf(pl.x) * 0.16), 0.0)
-			dodge_cam_roll_deg = -pl.x * 4.8
+			dodge_cam_offset = Vector3(pl.x * 0.24, -(p_duck * 0.48 + absf(pl.x) * 0.34), 0.0)
+			dodge_cam_roll_deg = -pl.x * 6.4
 		elif dodge_component.current_stance == CombatEnums.Stance.CROUCHED or (combat_component != null and combat_component.current_state == CombatEnums.CombatState.DODGING):
 			match dodge_component.active_maneuver:
 				CombatEnums.DodgeManeuver.DUCK:
-					dodge_cam_offset = Vector3(0.0, -0.38, 0.0)
+					dodge_cam_offset = Vector3(0.0, -0.48, 0.0)
 				CombatEnums.DodgeManeuver.SLIP_LEFT:
-					dodge_cam_offset = Vector3(-0.16, -0.20, 0.0)
-					dodge_cam_roll_deg = 4.6
+					dodge_cam_offset = Vector3(-0.24, -0.34, 0.0)
+					dodge_cam_roll_deg = 6.4
 				CombatEnums.DodgeManeuver.SLIP_RIGHT:
-					dodge_cam_offset = Vector3(0.16, -0.20, 0.0)
-					dodge_cam_roll_deg = -4.6
+					dodge_cam_offset = Vector3(0.24, -0.34, 0.0)
+					dodge_cam_roll_deg = -6.4
 				CombatEnums.DodgeManeuver.STEP_BACK:
-					dodge_cam_offset = Vector3(0.0, -0.11, 0.08)
+					dodge_cam_offset = Vector3(0.0, -0.14, 0.10)
 
 	var target_pos: Vector3 = _camera_base_offset + sway_offset + dodge_cam_offset
 	if _camera_shake > 0.001:

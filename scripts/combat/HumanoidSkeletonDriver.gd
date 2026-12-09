@@ -892,8 +892,8 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 		if cur_dy_r > max_dy_r:
 			needed_drop = minf(needed_drop, -(cur_dy_r - max_dy_r) * plant_r)
 
-	# Evitar hundir la pelvis si está extremadamente baja por debajo de la longitud mínima de cuclillas
-	var min_hip_floor: float = maxf(ground_y_l, ground_y_r) + 0.36
+	# Evitar hundir la pelvis bajo el suelo pero permitir agachadas/slips muy profundos de boxeo (~0.32m) sin levantar la cadera
+	var min_hip_floor: float = maxf(ground_y_l, ground_y_r) + 0.22
 	var cur_hips_y: float = minf(hl_fk.y, hr_fk.y)
 	var target_hips_corr: float = clampf(needed_drop, -0.34, 0.0)
 	if cur_hips_y + target_hips_corr < min_hip_floor:
