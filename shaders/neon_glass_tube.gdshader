@@ -23,7 +23,7 @@ void fragment() {
 	// Variación sutil de plasma gaseoso a lo largo del tubo cuando el balasto está inestable
 	float gas_ripple = 1.0 + sin(TIME * 48.0 + UV.x * 16.0) * 0.08 * plasma_flicker;
 
-	vec3 lit_tube = mix(neon_color, core_color, core_mask * 0.34);
+	vec3 lit_tube = mix(neon_color, core_color, core_mask * 0.24);
 	// Cuando el neón está apagado o en caída de voltaje se ve vidrio mojado oscuro con leve residuo fosforescente
 	vec3 off_tube = glass_off_color + neon_color * (0.04 + rim_mask * 0.07);
 
@@ -32,6 +32,6 @@ void fragment() {
 	METALLIC = 0.05;
 	SPECULAR = 0.92;
 
-	vec3 em_col = mix(neon_color * 1.15, core_color, core_mask * 0.30);
+	vec3 em_col = mix(neon_color * 1.18, core_color, core_mask * 0.22);
 	EMISSION = em_col * (p * emission_strength * gas_ripple);
 }

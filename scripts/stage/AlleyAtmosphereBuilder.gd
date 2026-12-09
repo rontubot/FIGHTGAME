@@ -232,9 +232,9 @@ func _build_birra_verde_storefront() -> void:
 	store_root.name = "BirraVerdeStorefront"
 	add_child(store_root)
 
-	# Materiales metálicos húmedos de fachada
-	var dark_metal: StandardMaterial3D = _make_wet_mat(Color(0.09, 0.11, 0.11, 1.0), 0.32, 0.68)
-	var shutter_mat: StandardMaterial3D = _make_wet_mat(Color(0.14, 0.16, 0.16, 1.0), 0.36, 0.72)
+	# Materiales PBR texturizados de fachada (persiana corrugada real y metal húmedo envejecido)
+	var dark_metal: Material = _make_gritty_alley_mat(2, Color(0.14, 0.16, 0.17, 1.0), Color(0.18, 0.10, 0.05, 1.0), 1.2, 0.65, 0.72, 0.34, 0.76)
+	var shutter_mat: StandardMaterial3D = _make_pbr_prop_mat("shutter", Color(0.62, 0.66, 0.68, 1.0), 0.34, 0.68, Vector3(1.6, 1.4, 1.0))
 	var neon_backing_mat: StandardMaterial3D = _make_wet_mat(Color(0.04, 0.14, 0.08, 1.0), 0.18, 0.35)
 	neon_backing_mat.emission_enabled = true
 	neon_backing_mat.emission = Color(0.10, 0.62, 0.28, 1.0)
@@ -276,22 +276,17 @@ func _build_birra_verde_storefront() -> void:
 	_neon_label.shaded = false
 	store_root.add_child(_neon_label)
 
-	# Luz principal verde neón proyectada sobre los luchadores y charcos reflectantes
+	# Luz principal verde neón proyectada sobre los luchadores y charcos (optimizada sin mapa de sombra omnidireccional costoso)
 	_neon_light = OmniLight3D.new()
 	_neon_light.name = "BirraVerdeNeonLight"
 	_neon_light.position = Vector3(-3.65, 3.65, 1.6)
-	_neon_light.light_color = Color(0.26, 1.0, 0.50, 1.0)
-	_neon_light.light_energy = 7.6
-	_neon_light.omni_range = 17.5
-	_neon_light.omni_attenuation = 1.22
-	_neon_light.shadow_enabled = true
-	_neon_light.shadow_bias = 0.032
-	_neon_light.shadow_normal_bias = 0.44
-	_neon_light.shadow_blur = 1.65
-	_neon_light.shadow_opacity = 0.94
+	_neon_light.light_color = Color(0.22, 1.0, 0.48, 1.0)
+	_neon_light.light_energy = 4.6
+	_neon_light.omni_range = 14.5
+	_neon_light.omni_attenuation = 1.45
+	_neon_light.shadow_enabled = false
 	_neon_light.distance_fade_enabled = true
-	_neon_light.distance_fade_begin = 26.0
-	_neon_light.distance_fade_shadow = 18.0
+	_neon_light.distance_fade_begin = 24.0
 	_neon_light.distance_fade_length = 6.0
 	store_root.add_child(_neon_light)
 
@@ -333,22 +328,17 @@ func _build_back_streetlight_and_horizon() -> void:
 	var bulb_mi: MeshInstance3D = _add_sphere(lamp_root, Vector3(2.05, 7.12, -14.2), 0.16, bulb_mat)
 	bulb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Luz fría potente de contraluz (crea rim-light y silueta dramática en la lluvia)
+	# Luz fría de contraluz balanceada y optimizada (sin lag por sombras omnidireccionales pesadas)
 	var back_light: OmniLight3D = OmniLight3D.new()
 	back_light.name = "StreetlightBackKey"
 	back_light.position = Vector3(1.85, 6.65, -13.8)
-	back_light.light_color = Color(0.76, 0.88, 1.0, 1.0)
-	back_light.light_energy = 9.5
-	back_light.omni_range = 28.0
-	back_light.omni_attenuation = 1.18
-	back_light.shadow_enabled = true
-	back_light.shadow_bias = 0.036
-	back_light.shadow_normal_bias = 0.46
-	back_light.shadow_blur = 1.55
-	back_light.shadow_opacity = 0.94
+	back_light.light_color = Color(0.72, 0.86, 1.0, 1.0)
+	back_light.light_energy = 6.2
+	back_light.omni_range = 24.0
+	back_light.omni_attenuation = 1.32
+	back_light.shadow_enabled = false
 	back_light.distance_fade_enabled = true
-	back_light.distance_fade_begin = 34.0
-	back_light.distance_fade_shadow = 24.0
+	back_light.distance_fade_begin = 30.0
 	back_light.distance_fade_length = 8.0
 	lamp_root.add_child(back_light)
 
@@ -371,9 +361,9 @@ func _build_back_streetlight_and_horizon() -> void:
 	exit_light.name = "AlleyExitWarmFill"
 	exit_light.position = Vector3(3.85, 3.05, 7.6)
 	exit_light.light_color = Color(1.0, 0.56, 0.34, 1.0)
-	exit_light.light_energy = 4.2
-	exit_light.omni_range = 13.5
-	exit_light.omni_attenuation = 1.2
+	exit_light.light_energy = 2.4
+	exit_light.omni_range = 10.5
+	exit_light.omni_attenuation = 1.45
 	exit_light.shadow_enabled = false
 	lamp_root.add_child(exit_light)
 
@@ -402,9 +392,9 @@ func _build_back_streetlight_and_horizon() -> void:
 	var far_warm: OmniLight3D = OmniLight3D.new()
 	far_warm.position = Vector3(3.8, 2.8, -6.8)
 	far_warm.light_color = Color(1.0, 0.72, 0.38, 1.0)
-	far_warm.light_energy = 4.2
-	far_warm.omni_range = 12.5
-	far_warm.omni_attenuation = 1.2
+	far_warm.light_energy = 2.2
+	far_warm.omni_range = 10.0
+	far_warm.omni_attenuation = 1.45
 	far_warm.shadow_enabled = false
 	lamp_root.add_child(far_warm)
 
@@ -441,12 +431,18 @@ func _build_urban_wet_props() -> void:
 	props_root.name = "UrbanWetProps"
 	add_child(props_root)
 
-	var trash_can_mat: Material = _make_gritty_alley_mat(2, Color(0.28, 0.32, 0.36, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.72, 0.65, 0.65, 0.38, 0.62)
-	var trash_bag_mat: StandardMaterial3D = _make_wet_mat(Color(0.03, 0.035, 0.04, 1.0), 0.16, 0.14)
-	var dumpster_mat: Material = _make_gritty_alley_mat(0, Color(0.24, 0.38, 0.28, 1.0), Color(0.22, 0.11, 0.055, 1.0), 0.55, 0.68, 0.62, 0.44, 0.58)
-	var cardboard_mat: Material = _make_gritty_alley_mat(1, Color(0.62, 0.48, 0.34, 1.0), Color(0.18, 0.12, 0.08, 1.0), 0.78, 0.55, 0.55, 0.74, 0.02)
-	var wood_pallet_mat: Material = _make_gritty_alley_mat(1, Color(0.68, 0.56, 0.44, 1.0), Color(0.16, 0.11, 0.07, 1.0), 0.75, 0.60, 0.58, 0.64, 0.04)
-	var pipe_mat: Material = _make_gritty_alley_mat(2, Color(0.26, 0.28, 0.30, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.75, 0.64, 0.60, 0.34, 0.78)
+	var trash_can_mat: Material = _make_gritty_alley_mat(2, Color(0.24, 0.28, 0.32, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.72, 0.65, 0.65, 0.38, 0.62)
+	var trash_bag_mat: StandardMaterial3D = _make_wet_mat(Color(0.03, 0.035, 0.04, 1.0), 0.14, 0.12)
+	var bag_nrm: Texture2D = load("res://assets/textures/pbr/asphalt_normal.png") as Texture2D
+	if bag_nrm != null:
+		trash_bag_mat.normal_enabled = true
+		trash_bag_mat.normal_texture = bag_nrm
+		trash_bag_mat.normal_scale = 1.5
+		trash_bag_mat.uv1_scale = Vector3(3.0, 3.0, 1.0)
+	var dumpster_mat: StandardMaterial3D = _make_pbr_prop_mat("dumpster", Color(0.62, 0.70, 0.64, 1.0), 0.40, 0.56, Vector3(1.3, 1.0, 1.0))
+	var cardboard_mat: StandardMaterial3D = _make_pbr_prop_mat("cardboard", Color(0.74, 0.70, 0.64, 1.0), 0.76, 0.02, Vector3(1.0, 1.0, 1.0))
+	var wood_pallet_mat: Material = _make_gritty_alley_mat(1, Color(0.62, 0.52, 0.42, 1.0), Color(0.16, 0.11, 0.07, 1.0), 0.75, 0.60, 0.58, 0.64, 0.04)
+	var pipe_mat: Material = _make_gritty_alley_mat(2, Color(0.22, 0.24, 0.26, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.75, 0.64, 0.60, 0.34, 0.78)
 
 	# LADO IZQUIERDO: 2 botes de basura + bolsas negras mojadas
 	_add_cylinder(props_root, Vector3(-4.35, 0.46, 6.8), 0.32, 0.27, 0.92, trash_can_mat)
@@ -486,11 +482,11 @@ func _build_urban_wet_props() -> void:
 	for post_i: int in range(5):
 		_add_box(props_root, Vector3(3.60, fire_escape_y + 0.32, 0.0 + float(post_i) * 0.90), Vector3(0.06, 0.64, 0.06), pipe_mat)
 
-	# Ventanas oscuras altas en ambas paredes para romper el ladrillo
-	var dark_glass: StandardMaterial3D = _make_wet_mat(Color(0.04, 0.06, 0.09, 1.0), 0.08, 0.45)
+	# Ventanas PBR reales en ambas paredes
+	var win_mat: StandardMaterial3D = _make_pbr_prop_mat("window", Color(0.76, 0.80, 0.86, 1.0), 0.24, 0.12, Vector3(1.0, 1.0, 1.0))
 	for wz: float in [-9.0, -3.5, 4.5]:
-		_add_box(props_root, Vector3(-4.90, 5.2, wz), Vector3(0.18, 1.65, 1.15), dark_glass)
-		_add_box(props_root, Vector3(4.90, 5.2, wz - 1.0), Vector3(0.18, 1.65, 1.15), dark_glass)
+		_add_box(props_root, Vector3(-4.90, 5.2, wz), Vector3(0.14, 1.65, 1.15), win_mat)
+		_add_box(props_root, Vector3(4.90, 5.2, wz - 1.0), Vector3(0.14, 1.65, 1.15), win_mat)
 
 	# Rejillas de alcantarilla con columnas de vapor nocturno y neblina rasante en el callejón
 	var grate_mat: Material = _make_gritty_alley_mat(2, Color(0.07, 0.075, 0.08, 1.0), Color(0.14, 0.07, 0.04, 1.0), 2.0, 0.78, 0.75, 0.36, 0.80)
@@ -693,6 +689,33 @@ func _build_rain_system() -> void:
 		if _rain_bg_particles != null:
 			_rain_bg_particles.global_position = p_pos + Vector3(0.0, 6.2, -3.5)
 		_rain_ground_mist.global_position = Vector3(p_pos.x, p_pos.y + 0.06, p_pos.z - 0.8)
+
+
+func _make_pbr_prop_mat(tex_prefix: String, tint: Color, rough: float, metal: float, uv_sc: Vector3) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.albedo_color = tint
+	var alb: Texture2D = load("res://assets/textures/pbr/%s_albedo.jpg" % tex_prefix) as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/%s_normal.png" % tex_prefix) as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/%s_orm.png" % tex_prefix) as Texture2D
+	if alb != null:
+		m.albedo_texture = alb
+	if nrm != null:
+		m.normal_enabled = true
+		m.normal_texture = nrm
+		m.normal_scale = 1.25
+	if orm != null:
+		m.ao_enabled = true
+		m.ao_texture = orm
+		m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.roughness_texture = orm
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+		m.metallic_texture = orm
+		m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	m.roughness = rough
+	m.metallic = metal
+	m.metallic_specular = 0.72
+	m.uv1_scale = uv_sc
+	return m
 
 
 func _make_wet_mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:

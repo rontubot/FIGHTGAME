@@ -224,22 +224,22 @@ func _apply_visual_powers(avg_power: float) -> void:
 	for i: int in range(_halo_mats.size()):
 		var hm: ShaderMaterial = _halo_mats[i]
 		if hm != null:
-			var base_i: float = 0.52 if i == 1 else 0.34
+			var base_i: float = 0.46 if i == 1 else 0.24
 			hm.set_shader_parameter(&"intensity", base_i * p_clamped)
 
 
 func _build_the_last_man_standing_sign() -> void:
-	# Layout fiel a la imagen de referencia:
-	# Fila 1: THE LAST  (ancho ~2.55m, alto 0.52m) -> T verde, HE LAS blanco-menta, T verde
-	# Fila 2: MAN       (ancho ~2.58m, alto 1.16m) -> M, A, N verde neón esmeralda intenso
-	# Fila 3: STANDING  (ancho ~2.56m, alto 0.49m) -> S verde, TANDING blanco-menta
+	# Layout fiel a la imagen de referencia con espaciado generoso y tubos finos ultra-legibles:
+	# Fila 1: THE LAST  -> T verde, HE LAS blanco-menta, T verde
+	# Fila 2: MAN       -> M, A, N verde neón esmeralda vibrante protagonista
+	# Fila 3: STANDING  -> S verde, TANDING blanco-menta
 	var row_specs: Array[Dictionary] = [
 		{
 			"text": "THE LAST",
-			"y_center": 0.92,
-			"height": 0.48,
-			"target_width": 2.86,
-			"radius": 0.0155,
+			"y_center": 0.96,
+			"height": 0.44,
+			"target_width": 2.94,
+			"radius": 0.0115,
 			"is_hero": false,
 			"green_indices": [0, 6, 7],
 			"base_delay": 0.20,
@@ -247,24 +247,48 @@ func _build_the_last_man_standing_sign() -> void:
 		{
 			"text": "MAN",
 			"y_center": 0.00,
-			"height": 1.12,
-			"target_width": 2.88,
-			"radius": 0.0235,
+			"height": 1.08,
+			"target_width": 2.86,
+			"radius": 0.0165,
 			"is_hero": true,
 			"green_indices": [0, 1, 2],
 			"base_delay": 0.44,
 		},
 		{
 			"text": "STANDING",
-			"y_center": -0.90,
-			"height": 0.46,
-			"target_width": 2.86,
-			"radius": 0.0150,
+			"y_center": -0.94,
+			"height": 0.42,
+			"target_width": 2.94,
+			"radius": 0.0110,
 			"is_hero": false,
 			"green_indices": [0],
 			"base_delay": 0.72,
 		},
 	]
+
+	# Bastidor de hierro oscuro muy discreto detrás de los tubos (da contraste oscuro real y sujeción física al ladrillo)
+	var rack_mat: StandardMaterial3D = StandardMaterial3D.new()
+	rack_mat.albedo_color = Color(0.025, 0.030, 0.032, 1.0)
+	rack_mat.roughness = 0.55
+	rack_mat.metallic = 0.78
+	for ry: float in [0.96, 0.26, -0.26, -0.94]:
+		var bar: MeshInstance3D = MeshInstance3D.new()
+		var bmesh: BoxMesh = BoxMesh.new()
+		bmesh.size = Vector3(3.04, 0.036, 0.024)
+		bmesh.material = rack_mat
+		bar.mesh = bmesh
+		bar.position = Vector3(0.0, ry, 0.018)
+		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(bar)
+	for rx: float in [-1.42, 1.42]:
+		var vbar: MeshInstance3D = MeshInstance3D.new()
+		var vmesh: BoxMesh = BoxMesh.new()
+		vmesh.size = Vector3(0.042, 2.16, 0.030)
+		vmesh.material = rack_mat
+		vbar.mesh = vmesh
+		vbar.position = Vector3(rx, 0.0, 0.012)
+		vbar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(vbar)
 
 	var all_anchors: Array[Array] = []
 	for r_idx: int in range(row_specs.size()):
@@ -278,10 +302,10 @@ func _build_the_last_man_standing_sign() -> void:
 		var green_indices: Array = spec["green_indices"] as Array
 		var base_delay: float = float(spec["base_delay"])
 
-		# Calcular ancho relativo de cada glifo para encajar exactamente en target_w
+		# Espaciado generoso entre letras para lectura nítida incluso en perspectiva diagonal
 		var glyph_rel_widths: Array[float] = []
 		var total_units: float = 0.0
-		var gap_u: float = 0.16 if not is_hero else 0.14
+		var gap_u: float = 0.28 if not is_hero else 0.24
 		for ci: int in range(txt.length()):
 			var ch: String = txt.substr(ci, 1)
 			var gw: float = _get_glyph_aspect(ch)
@@ -302,7 +326,7 @@ func _build_the_last_man_standing_sign() -> void:
 				var is_green: bool = green_indices.has(ci)
 				var col_main: Color = NEON_GREEN if is_green else NEON_WHITE
 				var col_core: Color = NEON_GREEN_CORE if is_green else NEON_WHITE_CORE
-				var em_str: float = 2.05 if is_hero else (1.85 if is_green else 1.72)
+				var em_str: float = 2.45 if is_hero else (2.20 if is_green else 1.95)
 
 				var tube_mat: ShaderMaterial = ShaderMaterial.new()
 				if _tube_shader != null:
@@ -386,27 +410,16 @@ func _build_lights_and_halos() -> void:
 	if not cast_real_light:
 		return
 
-	# Luz principal proyectada al callejón, charcos y protagonista
+	# Luz única localizada proyectada hacia la persiana y charcos (sin quemar la pared detrás del texto)
 	_main_light = OmniLight3D.new()
 	_main_light.name = "NeonMainSpillLight"
-	_main_light.position = Vector3(0.0, 0.05, 1.05)
-	_main_light.light_color = Color(0.22, 1.0, 0.52, 1.0)
+	_main_light.position = Vector3(0.0, -0.35, 1.35)
+	_main_light.light_color = Color(0.14, 0.96, 0.44, 1.0)
 	_main_light.light_energy = 0.0 if play_startup_ignition else light_energy_base
 	_main_light.omni_range = light_range
-	_main_light.omni_attenuation = 1.35
+	_main_light.omni_attenuation = 1.85
 	_main_light.shadow_enabled = false
 	add_child(_main_light)
-
-	# Luz rasante pegada al muro de ladrillo para iluminar la textura húmeda detrás de los tubos sin quemar las letras
-	_wall_bounce_light = OmniLight3D.new()
-	_wall_bounce_light.name = "NeonWallBounceLight"
-	_wall_bounce_light.position = Vector3(0.0, 0.0, 0.36)
-	_wall_bounce_light.light_color = Color(0.14, 0.96, 0.46, 1.0)
-	_wall_bounce_light.light_energy = 0.0 if play_startup_ignition else (light_energy_base * 0.24)
-	_wall_bounce_light.omni_range = 3.6
-	_wall_bounce_light.omni_attenuation = 1.85
-	_wall_bounce_light.shadow_enabled = false
-	add_child(_wall_bounce_light)
 
 
 func _add_standoff_clip(pos: Vector3, length_z: float) -> void:
