@@ -77,7 +77,7 @@ func _process(delta: float) -> void:
 				SoundManager.trigger_neon_flicker_buzz(_neon_light.global_position)
 		else:
 			_neon_flicker_played = false
-		_neon_light.light_energy = maxf(4.6, 7.6 + hum + flicker)
+		_neon_light.light_energy = maxf(1.8, 3.4 + hum + flicker * 0.75)
 
 	# Relámpago lejano ocasional iluminando dramáticamente el callejón bajo tormenta
 	if _lightning_light != null:
@@ -276,17 +276,17 @@ func _build_birra_verde_storefront() -> void:
 	_neon_label.shaded = false
 	store_root.add_child(_neon_label)
 
-	# Luz principal verde neón proyectada sobre los luchadores y charcos (optimizada sin mapa de sombra omnidireccional costoso)
+	# Luz principal verde neón localizada (sin sobrecargar el callejón ni generar sombras omnidireccionales)
 	_neon_light = OmniLight3D.new()
 	_neon_light.name = "BirraVerdeNeonLight"
 	_neon_light.position = Vector3(-3.65, 3.65, 1.6)
-	_neon_light.light_color = Color(0.22, 1.0, 0.48, 1.0)
-	_neon_light.light_energy = 4.6
-	_neon_light.omni_range = 14.5
-	_neon_light.omni_attenuation = 1.45
+	_neon_light.light_color = Color(0.18, 0.98, 0.46, 1.0)
+	_neon_light.light_energy = 3.4
+	_neon_light.omni_range = 11.5
+	_neon_light.omni_attenuation = 1.65
 	_neon_light.shadow_enabled = false
 	_neon_light.distance_fade_enabled = true
-	_neon_light.distance_fade_begin = 24.0
+	_neon_light.distance_fade_begin = 22.0
 	_neon_light.distance_fade_length = 6.0
 	store_root.add_child(_neon_light)
 
@@ -328,58 +328,40 @@ func _build_back_streetlight_and_horizon() -> void:
 	var bulb_mi: MeshInstance3D = _add_sphere(lamp_root, Vector3(2.05, 7.12, -14.2), 0.16, bulb_mat)
 	bulb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Luz fría de contraluz balanceada y optimizada (sin lag por sombras omnidireccionales pesadas)
+	# Luz fría de contraluz optimizada (sin conos poligonales duros ni sombras costosas)
 	var back_light: OmniLight3D = OmniLight3D.new()
 	back_light.name = "StreetlightBackKey"
 	back_light.position = Vector3(1.85, 6.65, -13.8)
-	back_light.light_color = Color(0.72, 0.86, 1.0, 1.0)
-	back_light.light_energy = 6.2
-	back_light.omni_range = 24.0
-	back_light.omni_attenuation = 1.32
+	back_light.light_color = Color(0.68, 0.84, 1.0, 1.0)
+	back_light.light_energy = 3.6
+	back_light.omni_range = 18.0
+	back_light.omni_attenuation = 1.48
 	back_light.shadow_enabled = false
 	back_light.distance_fade_enabled = true
-	back_light.distance_fade_begin = 30.0
-	back_light.distance_fade_length = 8.0
+	back_light.distance_fade_begin = 28.0
+	back_light.distance_fade_length = 6.0
 	lamp_root.add_child(back_light)
 
-	# Faroles murales físicos 3D alineados con StreetLampSouth, StreetLampCenter y StreetLampNorth + halo en la lluvia
-	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 4.75, 11.2), 1.0, Color(1.0, 0.80, 0.48, 1.0), pole_mat)
-	_add_wall_streetlamp(lamp_root, Vector3(4.95, 4.75, -1.5), -1.0, Color(0.74, 0.90, 1.0, 1.0), pole_mat)
-	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 5.05, -11.8), 1.0, Color(1.0, 0.76, 0.44, 1.0), pole_mat)
+	# Halo suave billboard en la farola del fondo (reemplaza el cono sólido geométrico que cortaba la cámara)
+	_add_soft_bulb_halo(lamp_root, Vector3(2.05, 7.12, -14.15), Color(0.66, 0.84, 1.0, 1.0), 2.8, 0.34)
 
-	# Lámpara roja/ámbar de salida de emergencia en muro Este cerca del inicio (z = 7.6) para iluminar la zona inicial
+	# Faroles murales físicos 3D alineados con StreetLampSouth, StreetLampCenter y StreetLampNorth
+	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 4.75, 11.2), 1.0, Color(1.0, 0.78, 0.46, 1.0), pole_mat)
+	_add_wall_streetlamp(lamp_root, Vector3(4.95, 4.75, -1.5), -1.0, Color(0.70, 0.86, 1.0, 1.0), pole_mat)
+	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 5.05, -11.8), 1.0, Color(1.0, 0.74, 0.42, 1.0), pole_mat)
+
+	# Señal luminosa roja de salida de emergencia (solo emisiva, sin luz extra redundante)
 	var exit_box_mat: StandardMaterial3D = StandardMaterial3D.new()
-	exit_box_mat.albedo_color = Color(1.0, 0.36, 0.24, 1.0)
+	exit_box_mat.albedo_color = Color(1.0, 0.34, 0.22, 1.0)
 	exit_box_mat.emission_enabled = true
-	exit_box_mat.emission = Color(1.0, 0.28, 0.16, 1.0)
-	exit_box_mat.emission_energy_multiplier = 4.6
+	exit_box_mat.emission = Color(1.0, 0.26, 0.14, 1.0)
+	exit_box_mat.emission_energy_multiplier = 3.2
 	_add_box(lamp_root, Vector3(4.90, 3.15, 7.6), Vector3(0.18, 0.36, 0.92), pole_mat)
 	var exit_glow: MeshInstance3D = _add_box(lamp_root, Vector3(4.80, 3.15, 7.6), Vector3(0.06, 0.24, 0.76), exit_box_mat)
 	exit_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	var exit_light: OmniLight3D = OmniLight3D.new()
-	exit_light.name = "AlleyExitWarmFill"
-	exit_light.position = Vector3(3.85, 3.05, 7.6)
-	exit_light.light_color = Color(1.0, 0.56, 0.34, 1.0)
-	exit_light.light_energy = 2.4
-	exit_light.omni_range = 10.5
-	exit_light.omni_attenuation = 1.45
-	exit_light.shadow_enabled = false
-	lamp_root.add_child(exit_light)
-
-	# Haz cónico suave translúcido bajo la farola para simular dispersión en lluvia (jamás proyecta sombra sólida)
-	var cone_mat: StandardMaterial3D = StandardMaterial3D.new()
-	cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	cone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	cone_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	cone_mat.albedo_color = Color(0.46, 0.62, 0.78, 0.065)
-	var cone_mi: MeshInstance3D = _add_cylinder(lamp_root, Vector3(1.85, 3.85, -14.0), 0.25, 3.6, 6.5, cone_mat)
-	cone_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	# Silueta de edificio cerrando el fondo del callejón (con ventanas tenues)
-	var bg_bldg_mat: StandardMaterial3D = _make_wet_mat(Color(0.05, 0.06, 0.08, 1.0), 0.65, 0.08)
+	# Silueta de edificio cerrando el fondo del callejón (con ventana tenue)
+	var bg_bldg_mat: StandardMaterial3D = _make_wet_mat(Color(0.04, 0.05, 0.07, 1.0), 0.65, 0.08)
 	_add_box(lamp_root, Vector3(0.0, 6.5, -21.5), Vector3(16.0, 14.0, 2.0), bg_bldg_mat)
 
 	var warm_win_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -389,18 +371,43 @@ func _build_back_streetlight_and_horizon() -> void:
 	warm_win_mat.emission_energy_multiplier = 1.15
 	_add_box(lamp_root, Vector3(4.85, 2.9, -6.8), Vector3(0.12, 0.9, 0.65), warm_win_mat)
 
-	var far_warm: OmniLight3D = OmniLight3D.new()
-	far_warm.position = Vector3(3.8, 2.8, -6.8)
-	far_warm.light_color = Color(1.0, 0.72, 0.38, 1.0)
-	far_warm.light_energy = 2.2
-	far_warm.omni_range = 10.0
-	far_warm.omni_attenuation = 1.45
-	far_warm.shadow_enabled = false
-	lamp_root.add_child(far_warm)
+
+func _add_soft_bulb_halo(parent_node: Node3D, pos: Vector3, glow_col: Color, halo_size: float, intensity: float) -> void:
+	var grad: Gradient = Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
+	grad.colors = PackedColorArray([
+		Color(glow_col.r, glow_col.g, glow_col.b, intensity),
+		Color(glow_col.r, glow_col.g, glow_col.b, intensity * 0.28),
+		Color(glow_col.r, glow_col.g, glow_col.b, 0.0),
+	])
+	var gtex: GradientTexture2D = GradientTexture2D.new()
+	gtex.gradient = grad
+	gtex.fill = GradientTexture2D.FILL_RADIAL
+	gtex.fill_from = Vector2(0.5, 0.5)
+	gtex.fill_to = Vector2(1.0, 0.5)
+	gtex.width = 64
+	gtex.height = 64
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.albedo_texture = gtex
+
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(halo_size, halo_size)
+	qm.material = mat
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = qm
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent_node.add_child(mi)
 
 
 func _add_wall_streetlamp(parent_node: Node3D, wall_pos: Vector3, inward_sign: float, glow_col: Color, metal_mat: Material) -> void:
-	# Base mural + brazo metálico + pantalla industrial + foco brillante + cono suave de lluvia iluminada
+	# Base mural + brazo metálico + pantalla industrial + foco brillante + halo suave sin cono geométrico sólido
 	_add_box(parent_node, wall_pos + Vector3(inward_sign * 0.06, 0.0, 0.0), Vector3(0.12, 0.34, 0.24), metal_mat)
 	_add_box(parent_node, wall_pos + Vector3(inward_sign * 0.62, 0.14, 0.0), Vector3(1.15, 0.07, 0.07), metal_mat)
 	var head_x: float = wall_pos.x + inward_sign * 1.15
@@ -411,19 +418,10 @@ func _add_wall_streetlamp(parent_node: Node3D, wall_pos: Vector3, inward_sign: f
 	bulb_m.albedo_color = Color(1.0, 0.98, 0.94, 1.0)
 	bulb_m.emission_enabled = true
 	bulb_m.emission = glow_col
-	bulb_m.emission_energy_multiplier = 7.5
-	var bulb: MeshInstance3D = _add_sphere(parent_node, Vector3(head_x, wall_pos.y - 0.10, wall_pos.z), 0.14, bulb_m)
+	bulb_m.emission_energy_multiplier = 5.5
+	var bulb: MeshInstance3D = _add_sphere(parent_node, Vector3(head_x, wall_pos.y - 0.10, wall_pos.z), 0.13, bulb_m)
 	bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	var halo_m: StandardMaterial3D = StandardMaterial3D.new()
-	halo_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	halo_m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	halo_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	halo_m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	halo_m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	halo_m.albedo_color = Color(glow_col.r, glow_col.g, glow_col.b, 0.075)
-	var cone: MeshInstance3D = _add_cylinder(parent_node, Vector3(head_x, wall_pos.y - 2.35, wall_pos.z), 0.20, 2.35, 4.4, halo_m)
-	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_add_soft_bulb_halo(parent_node, Vector3(head_x, wall_pos.y - 0.14, wall_pos.z), glow_col, 1.55, 0.28)
 
 
 func _build_urban_wet_props() -> void:
@@ -589,7 +587,7 @@ func _build_rain_system() -> void:
 	# Capa 1: Lluvia cercana/media fina con estela difuminada y ángulo coherente al viento nocturno
 	_rain_particles = GPUParticles3D.new()
 	_rain_particles.name = "NightRainParticles"
-	_rain_particles.amount = 220 if _is_low_perf else 680
+	_rain_particles.amount = 180 if _is_low_perf else 420
 	_rain_particles.lifetime = 0.68
 	_rain_particles.preprocess = 0.68
 	_rain_particles.visibility_aabb = AABB(Vector3(-12.0, -8.0, -12.0), Vector3(24.0, 14.0, 24.0))
@@ -629,7 +627,7 @@ func _build_rain_system() -> void:
 	if not _is_low_perf and streak_shader != null:
 		_rain_bg_particles = GPUParticles3D.new()
 		_rain_bg_particles.name = "NightRainCurtainBG"
-		_rain_bg_particles.amount = 260
+		_rain_bg_particles.amount = 140
 		_rain_bg_particles.lifetime = 0.82
 		_rain_bg_particles.preprocess = 0.82
 		_rain_bg_particles.visibility_aabb = AABB(Vector3(-16.0, -10.0, -18.0), Vector3(32.0, 18.0, 36.0))
@@ -657,7 +655,7 @@ func _build_rain_system() -> void:
 	# Capa 3: Micro-salpicaduras continuas de gotas impactando contra el asfalto y charcos alrededor del jugador
 	_rain_ground_mist = GPUParticles3D.new()
 	_rain_ground_mist.name = "RainGroundMicroSplashes"
-	_rain_ground_mist.amount = 46 if _is_low_perf else 145
+	_rain_ground_mist.amount = 36 if _is_low_perf else 80
 	_rain_ground_mist.lifetime = 0.24
 	_rain_ground_mist.preprocess = 0.24
 	_rain_ground_mist.visibility_aabb = AABB(Vector3(-10.0, -1.0, -10.0), Vector3(20.0, 3.0, 20.0))
