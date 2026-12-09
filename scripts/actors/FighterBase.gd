@@ -657,11 +657,9 @@ func _update_out_of_combat_surface_brace(world_velocity: Vector3, dt: float) -> 
 			var best_r: Dictionary = {}
 
 			var left_dirs: Array[Vector3] = [
+				(fwd_w * 0.56 - right_w * 0.83).normalized(),
 				-right_w,
-				(fwd_w * 0.62 - right_w * 0.78).normalized(),
 			]
-			if speed_h < 0.95:
-				left_dirs.append((-right_w * 0.92 - fwd_w * 0.38).normalized())
 			for ld: Vector3 in left_dirs:
 				var h: Dictionary = _probe_hand_surface(dss, orig_l, ld, max_reach, wounded_w)
 				if bool(h.get("hit", false)):
@@ -673,11 +671,9 @@ func _update_out_of_combat_surface_brace(world_velocity: Vector3, dt: float) -> 
 
 			if not has_weapon_r:
 				var right_dirs: Array[Vector3] = [
+					(fwd_w * 0.56 + right_w * 0.83).normalized(),
 					right_w,
-					(fwd_w * 0.62 + right_w * 0.78).normalized(),
 				]
-				if speed_h < 0.95:
-					right_dirs.append((right_w * 0.92 - fwd_w * 0.38).normalized())
 				for rd: Vector3 in right_dirs:
 					var h: Dictionary = _probe_hand_surface(dss, orig_r, rd, max_reach, wounded_w)
 					if bool(h.get("hit", false)):
@@ -713,12 +709,20 @@ func _update_out_of_combat_surface_brace(world_velocity: Vector3, dt: float) -> 
 				var p_l: Vector3 = best_l["pos"] as Vector3
 				var n_l: Vector3 = best_l["normal"] as Vector3
 				var is_t_l: bool = bool(best_l["is_top"])
-				if not is_t_l and speed_h > 0.35:
-					var vel_h: Vector3 = Vector3(world_velocity.x, 0.0, world_velocity.z)
-					var tang: Vector3 = vel_h - n_l * vel_h.dot(n_l)
-					if tang.length_squared() > 0.02:
-						p_l += tang.normalized() * clampf(speed_h * 0.06, 0.04, 0.14)
-				next_w_l = smoothstep(max_reach, 0.38, float(best_l["dist"])) * walk_atten
+				if not is_t_l:
+					# En pared lateral: adelantar la palma naturalmente ~0.24m al frente sobre la pared (jamás pegada a la axila)
+					var fwd_t_l: Vector3 = fwd_w - n_l * fwd_w.dot(n_l)
+					if fwd_t_l.length_squared() > 0.04:
+						var lead_l: float = 0.24 + (clampf(speed_h * 0.04, 0.0, 0.10) if speed_h > 0.35 else 0.0)
+						var cand_l: Vector3 = p_l + fwd_t_l.normalized() * lead_l
+						var vq_l: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(cand_l + n_l * 0.34, cand_l - n_l * 0.18, 9)
+						vq_l.exclude = [get_rid()]
+						var vh_l: Dictionary = dss.intersect_ray(vq_l)
+						if not vh_l.is_empty():
+							p_l = vh_l["position"] as Vector3
+							p_l.y = (best_l["pos"] as Vector3).y
+							n_l = (vh_l["normal"] as Vector3).normalized()
+				next_w_l = smoothstep(max_reach, 0.42, float(best_l["dist"])) * walk_atten
 				next_pos_l = p_l
 				next_norm_l = n_l
 				next_top_l = is_t_l
@@ -730,12 +734,19 @@ func _update_out_of_combat_surface_brace(world_velocity: Vector3, dt: float) -> 
 				var p_r: Vector3 = best_r["pos"] as Vector3
 				var n_r: Vector3 = best_r["normal"] as Vector3
 				var is_t_r: bool = bool(best_r["is_top"])
-				if not is_t_r and speed_h > 0.35:
-					var vel_h_r: Vector3 = Vector3(world_velocity.x, 0.0, world_velocity.z)
-					var tang_r: Vector3 = vel_h_r - n_r * vel_h_r.dot(n_r)
-					if tang_r.length_squared() > 0.02:
-						p_r += tang_r.normalized() * clampf(speed_h * 0.06, 0.04, 0.14)
-				next_w_r = smoothstep(max_reach, 0.38, float(best_r["dist"])) * walk_atten
+				if not is_t_r:
+					var fwd_t_r: Vector3 = fwd_w - n_r * fwd_w.dot(n_r)
+					if fwd_t_r.length_squared() > 0.04:
+						var lead_r: float = 0.24 + (clampf(speed_h * 0.04, 0.0, 0.10) if speed_h > 0.35 else 0.0)
+						var cand_r: Vector3 = p_r + fwd_t_r.normalized() * lead_r
+						var vq_r: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(cand_r + n_r * 0.34, cand_r - n_r * 0.18, 9)
+						vq_r.exclude = [get_rid()]
+						var vh_r: Dictionary = dss.intersect_ray(vq_r)
+						if not vh_r.is_empty():
+							p_r = vh_r["position"] as Vector3
+							p_r.y = (best_r["pos"] as Vector3).y
+							n_r = (vh_r["normal"] as Vector3).normalized()
+				next_w_r = smoothstep(max_reach, 0.42, float(best_r["dist"])) * walk_atten
 				next_pos_r = p_r
 				next_norm_r = n_r
 				next_top_r = is_t_r

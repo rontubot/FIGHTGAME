@@ -2093,47 +2093,53 @@ func _apply_out_of_combat_surface_brace_overlay(p: Dictionary, move_ratio: float
 
 	if both_w > 0.10:
 		# APOYO A DOS MANOS DE FRENTE (pared, mesa, barandilla o caja):
-		# Sano: apoyo relajado y natural; Herido: se recarga pesadamente vencido hacia adelante intentando recuperar el aliento.
+		# Siempre retrocede ligeramente la cadera (+Z) para mantener el pecho/cabeza fuera del muro y que los brazos carguen el peso real.
 		var is_low: bool = _env_brace_top_l or _env_brace_top_r
-		var pitch_waist: float = lerpf(-7.5, -23.0, strain) if not is_low else lerpf(-14.0, -31.0, strain)
-		var pitch_chest: float = lerpf(-5.0, -17.0, strain) if not is_low else lerpf(-10.0, -22.0, strain)
-		var pelvis_drop: float = lerpf(-0.012, -0.060, strain) if not is_low else lerpf(-0.024, -0.075, strain)
-		var pelvis_back: float = lerpf(0.014, 0.056, strain)
+		var front_dist: float = clampf(minf(-_env_brace_local_l.z, -_env_brace_local_r.z), 0.32, 0.95)
+		var front_room: float = smoothstep(0.42, 0.66, front_dist)
+		var pitch_waist: float = lerpf(-4.5, -16.0, strain) * lerpf(0.45, 1.0, front_room) if not is_low else lerpf(-10.0, -24.0, strain)
+		var pitch_chest: float = lerpf(-3.0, -12.0, strain) * lerpf(0.45, 1.0, front_room) if not is_low else lerpf(-8.0, -18.0, strain)
+		var pelvis_drop: float = lerpf(-0.010, -0.052, strain) if not is_low else lerpf(-0.020, -0.066, strain)
+		var pelvis_back: float = lerpf(0.036, 0.078, strain) + (1.0 - front_room) * 0.045
 		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, pelvis_drop * both_w, pelvis_back * both_w)
 		p["waist"] = (p["waist"] as Vector3) + Vector3(pitch_waist * both_w, 0.0, 0.0)
-		p["chest"] = (p["chest"] as Vector3) + Vector3((pitch_chest + heave * 3.8) * both_w, 0.0, 0.0)
-		p["neck"] = (p["neck"] as Vector3) + Vector3(lerpf(5.0, -10.0, strain) * both_w, 0.0, 0.0)
-		p["head"] = (p["head"] as Vector3) + Vector3((lerpf(3.0, -15.0, strain) - heave * 2.4) * both_w, 0.0, 0.0)
-		p["clavicle_l"] = (p["clavicle_l"] as Vector3) + Vector3(2.0 * both_w, -6.0 * both_w, 4.5 * strain * both_w)
-		p["clavicle_r"] = (p["clavicle_r"] as Vector3) + Vector3(2.0 * both_w, 6.0 * both_w, -4.5 * strain * both_w)
+		p["chest"] = (p["chest"] as Vector3) + Vector3((pitch_chest + heave * 3.2) * both_w, 0.0, 0.0)
+		p["neck"] = (p["neck"] as Vector3) + Vector3(lerpf(3.0, -9.0, strain) * both_w, 0.0, 0.0)
+		p["head"] = (p["head"] as Vector3) + Vector3((lerpf(2.0, -14.0, strain) - heave * 2.0) * both_w, 0.0, 0.0)
+		p["clavicle_l"] = (p["clavicle_l"] as Vector3) + Vector3(1.5 * both_w, -4.5 * both_w, 3.0 * strain * both_w)
+		p["clavicle_r"] = (p["clavicle_r"] as Vector3) + Vector3(1.5 * both_w, 4.5 * both_w, -3.0 * strain * both_w)
 		if stand_w > 0.05 and strain > 0.08:
 			p["knee_l"] = (p["knee_l"] as Vector3) + Vector3(-11.0 * strain * both_w * stand_w, 0.0, 0.0)
 			p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-11.0 * strain * both_w * stand_w, 0.0, 0.0)
 	else:
-		# APOYO CON LA MANO MÁS CERCANA (izquierda o derecha según posición respecto al muro/objeto):
-		# Sano: toque/apoyo sutil y cómodo; Herido: descarga el peso lateralmente sobre ese hombro y brazo porque le cuesta sostenerse.
+		# APOYO CON LA MANO MÁS CERCANA:
+		# NUNCA empujar hombro/cabeza dentro de la pared: comprobar holgura real lateral antes de inclinar el torso.
 		var is_left: bool = wl >= wr
 		var sgn: float = -1.0 if is_left else 1.0
 		var w1: float = wl if is_left else wr
 		var is_top: bool = _env_brace_top_l if is_left else _env_brace_top_r
-		var lean_dir_x: float = clampf(_env_brace_dir_local.x, -1.0, 1.0)
-		if absf(lean_dir_x) < 0.20:
-			lean_dir_x = sgn * 0.70
+		var local_pt: Vector3 = _env_brace_local_l if is_left else _env_brace_local_r
+		var side_dist: float = absf(local_pt.x)
+		# Si el muro está muy pegado al costado (< 0.56m), separar suavemente la pelvis hacia afuera para cero clipping de hombro/cabeza
+		var side_room: float = smoothstep(0.48, 0.72, side_dist)
+		var push_away_x: float = -sgn * clampf((0.52 - side_dist) * 0.45, 0.0, 0.065) * w1
+		var lean_into_x: float = sgn * lerpf(0.008, 0.032, strain) * side_room * w1
+		var lat_shift: float = push_away_x + lean_into_x
+		var drop_y: float = lerpf(-0.006, -0.042, strain) * w1
 
-		var lat_shift: float = lean_dir_x * lerpf(0.014, 0.056, strain) * w1
-		var drop_y: float = lerpf(-0.006, -0.044, strain) * w1
-		var roll_lean: float = -sgn * lerpf(3.2, 11.5 + (4.0 if is_top else 0.0), strain) * w1
-		var pitch_lean: float = lerpf(-2.0, -10.5 - (5.5 if is_top else 0.0), strain) * w1
-		var yaw_turn: float = -sgn * lerpf(3.5, 9.5, strain) * w1
+		# Inclinación lateral estrictamente proporcional al espacio libre real (0° si está pegado al muro -> jamás atraviesa la pared)
+		var roll_lean: float = -sgn * lerpf(1.5, 6.2 + (2.5 if is_top else 0.0), strain) * side_room * w1
+		var pitch_lean: float = lerpf(-1.5, -10.0 - (4.5 if is_top else 0.0), strain) * w1
+		var yaw_turn: float = -sgn * lerpf(2.0, 5.5, strain) * side_room * w1
 
 		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(lat_shift, drop_y, 0.0)
-		p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(0.0, yaw_turn * 0.35, -roll_lean * 0.30)
-		p["waist"] = (p["waist"] as Vector3) + Vector3(pitch_lean * 0.55, yaw_turn * 0.45, roll_lean * 0.58)
-		p["chest"] = (p["chest"] as Vector3) + Vector3((pitch_lean * 0.45 + heave * 2.8 * w1), yaw_turn * 0.55, roll_lean * 0.45)
-		p["neck"] = (p["neck"] as Vector3) + Vector3(lerpf(0.0, -6.5, strain) * w1, -yaw_turn * 0.45, -roll_lean * 0.38)
-		p["head"] = (p["head"] as Vector3) + Vector3((lerpf(0.0, -10.5, strain) - heave * 1.8) * w1, -yaw_turn * 0.55, -roll_lean * 0.42)
+		p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(0.0, yaw_turn * 0.30, -roll_lean * 0.25)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(pitch_lean * 0.55, yaw_turn * 0.40, roll_lean * 0.50)
+		p["chest"] = (p["chest"] as Vector3) + Vector3((pitch_lean * 0.45 + heave * 2.6 * w1), yaw_turn * 0.50, roll_lean * 0.40)
+		p["neck"] = (p["neck"] as Vector3) + Vector3(lerpf(0.0, -6.5, strain) * w1, -yaw_turn * 0.40, -roll_lean * 0.35)
+		p["head"] = (p["head"] as Vector3) + Vector3((lerpf(0.0, -10.5, strain) - heave * 1.8) * w1, -yaw_turn * 0.45, -roll_lean * 0.35)
 		var clav_k: String = "clavicle_l" if is_left else "clavicle_r"
-		p[clav_k] = (p[clav_k] as Vector3) + Vector3(2.0 * w1, sgn * 7.5 * w1, -sgn * (2.5 + 4.5 * strain) * w1)
+		p[clav_k] = (p[clav_k] as Vector3) + Vector3(1.5 * w1, sgn * 5.0 * w1, -sgn * (1.8 + 3.0 * strain) * w1)
 		if stand_w > 0.05 and strain > 0.08:
 			var knee_k: String = "knee_l" if is_left else "knee_r"
 			p[knee_k] = (p[knee_k] as Vector3) + Vector3(-10.0 * strain * w1 * stand_w, 0.0, 0.0)

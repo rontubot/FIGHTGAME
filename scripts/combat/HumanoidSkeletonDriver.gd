@@ -1208,30 +1208,54 @@ func _solve_two_bone_arm_ik(
 	var f_proj: Vector3 = f_raw - p_des * f_raw.dot(p_des)
 	var f_des: Vector3 = f_proj.normalized() if f_proj.length_squared() > 0.001 else Vector3.UP
 
-	# Ubicar la muñeca de modo que el centro real de la palma quede apoyado al ras de la superficie (sin atravesarla)
-	var target_wrist: Vector3 = hit_pos_char + n_surf * 0.036 - f_des * 0.058
+	# Ubicar la muñeca estrictamente del lado del pasillo de la pared (jamás cruzar el plano sólido del muro)
+	var target_wrist: Vector3 = hit_pos_char + n_surf * 0.042 - f_des * 0.055
+	var arm_len_total: float = l1 + l2
+	var min_d: float = maxf(arm_len_total * 0.52, absf(l1 - l2) + 0.14) # Codo siempre entre ~28° y ~112° (físicamente natural)
+	var max_d: float = arm_len_total * 0.935
+
+	# Si el hombro quedó muy cerca de la pared, deslizar el objetivo hacia adelante/abajo SOBRE el plano de la pared
+	# para lograr distancia anatómica cómoda SIN jamás empujar la mano dentro del muro.
 	var to_t: Vector3 = target_wrist - s_pos
 	var raw_d: float = to_t.length()
-	if raw_d < 0.02:
+	if raw_d < min_d and n_surf.y < 0.55:
+		var fwd_slide: Vector3 = Vector3(0.0, -0.35, -0.94)
+		fwd_slide = fwd_slide - n_surf * fwd_slide.dot(n_surf)
+		if fwd_slide.length_squared() > 0.01:
+			target_wrist += fwd_slide.normalized() * (min_d - raw_d + 0.05)
+			to_t = target_wrist - s_pos
+			raw_d = to_t.length()
+	if raw_d < 0.05:
 		return
-	# Guardia anatómica: si el jugador gira bruscamente dando la espalda o cruzando demasiado el pecho, liberar IK suavemente
-	var back_guard: float = clampf((0.28 - hit_pos_char.z) / 0.24, 0.0, 1.0)
-	var dist_guard: float = clampf(((l1 + l2) * 1.42 - raw_d) / 0.35, 0.0, 1.0)
-	var side_guard: float = clampf((0.20 - hit_pos_char.x * (-sgn)) / 0.20, 0.0, 1.0)
-	var ik_w: float = clampf(ik_weight * back_guard * dist_guard * side_guard, 0.0, 1.0)
+
+	# Guardias anatómicas estrictas: jamás doblar el brazo hacia atrás, cruzar el pecho ni forzar ángulos imposibles
+	var back_guard: float = clampf((0.06 - to_t.z) / 0.18, 0.0, 1.0)
+	var dist_guard: float = clampf((arm_len_total * 1.28 - raw_d) / 0.28, 0.0, 1.0)
+	var close_guard: float = clampf((raw_d - (arm_len_total * 0.34)) / 0.16, 0.0, 1.0)
+	var side_guard: float = clampf((0.12 - to_t.x * (-sgn)) / 0.18, 0.0, 1.0)
+	var height_guard: float = clampf((0.34 - to_t.y) / 0.18, 0.0, 1.0) * clampf((to_t.y + 0.52) / 0.18, 0.0, 1.0)
+	var wall_face_guard: float = clampf(((s_pos - hit_pos_char).dot(n_surf) - 0.06) / 0.14, 0.0, 1.0)
+	var ik_w: float = clampf(ik_weight * back_guard * dist_guard * close_guard * side_guard * height_guard * wall_face_guard, 0.0, 1.0)
 	if ik_w <= 0.01:
 		return
-	var min_d: float = maxf(0.16, absf(l1 - l2) + 0.07)
-	var max_d: float = (l1 + l2) * 0.962
+
 	var d: float = clampf(raw_d, min_d, max_d)
 	var u_st: Vector3 = to_t / raw_d
 	var clamped_t: Vector3 = s_pos + u_st * d
+	# Barrera dura de pared en la muñeca: nunca penetrar detrás del plano de la superficie
+	var wrist_plane_d: float = (clamped_t - hit_pos_char).dot(n_surf)
+	if wrist_plane_d < 0.036:
+		clamped_t += n_surf * (0.036 - wrist_plane_d)
+		to_t = clamped_t - s_pos
+		d = clampf(to_t.length(), min_d, max_d)
+		u_st = to_t.normalized()
+		clamped_t = s_pos + u_st * d
 
-	# Polo anatómico del codo: siempre cayendo hacia abajo, ligeramente hacia afuera y atrás (jamás codos rotos hacia arriba)
-	var pole_hint: Vector3 = Vector3(sgn * 0.52, -0.82, 0.34).normalized()
+	# Polo anatómico del codo: cayendo hacia abajo y separado del plano de la pared (el codo JAMÁS entra en el muro)
+	var pole_hint: Vector3 = (Vector3(sgn * 0.34, -0.86, 0.30) + n_surf * 0.42).normalized()
 	var pole_perp: Vector3 = pole_hint - u_st * pole_hint.dot(u_st)
 	if pole_perp.length_squared() < 0.01:
-		var alt_pole: Vector3 = Vector3(sgn * 0.85, -0.45, 0.25).normalized()
+		var alt_pole: Vector3 = (Vector3(0.0, -0.75, 0.35) + n_surf * 0.55).normalized()
 		pole_perp = (alt_pole - u_st * alt_pole.dot(u_st)).normalized()
 	else:
 		pole_perp = pole_perp.normalized()
@@ -1239,6 +1263,14 @@ func _solve_two_bone_arm_ik(
 	var along: float = (l1 * l1 + d * d - l2 * l2) / (2.0 * d)
 	var perp: float = sqrt(maxf(0.0, l1 * l1 - along * along))
 	var e_new: Vector3 = s_pos + u_st * along + pole_perp * perp
+	# Si el codo aún quedara demasiado pegado a la pared, empujar el polo suavemente hacia el pasillo (+n_surf)
+	var elbow_plane_d: float = (e_new - hit_pos_char).dot(n_surf)
+	if elbow_plane_d < 0.075:
+		var push_pole: Vector3 = (pole_perp + n_surf * 0.85)
+		push_pole = push_pole - u_st * push_pole.dot(u_st)
+		if push_pole.length_squared() > 0.01:
+			pole_perp = push_pole.normalized()
+			e_new = s_pos + u_st * along + pole_perp * perp
 
 	var u_se_old: Vector3 = v_se / l1
 	var u_se_new: Vector3 = (e_new - s_pos).normalized()
@@ -1274,7 +1306,7 @@ func _solve_two_bone_arm_ik(
 			q_fa_ik = -q_fa_ik
 		skeleton.set_bone_pose_rotation(forearm_idx, q_fa_fk.slerp(q_fa_ik, ik_w).normalized())
 
-	# Alinear la palma exactamente paralela a la pared o superficie del objeto
+	# Alinear la palma paralela a la pared con límite anatómico real de muñeca (<= 62° desde rest-pose -> jamás torsión imposible)
 	var palm_ready: bool = _hand_palm_ready_l if is_left else _hand_palm_ready_r
 	if palm_ready:
 		var palm_to_bone: Basis = _hand_palm_to_bone_l if is_left else _hand_palm_to_bone_r
@@ -1283,6 +1315,15 @@ func _solve_two_bone_arm_ik(
 		var target_hand_char: Basis = (des_palm_frame * palm_to_bone).orthonormalized()
 		var actual_forearm_char: Basis = new_forearm_char if ik_w >= 0.99 else (_skel_to_visual_basis_ortho * skeleton.get_bone_global_pose(forearm_idx).basis).orthonormalized()
 		var local_hand_ik_q: Quaternion = (actual_forearm_char.inverse() * target_hand_char).orthonormalized().get_rotation_quaternion().normalized()
+		# Clampear desviación total de muñeca a límite humano real (62°) para que jamás retuerza la mano/antebrazo
+		var q_hand_rest: Quaternion = skeleton.get_bone_rest(hand_idx).basis.get_rotation_quaternion().normalized()
+		if q_hand_rest.dot(local_hand_ik_q) < 0.0:
+			local_hand_ik_q = -local_hand_ik_q
+		var wrist_ang: float = q_hand_rest.angle_to(local_hand_ik_q)
+		var max_wrist_rad: float = deg_to_rad(62.0)
+		if wrist_ang > max_wrist_rad and wrist_ang > 0.001:
+			local_hand_ik_q = q_hand_rest.slerp(local_hand_ik_q, max_wrist_rad / wrist_ang).normalized()
+
 		if ik_w >= 0.99:
 			skeleton.set_bone_pose_rotation(hand_idx, local_hand_ik_q)
 		else:
