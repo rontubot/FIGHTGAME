@@ -29,6 +29,9 @@ var _built: bool = false
 var _slam_cooldown: float = 0.0
 var _creak_cooldown: float = 0.0
 var _push_active_this_frame: bool = false
+## Cola exclusiva de cruce 1-a-1 para NPCs: impide que dos aliados se atasquen saliendo a la vez por el mismo marco
+var _passage_owner: Node3D = null
+var _passage_expire_msec: int = 0
 
 
 func _ready() -> void:
@@ -327,6 +330,61 @@ func npc_open_through(actor_pos: Vector3, target_pos: Vector3, aggressive: bool 
 			_creak_cooldown = 0.65
 			SoundManager.play_sfx_3d(&"door_slam" if aggressive else &"door_open", global_position + Vector3(0.0, 1.1, 0.0), 0.5 if aggressive else -2.5, randf_range(0.92, 1.08), 160)
 	is_open = true
+
+
+## Reserva exclusiva de paso (fila india 1-a-1): solo un NPC cruza el umbral a la vez mientras los aliados esperan a distancia.
+func try_claim_passage(actor: Node3D, duration_sec: float = 2.4) -> bool:
+	if actor == null or not is_instance_valid(actor):
+		return false
+	var now_ms: int = Time.get_ticks_msec()
+	_refresh_passage_owner(now_ms)
+	if _passage_owner == null or _passage_owner == actor:
+		_passage_owner = actor
+		_passage_expire_msec = now_ms + int(maxf(0.5, duration_sec) * 1000.0)
+		return true
+	# Si `actor` ya está físicamente mucho más cerca del umbral que el dueño anterior, ceder prioridad al que está delante
+	var d_actor: float = Vector2(actor.global_position.x - global_position.x, actor.global_position.z - global_position.z).length()
+	var d_owner: float = Vector2(_passage_owner.global_position.x - global_position.x, _passage_owner.global_position.z - global_position.z).length()
+	if d_actor + 0.45 < d_owner and d_owner > 1.05:
+		_passage_owner = actor
+		_passage_expire_msec = now_ms + int(maxf(0.5, duration_sec) * 1000.0)
+		return true
+	return false
+
+
+func release_passage(actor: Node3D) -> void:
+	if actor != null and _passage_owner == actor:
+		_passage_owner = null
+		_passage_expire_msec = 0
+
+
+func is_passage_occupied_by_other(actor: Node3D) -> bool:
+	_refresh_passage_owner(Time.get_ticks_msec())
+	return _passage_owner != null and _passage_owner != actor
+
+
+func get_passage_owner() -> Node3D:
+	_refresh_passage_owner(Time.get_ticks_msec())
+	return _passage_owner
+
+
+func _refresh_passage_owner(now_ms: int) -> void:
+	if _passage_owner == null:
+		return
+	if not is_instance_valid(_passage_owner) or now_ms >= _passage_expire_msec:
+		_passage_owner = null
+		_passage_expire_msec = 0
+		return
+	if _passage_owner is FighterBase:
+		var fb: FighterBase = _passage_owner as FighterBase
+		if fb.combat_component == null or not fb.combat_component.is_alive():
+			_passage_owner = null
+			_passage_expire_msec = 0
+			return
+	var d_xz: float = Vector2(_passage_owner.global_position.x - global_position.x, _passage_owner.global_position.z - global_position.z).length()
+	if d_xz > 1.75 or absf(_passage_owner.global_position.y - global_position.y) > 1.65:
+		_passage_owner = null
+		_passage_expire_msec = 0
 
 
 ## Emboscada ambiental con puerta: si el NPC está de un lado y el objetivo pegado al otro,

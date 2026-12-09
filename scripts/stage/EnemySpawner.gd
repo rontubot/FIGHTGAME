@@ -57,11 +57,9 @@ func spawn_enemy(
 	var should_hunt: bool = start_active or already_knows_target or force_knows_target
 	enemy.start_active = should_hunt
 
-	var angle: float = randf() * TAU
-	var scatter_r: float = minf(spawn_scatter_radius, 0.28) if entry_mode != EntryMode.NONE else spawn_scatter_radius
-	var offset: Vector3 = Vector3(cos(angle), 0.0, sin(angle)) * randf_range(0.0, scatter_r)
+	var spawn_pos: Vector3 = _pick_non_overlapping_spawn_position()
 	parent_container.add_child(enemy)
-	enemy.global_position = global_position + offset
+	enemy.global_position = spawn_pos
 
 	# Configurar ruta de entrada física (salir del cuarto por la puerta, subir escalera o doblar esquina)
 	var world_waypoints: Array[Vector3] = []
@@ -118,3 +116,53 @@ func _resolve_entry_door() -> InteractiveDoor:
 				best_d = d
 				best_door = door
 	return best_door
+
+
+## Elige una posición libre de solapamiento (>= 1.38m de cualquier aliado vivo y sin atravesar muros)
+## para que varios refuerzos dentro de un cuarto jamás nazcan pegados ni se atasquen al cruzar la puerta.
+func _pick_non_overlapping_spawn_position() -> Vector3:
+	var base_p: Vector3 = global_position
+	var min_ally_dist: float = 1.38
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return base_p
+
+	var nearby_allies: Array[Vector3] = []
+	for node: Node in tree.get_nodes_in_group(&"enemies"):
+		if node is FighterBase:
+			var fb: FighterBase = node as FighterBase
+			if fb.combat_component != null and fb.combat_component.is_alive():
+				if absf(fb.global_position.y - base_p.y) <= 1.6 and fb.global_position.distance_squared_to(base_p) <= 20.0:
+					nearby_allies.append(fb.global_position)
+
+	if nearby_allies.is_empty():
+		var a0: float = randf() * TAU
+		var r0: float = minf(spawn_scatter_radius, 0.24) if entry_mode != EntryMode.NONE else spawn_scatter_radius
+		return base_p + Vector3(cos(a0), 0.0, sin(a0)) * randf_range(0.0, r0)
+
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state if get_world_3d() != null else null
+	var best_pos: Vector3 = base_p
+	var best_clearance: float = -1.0
+	for ring_i: int in range(2):
+		var rad: float = 1.42 + float(ring_i) * 0.95
+		for k: int in range(12):
+			var ang: float = (TAU / 12.0) * float(k) + float(ring_i) * 0.26
+			var cand: Vector3 = base_p + Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
+			if space != null:
+				var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+					base_p + Vector3(0.0, 1.0, 0.0),
+					cand + Vector3(0.0, 1.0, 0.0),
+					1
+				)
+				if not space.intersect_ray(q).is_empty():
+					continue
+			var min_d: float = 99.0
+			for ap: Vector3 in nearby_allies:
+				var d: float = Vector2(cand.x - ap.x, cand.z - ap.z).length()
+				min_d = minf(min_d, d)
+			if min_d >= min_ally_dist:
+				return cand
+			if min_d > best_clearance:
+				best_clearance = min_d
+				best_pos = cand
+	return best_pos

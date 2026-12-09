@@ -582,7 +582,9 @@ func enforce_fighter_body_separation(delta: float, min_spacing: float = 0.86) ->
 			var diff: Vector3 = global_position - other.global_position
 			diff.y = 0.0
 			var dist: float = diff.length()
-			var req_space: float = maxf(min_spacing, 0.90) if other.combat_component.current_state == CombatEnums.CombatState.KNOCKED_DOWN else min_spacing
+			var is_same_team: bool = (other.actor_group == actor_group)
+			var other_kd: bool = other.combat_component.current_state == CombatEnums.CombatState.KNOCKED_DOWN
+			var req_space: float = (1.02 if other_kd else maxf(min_spacing, 1.26)) if is_same_team else (maxf(min_spacing, 0.90) if other_kd else min_spacing)
 			if dist < req_space:
 				var push_dir: Vector3
 				if dist > 0.001:
@@ -592,7 +594,7 @@ func enforce_fighter_body_separation(delta: float, min_spacing: float = 0.86) ->
 					push_dir.y = 0.0
 					push_dir = push_dir.normalized() if push_dir.length_squared() > 0.001 else Vector3.BACK
 				var penetration: float = req_space - dist
-				push_total += push_dir * minf(penetration, 0.24)
+				push_total += push_dir * minf(penetration, 0.30 if is_same_team else 0.24)
 
 	if push_total.length_squared() > 0.00001:
 		var motion: Vector3 = push_total * clampf(delta * 16.0, 0.18, 0.65)

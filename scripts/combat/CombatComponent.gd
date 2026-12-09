@@ -345,6 +345,23 @@ func _physics_process(delta: float) -> void:
 			to_lt.y = 0.0
 			if _lunge_velocity.dot(to_lt) > 0.0 and to_lt.length() <= _lunge_stop_dist:
 				cancel_lunge = true
+		# Impedir que un NPC en lunge de ataque choque o encime el rig de un compañero aliado
+		if not cancel_lunge and target_group == &"player":
+			var l_tree: SceneTree = get_tree()
+			if l_tree != null:
+				for a_node: Node in l_tree.get_nodes_in_group(&"enemies"):
+					if a_node == owner_body or not (a_node is FighterBase):
+						continue
+					var a_fb: FighterBase = a_node as FighterBase
+					if a_fb.combat_component != null and not a_fb.combat_component.is_alive():
+						continue
+					if absf(a_fb.global_position.y - owner_body.global_position.y) > 1.55:
+						continue
+					var to_a: Vector3 = a_fb.global_position - owner_body.global_position
+					to_a.y = 0.0
+					if to_a.length() < 1.22 and _lunge_velocity.dot(to_a) > 0.0:
+						cancel_lunge = true
+						break
 		if cancel_lunge:
 			_lunge_timer = 0.0
 			_lunge_velocity = Vector3.ZERO
@@ -4084,7 +4101,8 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 				var sep: Vector3 = dest - other_pos
 				sep.y = 0.0
 				var sep_len: float = sep.length()
-				var min_keep: float = 0.90 if (other_c != null and other_c.current_state == CombatEnums.CombatState.KNOCKED_DOWN) else (0.80 if (node == target and target_is_stunned) else 0.86)
+				var is_same_team_ally: bool = not node.is_in_group(target_group)
+				var min_keep: float = 1.28 if is_same_team_ally else (0.90 if (other_c != null and other_c.current_state == CombatEnums.CombatState.KNOCKED_DOWN) else (0.80 if (node == target and target_is_stunned) else 0.86))
 				if sep_len < min_keep:
 					var push_dir: Vector3 = (sep / sep_len) if sep_len > 0.001 else -dir
 					dest = Vector3(other_pos.x + push_dir.x * min_keep, owner_body.global_position.y, other_pos.z + push_dir.z * min_keep)

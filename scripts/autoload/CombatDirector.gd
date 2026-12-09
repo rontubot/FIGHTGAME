@@ -239,6 +239,7 @@ func _assign_crowd_slots_and_roles() -> void:
 	var flankers_assigned: int = 0
 	var distractors_assigned: int = 0
 	var count: int = non_attackers.size()
+	var claimed_slots: Array[Vector3] = []
 
 	var p_fwd: Vector3 = -player_target.visual_root.global_transform.basis.z if player_target.visual_root != null else -player_target.global_transform.basis.z
 	p_fwd.y = 0.0
@@ -286,6 +287,14 @@ func _assign_crowd_slots_and_roles() -> void:
 				raw_slot = player_target.global_position + distract_dir * 2.85
 
 		var slot_pos: Vector3 = _clamp_slot_inside_walls(player_target.global_position, raw_slot)
+		# Des-solapar slots entre aliados (>= 1.85m) para que nunca converjan al mismo rincón ni choquen rigs
+		for prev_s: Vector3 in claimed_slots:
+			var d_s: Vector3 = slot_pos - prev_s
+			d_s.y = 0.0
+			if d_s.length() < 1.85:
+				var push_s: Vector3 = d_s.normalized() if d_s.length_squared() > 0.001 else p_right
+				slot_pos = _clamp_slot_inside_walls(player_target.global_position, slot_pos + push_s * (1.85 - d_s.length() + 0.15))
+		claimed_slots.append(slot_pos)
 
 		# Algunos enemigos en el anillo exterior intimidan periódicamente
 		if role == CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE and (i % 3 == 2) and enemy.global_position.distance_to(slot_pos) < 1.2:
