@@ -219,6 +219,16 @@ var _door_push_target_weight: float = 0.0
 var _door_push_weight: float = 0.0
 var _door_push_side: float = 1.0 # -1 = brazo izq, +1 = brazo der
 var _door_push_effort: float = 0.0
+## Apoyo orgánico fuera de combate contra paredes y objetos por proximidad (1 mano más cercana o 2 manos de frente)
+var _env_brace_target_l: float = 0.0
+var _env_brace_target_r: float = 0.0
+var _env_brace_weight_l: float = 0.0
+var _env_brace_weight_r: float = 0.0
+var _env_brace_local_l: Vector3 = Vector3.ZERO
+var _env_brace_local_r: Vector3 = Vector3.ZERO
+var _env_brace_top_l: bool = false
+var _env_brace_top_r: bool = false
+var _env_brace_dir_local: Vector3 = Vector3.ZERO
 ## Interacción física con armas y objetos del entorno (agacharse a recoger, patear del suelo, lanzar con una mano)
 var _env_action_type: StringName = &""
 var _env_action_elapsed: float = 0.0
@@ -499,6 +509,43 @@ func set_door_push_pose(weight: float, arm_side: float, push_effort: float) -> v
 	_door_push_effort = clampf(push_effort, 0.0, 1.0)
 
 
+func set_env_hand_brace(
+	left_w: float,
+	right_w: float,
+	left_local_pos: Vector3,
+	right_local_pos: Vector3,
+	left_is_top: bool,
+	right_is_top: bool,
+	surface_dir_local: Vector3
+) -> void:
+	_env_brace_target_l = clampf(left_w, 0.0, 1.0)
+	_env_brace_target_r = clampf(right_w, 0.0, 1.0)
+	if left_w > 0.02:
+		_env_brace_local_l = left_local_pos
+		_env_brace_top_l = left_is_top
+	if right_w > 0.02:
+		_env_brace_local_r = right_local_pos
+		_env_brace_top_r = right_is_top
+	if left_w > 0.02 or right_w > 0.02:
+		_env_brace_dir_local = surface_dir_local
+
+
+func get_env_brace_weight(is_left: bool) -> float:
+	return _env_brace_weight_l if is_left else _env_brace_weight_r
+
+
+func get_wounded_weight() -> float:
+	return _get_wounded_loco_weight()
+
+
+func has_weapon_equipped() -> bool:
+	return _has_weapon
+
+
+func is_sprinting_active() -> bool:
+	return _is_sprinting
+
+
 func play_env_interaction(action_type: StringName, duration: float = 0.28) -> void:
 	_env_action_type = action_type
 	_env_action_elapsed = 0.0
@@ -522,6 +569,10 @@ func get_hand_grip_target(is_left: bool) -> float:
 		var push_is_left: bool = _door_push_side < 0.0
 		if push_is_left == is_left:
 			return lerpf(0.18, 0.0, _door_push_weight)
+	# Al apoyar la mano contra una pared u objeto fuera de combate: abrir palma plana y orgánica
+	var brace_w: float = _env_brace_weight_l if is_left else _env_brace_weight_r
+	if brace_w > 0.14 and _combat_readiness < 0.44 and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+		return lerpf(0.16, 0.02, brace_w)
 	# Interacción física con armas/objetos (abrir mano al bajar -> cerrar al sujetar; abrir al soltar tiro o apoyar en parkour)
 	if _env_action_type != &"":
 		var eu: float = clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0)
@@ -581,6 +632,9 @@ func get_hand_splay_target(is_left: bool) -> float:
 		var push_is_left: bool = _door_push_side < 0.0
 		if push_is_left == is_left:
 			return _door_push_weight * 0.85
+	var brace_sw: float = _env_brace_weight_l if is_left else _env_brace_weight_r
+	if brace_sw > 0.14 and _combat_readiness < 0.44 and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+		return lerpf(0.16, 0.62, brace_sw)
 	if is_parkour_airborne() or _env_action_type == &"env_obstacle_bump":
 		return 0.78
 	if _active_attack_state == &"npc_chest_shove" and _combat_state in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE]:
@@ -1194,6 +1248,10 @@ func _process(delta: float) -> void:
 		if _standup_recompose_elapsed >= _standup_recompose_duration:
 			_standup_recompose_duration = 0.0
 	_door_push_weight = lerpf(_door_push_weight, _door_push_target_weight, clampf(dt * 11.5, 0.0, 1.0))
+	var brace_rate_l: float = 8.0 if _env_brace_target_l > _env_brace_weight_l else (16.0 if _combat_readiness > 0.40 else 10.5)
+	var brace_rate_r: float = 8.0 if _env_brace_target_r > _env_brace_weight_r else (16.0 if _combat_readiness > 0.40 else 10.5)
+	_env_brace_weight_l = lerpf(_env_brace_weight_l, _env_brace_target_l, 1.0 - exp(-brace_rate_l * dt))
+	_env_brace_weight_r = lerpf(_env_brace_weight_r, _env_brace_target_r, 1.0 - exp(-brace_rate_r * dt))
 	_slip_approach_weight = lerpf(_slip_approach_weight, 1.0 if _slip_approach_active else 0.0, clampf(dt * 14.0, 0.0, 1.0))
 	if _env_action_type != &"":
 		_env_action_elapsed += dt
@@ -1211,6 +1269,8 @@ func _process(delta: float) -> void:
 	if is_upright_grounded() and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING]:
 		_apply_expressive_kinetic_overlay(target_pose, move_ratio)
 		_apply_gta6_environment_motion_overlay(target_pose, move_ratio)
+		if _env_brace_weight_l > 0.015 or _env_brace_weight_r > 0.015:
+			_apply_out_of_combat_surface_brace_overlay(target_pose, move_ratio)
 		if _slip_approach_weight > 0.015:
 			_apply_slip_approach_overlay(target_pose)
 		if _combat_state != CombatEnums.CombatState.GUARDING and _standup_recompose_duration > 0.01 and _standup_recompose_elapsed < _standup_recompose_duration:
@@ -1391,10 +1451,11 @@ func _apply_gta6_environment_motion_overlay(p: Dictionary, move_ratio: float) ->
 			p["knee_l"] = (p["knee_l"] as Vector3) + Vector3(-18.0 * dn_w, 0.0, 0.0)
 			p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-18.0 * dn_w, 0.0, 0.0)
 
-	# 4. CONCIENCIA DE PAREDES Y PASILLOS ESTRECHOS (evita clipping de brazos y apoya mano al rozar muro)
+	# 4. CONCIENCIA DE PAREDES Y PASILLOS ESTRECHOS (evita clipping de brazos cuando no está apoyado fuera de combate)
 	var wall_diff: float = _env_wall_r - _env_wall_l # +1 pared derecha, -1 pared izquierda
 	var wall_side_max: float = maxf(_env_wall_l, _env_wall_r)
-	if wall_side_max > 0.14 and _door_push_weight < 0.25:
+	var brace_any: float = maxf(_env_brace_weight_l, _env_brace_weight_r)
+	if wall_side_max > 0.14 and _door_push_weight < 0.25 and brace_any < 0.22:
 		# Inclina ligeramente el torso separándose de la pared y mete el codo del lado del muro
 		p["waist"] = (p["waist"] as Vector3) + Vector3(0.0, -wall_diff * 5.0, wall_diff * 5.5)
 		p["chest"] = (p["chest"] as Vector3) + Vector3(0.0, -wall_diff * 6.5, wall_diff * 4.5)
@@ -1402,19 +1463,10 @@ func _apply_gta6_environment_motion_overlay(p: Dictionary, move_ratio: float) ->
 			var wl: float = _env_wall_l
 			p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3(wl * 14.0, -wl * 10.0, wl * 11.0)
 			p["elbow_l"] = (p["elbow_l"] as Vector3) + Vector3(wl * 26.0, 0.0, 0.0)
-			# Al caminar muy pegado a una pared izquierda fuera de combate, levanta ligeramente la mano como apoyo/roce
-			if wl > 0.56 and _combat_readiness < 0.45 and w_loco < 0.45:
-				var brush: float = (wl - 0.56) / 0.44
-				p["shoulder_l"] = (p["shoulder_l"] as Vector3).lerp(Vector3(36.0, 6.0, -14.0), brush * 0.55)
-				p["elbow_l"] = (p["elbow_l"] as Vector3).lerp(Vector3(64.0, 0.0, 0.0), brush * 0.55)
 		if _env_wall_r > 0.20 and not _has_weapon:
 			var wr: float = _env_wall_r
 			p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(wr * 14.0, wr * 10.0, -wr * 11.0)
 			p["elbow_r"] = (p["elbow_r"] as Vector3) + Vector3(wr * 26.0, 0.0, 0.0)
-			if wr > 0.56 and _combat_readiness < 0.45 and w_loco < 0.30:
-				var brush_r: float = (wr - 0.56) / 0.44
-				p["shoulder_r"] = (p["shoulder_r"] as Vector3).lerp(Vector3(36.0, -6.0, 14.0), brush_r * 0.55)
-				p["elbow_r"] = (p["elbow_r"] as Vector3).lerp(Vector3(64.0, 0.0, 0.0), brush_r * 0.55)
 
 	# 5. SHOULDER-DIP FLUIDO AL PASAR JUNTO A OTROS PERSONAJES (fluidez GTA 6 entre NPCs)
 	if _env_crowd_w > 0.12 and _combat_readiness < 0.60 and is_moving:
@@ -2017,6 +2069,105 @@ func _apply_door_push_overlay(p: Dictionary) -> void:
 	p[wr_k] = (p.get(wr_k, Vector3.ZERO) as Vector3).lerp(target_wr, w)
 
 
+## Apoyo físico e inmersivo contra paredes, barandillas, mesas y cajas fuera de combate (1 mano más cercana o 2 manos de frente).
+## Cuando el personaje está herido o agotado, descarga su peso corporal real sobre la pared/objeto con jadeo y cabeza caída.
+func _apply_out_of_combat_surface_brace_overlay(p: Dictionary, move_ratio: float) -> void:
+	if _combat_state == CombatEnums.CombatState.GUARDING or _is_sprinting or _is_stealth_mode or _door_push_weight > 0.35 or _env_action_type != &"":
+		return
+	var out_w: float = smoothstep(0.46, 0.12, _combat_readiness)
+	if out_w <= 0.02:
+		return
+
+	var wl: float = _env_brace_weight_l * out_w
+	var wr: float = _env_brace_weight_r * out_w
+	var w_max: float = maxf(wl, wr)
+	if w_max <= 0.02:
+		return
+
+	var both_w: float = minf(wl, wr)
+	var wound_w: float = _get_wounded_loco_weight()
+	var fatigue_w: float = clampf((0.42 - _stamina_ratio) / 0.42, 0.0, 1.0) * 0.55
+	var strain: float = clampf(maxf(wound_w, fatigue_w), 0.0, 1.0)
+	var stand_w: float = 1.0 - smoothstep(0.08, 0.45, move_ratio)
+	var heave: float = sin(_time * (4.2 + strain * 1.7)) * strain
+
+	if both_w > 0.10:
+		# APOYO A DOS MANOS DE FRENTE (pared, mesa, barandilla o caja):
+		# Sano: apoyo relajado y natural; Herido: se recarga pesadamente vencido hacia adelante intentando recuperar el aliento.
+		var is_low: bool = _env_brace_top_l or _env_brace_top_r
+		var pitch_waist: float = lerpf(-7.5, -23.0, strain) if not is_low else lerpf(-14.0, -31.0, strain)
+		var pitch_chest: float = lerpf(-5.0, -17.0, strain) if not is_low else lerpf(-10.0, -22.0, strain)
+		var pelvis_drop: float = lerpf(-0.012, -0.060, strain) if not is_low else lerpf(-0.024, -0.075, strain)
+		var pelvis_back: float = lerpf(0.014, 0.056, strain)
+		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, pelvis_drop * both_w, pelvis_back * both_w)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(pitch_waist * both_w, 0.0, 0.0)
+		p["chest"] = (p["chest"] as Vector3) + Vector3((pitch_chest + heave * 3.8) * both_w, 0.0, 0.0)
+		p["neck"] = (p["neck"] as Vector3) + Vector3(lerpf(5.0, -10.0, strain) * both_w, 0.0, 0.0)
+		p["head"] = (p["head"] as Vector3) + Vector3((lerpf(3.0, -15.0, strain) - heave * 2.4) * both_w, 0.0, 0.0)
+		p["clavicle_l"] = (p["clavicle_l"] as Vector3) + Vector3(2.0 * both_w, -6.0 * both_w, 4.5 * strain * both_w)
+		p["clavicle_r"] = (p["clavicle_r"] as Vector3) + Vector3(2.0 * both_w, 6.0 * both_w, -4.5 * strain * both_w)
+		if stand_w > 0.05 and strain > 0.08:
+			p["knee_l"] = (p["knee_l"] as Vector3) + Vector3(-11.0 * strain * both_w * stand_w, 0.0, 0.0)
+			p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-11.0 * strain * both_w * stand_w, 0.0, 0.0)
+	else:
+		# APOYO CON LA MANO MÁS CERCANA (izquierda o derecha según posición respecto al muro/objeto):
+		# Sano: toque/apoyo sutil y cómodo; Herido: descarga el peso lateralmente sobre ese hombro y brazo porque le cuesta sostenerse.
+		var is_left: bool = wl >= wr
+		var sgn: float = -1.0 if is_left else 1.0
+		var w1: float = wl if is_left else wr
+		var is_top: bool = _env_brace_top_l if is_left else _env_brace_top_r
+		var lean_dir_x: float = clampf(_env_brace_dir_local.x, -1.0, 1.0)
+		if absf(lean_dir_x) < 0.20:
+			lean_dir_x = sgn * 0.70
+
+		var lat_shift: float = lean_dir_x * lerpf(0.014, 0.056, strain) * w1
+		var drop_y: float = lerpf(-0.006, -0.044, strain) * w1
+		var roll_lean: float = -sgn * lerpf(3.2, 11.5 + (4.0 if is_top else 0.0), strain) * w1
+		var pitch_lean: float = lerpf(-2.0, -10.5 - (5.5 if is_top else 0.0), strain) * w1
+		var yaw_turn: float = -sgn * lerpf(3.5, 9.5, strain) * w1
+
+		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(lat_shift, drop_y, 0.0)
+		p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(0.0, yaw_turn * 0.35, -roll_lean * 0.30)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(pitch_lean * 0.55, yaw_turn * 0.45, roll_lean * 0.58)
+		p["chest"] = (p["chest"] as Vector3) + Vector3((pitch_lean * 0.45 + heave * 2.8 * w1), yaw_turn * 0.55, roll_lean * 0.45)
+		p["neck"] = (p["neck"] as Vector3) + Vector3(lerpf(0.0, -6.5, strain) * w1, -yaw_turn * 0.45, -roll_lean * 0.38)
+		p["head"] = (p["head"] as Vector3) + Vector3((lerpf(0.0, -10.5, strain) - heave * 1.8) * w1, -yaw_turn * 0.55, -roll_lean * 0.42)
+		var clav_k: String = "clavicle_l" if is_left else "clavicle_r"
+		p[clav_k] = (p[clav_k] as Vector3) + Vector3(2.0 * w1, sgn * 7.5 * w1, -sgn * (2.5 + 4.5 * strain) * w1)
+		if stand_w > 0.05 and strain > 0.08:
+			var knee_k: String = "knee_l" if is_left else "knee_r"
+			p[knee_k] = (p[knee_k] as Vector3) + Vector3(-10.0 * strain * w1 * stand_w, 0.0, 0.0)
+
+	# Pre-posicionar los brazos FK hacia el objetivo de contacto (prepara clavícula/hombro de forma orgánica antes del IK exacto)
+	if wl > 0.02:
+		_blend_env_brace_arm_fk(p, true, wl, _env_brace_local_l, _env_brace_top_l, strain)
+	if wr > 0.02:
+		_blend_env_brace_arm_fk(p, false, wr, _env_brace_local_r, _env_brace_top_r, strain)
+
+
+func _blend_env_brace_arm_fk(p: Dictionary, is_left: bool, w: float, local_pt: Vector3, is_top: bool, strain: float) -> void:
+	var sgn: float = -1.0 if is_left else 1.0
+	var sh_k: String = "shoulder_l" if is_left else "shoulder_r"
+	var el_k: String = "elbow_l" if is_left else "elbow_r"
+	var wr_k: String = "wrist_l" if is_left else "wrist_r"
+
+	var sh_ref: Vector3 = Vector3(sgn * 0.18, 1.36 - strain * 0.08, -0.02)
+	var rel: Vector3 = local_pt - sh_ref
+	var fwd_amt: float = clampf(-rel.z / 0.58, -0.25, 1.0)
+	var out_amt: float = clampf((rel.x * sgn) / 0.52, -0.15, 1.0)
+	var dist_3d: float = clampf(rel.length(), 0.22, 0.68)
+
+	var target_sh_x: float = (lerpf(22.0, 62.0, clampf(fwd_amt, 0.0, 1.0)) if not is_top else lerpf(24.0, 48.0, clampf(fwd_amt, 0.0, 1.0))) + strain * 6.0
+	var target_sh_y: float = sgn * lerpf(-4.0, 12.0, clampf(fwd_amt, 0.0, 1.0))
+	var target_sh_z: float = sgn * lerpf(6.0, 38.0, clampf(out_amt, 0.0, 1.0))
+	var target_el_x: float = lerpf(64.0, 24.0, clampf((dist_3d - 0.24) / 0.42, 0.0, 1.0))
+	var target_wr_x: float = -34.0 if is_top else -48.0
+
+	p[sh_k] = (p.get(sh_k, Vector3.ZERO) as Vector3).lerp(Vector3(target_sh_x, target_sh_y, target_sh_z), w)
+	p[el_k] = (p.get(el_k, Vector3.ZERO) as Vector3).lerp(Vector3(target_el_x, 0.0, 0.0), w)
+	p[wr_k] = (p.get(wr_k, Vector3.ZERO) as Vector3).lerp(Vector3(target_wr_x, sgn * 8.0, 0.0), w)
+
+
 ## Mezcla escalonada realista al entrar/salir de combate (piernas -> torso -> brazos).
 ## Si está herido, unifica la transición para que no se mezclen poses rotas al salir de amenaza.
 func _blend_combat_readiness_staggered(relaxed_p: Dictionary, boxing_p: Dictionary, r: float) -> Dictionary:
@@ -2417,6 +2568,11 @@ func _apply_wounded_clutch_pose(p: Dictionary, w: float, move_presence: float, i
 	var gasp: float = sin(_time * (4.1 + cw * 1.8)) * cw
 	var step_heave: float = absf(sin(_step_phase)) * move_presence * cw
 	var clutch_left: bool = _has_weapon
+	# Si está herido apoyando la mano derecha contra una pared u objeto, pasar el sostén del abdomen a la mano izquierda libre
+	if not _has_weapon and _env_brace_weight_r > 0.22 and _env_brace_weight_l < 0.20:
+		clutch_left = true
+	var both_brace: float = minf(_env_brace_weight_l, _env_brace_weight_r)
+	var clutch_arm_w: float = cw * (1.0 - smoothstep(0.10, 0.55, both_brace))
 	var sgn: float = -1.0 if clutch_left else 1.0 # +1 = mano derecha cruza al abdomen, -1 = mano izquierda
 
 	# 1. Centro de gravedad bajo, torso ligeramente encorvado (anatómico, sin enterrar el brazo en el abdomen)
@@ -2436,13 +2592,14 @@ func _apply_wounded_clutch_pose(p: Dictionary, w: float, move_presence: float, i
 	var c_sh: String = "shoulder_l" if clutch_left else "shoulder_r"
 	var c_el: String = "elbow_l" if clutch_left else "elbow_r"
 	var c_wr: String = "wrist_l" if clutch_left else "wrist_r"
-	p[c_clav] = (p[c_clav] as Vector3).lerp(Vector3(2.0, sgn * 6.0, sgn * 4.0), cw)
-	p[c_sh] = (p[c_sh] as Vector3).lerp(Vector3(36.0 + gasp * 2.0, sgn * 20.0, sgn * 15.0), cw)
-	p[c_el] = (p[c_el] as Vector3).lerp(Vector3(88.0 + step_heave * 4.0, 0.0, 0.0), cw)
-	p[c_wr] = (p[c_wr] as Vector3).lerp(Vector3(-8.0, sgn * 12.0, -sgn * 4.0), cw)
+	if clutch_arm_w > 0.02:
+		p[c_clav] = (p[c_clav] as Vector3).lerp(Vector3(2.0, sgn * 6.0, sgn * 4.0), clutch_arm_w)
+		p[c_sh] = (p[c_sh] as Vector3).lerp(Vector3(36.0 + gasp * 2.0, sgn * 20.0, sgn * 15.0), clutch_arm_w)
+		p[c_el] = (p[c_el] as Vector3).lerp(Vector3(88.0 + step_heave * 4.0, 0.0, 0.0), clutch_arm_w)
+		p[c_wr] = (p[c_wr] as Vector3).lerp(Vector3(-8.0, sgn * 12.0, -sgn * 4.0), clutch_arm_w)
 
 	# 3. Brazo libre colgando verticalmente con gravedad delante del muslo (compensa la inclinación del torso)
-	if not clutch_left:
+	if not clutch_left and _env_brace_weight_l < 0.20 and both_brace < 0.20:
 		var free_swing: float = cos(_step_phase) * 11.0 * move_presence
 		p["clavicle_l"] = (p["clavicle_l"] as Vector3).lerp(Vector3(-1.0, 2.0, 3.0), cw)
 		p["shoulder_l"] = (p["shoulder_l"] as Vector3).lerp(Vector3(25.0 - free_swing, -2.0, -10.0 - step_heave * 2.0), cw)

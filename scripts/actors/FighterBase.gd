@@ -52,6 +52,18 @@ var _env_crowd_weight: float = 0.0
 var _env_flinch_weight: float = 0.0
 var _env_flinch_side: float = 0.0
 var _env_floor_normal: Vector3 = Vector3.UP
+## Sensor de apoyo manual fuera de combate contra paredes y objetos cercanos (1 mano más cercana o 2 manos de frente)
+var _env_brace_sense_accum: float = 0.0
+var _env_brace_pref_side: int = 0 # -1 izq, +1 der (histéresis para evitar parpadeo en esquinas)
+var _env_brace_w_l: float = 0.0
+var _env_brace_w_r: float = 0.0
+var _env_brace_world_l: Vector3 = Vector3.ZERO
+var _env_brace_world_r: Vector3 = Vector3.ZERO
+var _env_brace_norm_l: Vector3 = Vector3.BACK
+var _env_brace_norm_r: Vector3 = Vector3.BACK
+var _env_brace_top_l: bool = false
+var _env_brace_top_r: bool = false
+var _env_brace_dir_local: Vector3 = Vector3.ZERO
 var _foot_step_l_y: float = 0.0
 var _foot_step_r_y: float = 0.0
 var _on_stair_steps: bool = false
@@ -543,6 +555,287 @@ func _update_environment_motion_sensors(world_velocity: Vector3, dt: float) -> v
 	stickman_animator.set_foot_step_ik(_foot_step_l_y, _foot_step_r_y, _on_stair_steps)
 	if humanoid_driver != null:
 		humanoid_driver.set_stair_step_heights(_foot_step_l_y, _foot_step_r_y, _on_stair_steps)
+
+	_update_out_of_combat_surface_brace(world_velocity, dt)
+
+
+## Detecta paredes, barandillas, mesas, cajas y objetos cercanos cuando el personaje está FUERA DE COMBATE
+## (puños bajos, sin amenaza): apoya automáticamente la mano más cercana o ambas manos si está posicionado de frente.
+func _update_out_of_combat_surface_brace(world_velocity: Vector3, dt: float) -> void:
+	if stickman_animator == null or visual_root == null:
+		return
+
+	var allow_brace: bool = false
+	if combat_component != null and combat_component.is_alive() and is_on_floor():
+		if not is_stealthing and stickman_animator.is_upright_grounded():
+			if stickman_animator.get_combat_readiness() < 0.44 and stickman_animator.get_door_push_weight() < 0.25:
+				if not stickman_animator.is_sprinting_active():
+					if combat_component.current_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+						allow_brace = true
+
+	var ref_xform: Transform3D = visual_root.global_transform
+	var ref_inv: Transform3D = ref_xform.affine_inverse()
+
+	if not allow_brace:
+		_env_brace_w_l = 0.0
+		_env_brace_w_r = 0.0
+		_env_brace_dir_local = Vector3.ZERO
+		stickman_animator.set_env_hand_brace(0.0, 0.0, Vector3.ZERO, Vector3.ZERO, false, false, Vector3.ZERO)
+		if humanoid_driver != null:
+			humanoid_driver.set_env_hand_ik_targets(0.0, _env_brace_world_l, _env_brace_norm_l, 0.0, _env_brace_world_r, _env_brace_norm_r)
+		return
+
+	_env_brace_sense_accum += dt
+	var brace_interval: float = 0.055 if actor_group == &"player" else 0.12
+	if _env_brace_sense_accum >= brace_interval:
+		_env_brace_sense_accum = 0.0
+		var world3d: World3D = get_world_3d()
+		var dss: PhysicsDirectSpaceState3D = world3d.direct_space_state if world3d != null else null
+		if dss == null:
+			return
+
+		var ref_basis: Basis = ref_xform.basis.orthonormalized()
+		var right_w: Vector3 = ref_basis.x
+		right_w.y = 0.0
+		right_w = right_w.normalized() if right_w.length_squared() > 0.001 else Vector3.RIGHT
+		var fwd_w: Vector3 = -ref_basis.z
+		fwd_w.y = 0.0
+		fwd_w = fwd_w.normalized() if fwd_w.length_squared() > 0.001 else Vector3.FORWARD
+
+		var speed_h: float = Vector2(world_velocity.x, world_velocity.z).length()
+		var wounded_w: float = stickman_animator.get_wounded_weight()
+		var has_weapon_r: bool = stickman_animator.has_weapon_equipped()
+		var max_reach: float = lerpf(0.84, 0.96, wounded_w)
+
+		var next_w_l: float = 0.0
+		var next_w_r: float = 0.0
+		var next_pos_l: Vector3 = _env_brace_world_l
+		var next_pos_r: Vector3 = _env_brace_world_r
+		var next_norm_l: Vector3 = _env_brace_norm_l
+		var next_norm_r: Vector3 = _env_brace_norm_r
+		var next_top_l: bool = false
+		var next_top_r: bool = false
+		var next_dir_local: Vector3 = Vector3.ZERO
+
+		# 1. Probar apoyo a DOS MANOS de frente (pared, barandilla, mesa o caja directamente delante de ambos hombros)
+		var orig_fl: Vector3 = global_position - right_w * 0.21
+		var orig_fr: Vector3 = global_position + right_w * 0.21
+		var hit_fl: Dictionary = _probe_hand_surface(dss, orig_fl, fwd_w, max_reach, wounded_w)
+		var hit_fr: Dictionary = _probe_hand_surface(dss, orig_fr, fwd_w, max_reach, wounded_w)
+		var two_hand_speed_limit: float = lerpf(1.45, 2.05, wounded_w)
+		var used_two_hands: bool = false
+
+		if not has_weapon_r and speed_h < two_hand_speed_limit and bool(hit_fl.get("hit", false)) and bool(hit_fr.get("hit", false)):
+			var dfl: float = float(hit_fl["dist"])
+			var dfr: float = float(hit_fr["dist"])
+			var nfl: Vector3 = hit_fl["normal"] as Vector3
+			var nfr: Vector3 = hit_fr["normal"] as Vector3
+			var top_fl: bool = bool(hit_fl["is_top"])
+			var top_fr: bool = bool(hit_fr["is_top"])
+			var facing_surf: bool = (top_fl and top_fr) or (nfl.dot(fwd_w) < -0.40 and nfr.dot(fwd_w) < -0.40)
+			if absf(dfl - dfr) < 0.28 and facing_surf:
+				used_two_hands = true
+				var move_fade: float = clampf((two_hand_speed_limit - speed_h) / 0.85, 0.35, 1.0)
+				next_w_l = smoothstep(max_reach, 0.42, dfl) * move_fade
+				next_w_r = smoothstep(max_reach, 0.42, dfr) * move_fade
+				next_pos_l = hit_fl["pos"] as Vector3
+				next_pos_r = hit_fr["pos"] as Vector3
+				if not top_fl and not top_fr:
+					next_pos_r.y += 0.025 # Asimetría orgánica sutil para evitar pose robótica en espejo
+				next_norm_l = nfl
+				next_norm_r = nfr
+				next_top_l = top_fl
+				next_top_r = top_fr
+				next_dir_local = Vector3(0.0, 0.0, -1.0)
+				_env_brace_pref_side = 0
+
+		# 2. Si no está de frente a dos manos: detectar el objeto/pared MÁS CERCANO y apoyar con la mano correspondiente
+		if not used_two_hands:
+			var orig_l: Vector3 = global_position - right_w * 0.14
+			var orig_r: Vector3 = global_position + right_w * 0.14
+			var best_l: Dictionary = {}
+			var best_r: Dictionary = {}
+
+			var left_dirs: Array[Vector3] = [
+				-right_w,
+				(fwd_w * 0.62 - right_w * 0.78).normalized(),
+			]
+			if speed_h < 0.95:
+				left_dirs.append((-right_w * 0.92 - fwd_w * 0.38).normalized())
+			for ld: Vector3 in left_dirs:
+				var h: Dictionary = _probe_hand_surface(dss, orig_l, ld, max_reach, wounded_w)
+				if bool(h.get("hit", false)):
+					if best_l.is_empty() or float(h["dist"]) < float(best_l["dist"]):
+						best_l = h
+			if bool(hit_fl.get("hit", false)):
+				if best_l.is_empty() or float(hit_fl["dist"]) < float(best_l["dist"]):
+					best_l = hit_fl
+
+			if not has_weapon_r:
+				var right_dirs: Array[Vector3] = [
+					right_w,
+					(fwd_w * 0.62 + right_w * 0.78).normalized(),
+				]
+				if speed_h < 0.95:
+					right_dirs.append((right_w * 0.92 - fwd_w * 0.38).normalized())
+				for rd: Vector3 in right_dirs:
+					var h: Dictionary = _probe_hand_surface(dss, orig_r, rd, max_reach, wounded_w)
+					if bool(h.get("hit", false)):
+						if best_r.is_empty() or float(h["dist"]) < float(best_r["dist"]):
+							best_r = h
+				if bool(hit_fr.get("hit", false)):
+					if best_r.is_empty() or float(hit_fr["dist"]) < float(best_r["dist"]):
+						best_r = hit_fr
+
+			var has_l: bool = not best_l.is_empty()
+			var has_r: bool = not best_r.is_empty()
+			var choose_left: bool = false
+			var choose_right: bool = false
+			if has_l and has_r:
+				var dl: float = float(best_l["dist"])
+				var dr: float = float(best_r["dist"])
+				if _env_brace_pref_side < 0:
+					dl -= 0.09
+				elif _env_brace_pref_side > 0:
+					dr -= 0.09
+				if dl <= dr:
+					choose_left = true
+				else:
+					choose_right = true
+			elif has_l:
+				choose_left = true
+			elif has_r:
+				choose_right = true
+
+			var walk_atten: float = lerpf(1.0, 0.58 if wounded_w < 0.20 else 0.86, smoothstep(1.8, 3.6, speed_h))
+			if choose_left:
+				_env_brace_pref_side = -1
+				var p_l: Vector3 = best_l["pos"] as Vector3
+				var n_l: Vector3 = best_l["normal"] as Vector3
+				var is_t_l: bool = bool(best_l["is_top"])
+				if not is_t_l and speed_h > 0.35:
+					var vel_h: Vector3 = Vector3(world_velocity.x, 0.0, world_velocity.z)
+					var tang: Vector3 = vel_h - n_l * vel_h.dot(n_l)
+					if tang.length_squared() > 0.02:
+						p_l += tang.normalized() * clampf(speed_h * 0.06, 0.04, 0.14)
+				next_w_l = smoothstep(max_reach, 0.38, float(best_l["dist"])) * walk_atten
+				next_pos_l = p_l
+				next_norm_l = n_l
+				next_top_l = is_t_l
+				var to_s_l: Vector3 = ref_basis.inverse() * (p_l - global_position)
+				to_s_l.y = 0.0
+				next_dir_local = to_s_l.normalized() if to_s_l.length_squared() > 0.001 else Vector3(-1.0, 0.0, 0.0)
+			elif choose_right:
+				_env_brace_pref_side = 1
+				var p_r: Vector3 = best_r["pos"] as Vector3
+				var n_r: Vector3 = best_r["normal"] as Vector3
+				var is_t_r: bool = bool(best_r["is_top"])
+				if not is_t_r and speed_h > 0.35:
+					var vel_h_r: Vector3 = Vector3(world_velocity.x, 0.0, world_velocity.z)
+					var tang_r: Vector3 = vel_h_r - n_r * vel_h_r.dot(n_r)
+					if tang_r.length_squared() > 0.02:
+						p_r += tang_r.normalized() * clampf(speed_h * 0.06, 0.04, 0.14)
+				next_w_r = smoothstep(max_reach, 0.38, float(best_r["dist"])) * walk_atten
+				next_pos_r = p_r
+				next_norm_r = n_r
+				next_top_r = is_t_r
+				var to_s_r: Vector3 = ref_basis.inverse() * (p_r - global_position)
+				to_s_r.y = 0.0
+				next_dir_local = to_s_r.normalized() if to_s_r.length_squared() > 0.001 else Vector3(1.0, 0.0, 0.0)
+			else:
+				_env_brace_pref_side = 0
+
+		_env_brace_w_l = next_w_l
+		_env_brace_w_r = next_w_r
+		_env_brace_world_l = next_pos_l
+		_env_brace_world_r = next_pos_r
+		_env_brace_norm_l = next_norm_l
+		_env_brace_norm_r = next_norm_r
+		_env_brace_top_l = next_top_l
+		_env_brace_top_r = next_top_r
+		_env_brace_dir_local = next_dir_local
+
+	var local_l: Vector3 = ref_inv * _env_brace_world_l if _env_brace_w_l > 0.01 else Vector3.ZERO
+	var local_r: Vector3 = ref_inv * _env_brace_world_r if _env_brace_w_r > 0.01 else Vector3.ZERO
+	stickman_animator.set_env_hand_brace(
+		_env_brace_w_l,
+		_env_brace_w_r,
+		local_l,
+		local_r,
+		_env_brace_top_l,
+		_env_brace_top_r,
+		_env_brace_dir_local
+	)
+	if humanoid_driver != null:
+		humanoid_driver.set_env_hand_ik_targets(
+			_env_brace_w_l,
+			_env_brace_world_l,
+			_env_brace_norm_l,
+			_env_brace_w_r,
+			_env_brace_world_r,
+			_env_brace_norm_r
+		)
+
+
+## Sondea una dirección para encontrar una pared vertical (altura de pecho) o un objeto bajo tipo mesa/caja/barandilla (altura de cintura + superficie superior).
+func _probe_hand_surface(
+	dss: PhysicsDirectSpaceState3D,
+	base_origin_w: Vector3,
+	dir_w: Vector3,
+	max_dist: float,
+	wounded_w: float
+) -> Dictionary:
+	var chest_y: float = lerpf(1.20, 1.06, wounded_w)
+	var chest_orig: Vector3 = Vector3(base_origin_w.x, global_position.y + chest_y, base_origin_w.z)
+	var q_chest: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(chest_orig, chest_orig + dir_w * max_dist, 9)
+	q_chest.exclude = [get_rid()]
+	var h_chest: Dictionary = dss.intersect_ray(q_chest)
+	if not h_chest.is_empty():
+		var col_c: Variant = h_chest.get("collider", null)
+		var valid_col: bool = true
+		if col_c is RigidBody3D and (col_c as RigidBody3D).mass < 8.0:
+			valid_col = false
+		if valid_col:
+			var n_c: Vector3 = (h_chest["normal"] as Vector3).normalized()
+			if absf(n_c.y) < 0.55:
+				var p_c: Vector3 = h_chest["position"] as Vector3
+				var horiz_d: float = Vector2(p_c.x - global_position.x, p_c.z - global_position.z).length()
+				p_c.y = global_position.y + chest_y
+				return {"hit": true, "pos": p_c, "normal": n_c, "dist": horiz_d, "is_top": false}
+
+	# Si no hay muro a altura de pecho, sondear objetos bajos (mesas, cajas, barandillas, barriles) a altura de cintura
+	var waist_y: float = 0.84
+	var waist_orig: Vector3 = Vector3(base_origin_w.x, global_position.y + waist_y, base_origin_w.z)
+	var q_waist: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(waist_orig, waist_orig + dir_w * max_dist, 9)
+	q_waist.exclude = [get_rid()]
+	var h_waist: Dictionary = dss.intersect_ray(q_waist)
+	if not h_waist.is_empty():
+		var col_w: Variant = h_waist.get("collider", null)
+		if col_w is RigidBody3D and (col_w as RigidBody3D).mass < 8.0:
+			return {"hit": false}
+		var n_w: Vector3 = (h_waist["normal"] as Vector3).normalized()
+		if absf(n_w.y) < 0.65:
+			var p_w: Vector3 = h_waist["position"] as Vector3
+			var horiz_dw: float = Vector2(p_w.x - global_position.x, p_w.z - global_position.z).length()
+			# Sondear hacia abajo justo dentro del borde para apoyar la palma SOBRE la superficie superior del objeto
+			var top_xz: Vector3 = p_w - Vector3(n_w.x, 0.0, n_w.z).normalized() * 0.09
+			var q_top: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+				Vector3(top_xz.x, global_position.y + 1.28, top_xz.z),
+				Vector3(top_xz.x, global_position.y + 0.66, top_xz.z),
+				9
+			)
+			q_top.exclude = [get_rid()]
+			var h_top: Dictionary = dss.intersect_ray(q_top)
+			if not h_top.is_empty():
+				var n_t: Vector3 = (h_top["normal"] as Vector3).normalized()
+				var p_t: Vector3 = h_top["position"] as Vector3
+				var rel_ty: float = p_t.y - global_position.y
+				if n_t.y > 0.72 and rel_ty >= 0.70 and rel_ty <= 1.15:
+					return {"hit": true, "pos": p_t, "normal": n_t, "dist": horiz_dw, "is_top": true}
+			p_w.y = global_position.y + clampf(waist_y + 0.08, 0.80, 1.05)
+			return {"hit": true, "pos": p_w, "normal": n_w, "dist": horiz_dw, "is_top": false}
+
+	return {"hit": false}
 
 
 ## Mantiene separación física realista entre cuerpos de luchadores vivos (de pie o en la lona)

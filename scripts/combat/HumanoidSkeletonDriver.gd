@@ -103,6 +103,32 @@ var _foot_ik_smooth_r: Vector3 = Vector3.ZERO
 var _foot_ik_init_l: bool = false
 var _foot_ik_init_r: bool = false
 
+## Solver de contacto exacto manos-superficie (IK analítico de 2 huesos hombro->codo->muñeca + palma plana contra pared/objeto)
+var _arm_bone_l: int = -1
+var _forearm_bone_l: int = -1
+var _hand_bone_l: int = -1
+var _arm_bone_r: int = -1
+var _forearm_bone_r: int = -1
+var _hand_bone_r: int = -1
+var _hand_palm_to_bone_l: Basis = Basis.IDENTITY
+var _hand_palm_to_bone_r: Basis = Basis.IDENTITY
+var _hand_palm_ready_l: bool = false
+var _hand_palm_ready_r: bool = false
+var _env_hand_target_w_l: float = 0.0
+var _env_hand_target_w_r: float = 0.0
+var _env_hand_smooth_w_l: float = 0.0
+var _env_hand_smooth_w_r: float = 0.0
+var _env_hand_world_pos_l: Vector3 = Vector3.ZERO
+var _env_hand_world_pos_r: Vector3 = Vector3.ZERO
+var _env_hand_smooth_pos_l: Vector3 = Vector3.ZERO
+var _env_hand_smooth_pos_r: Vector3 = Vector3.ZERO
+var _env_hand_world_norm_l: Vector3 = Vector3.BACK
+var _env_hand_world_norm_r: Vector3 = Vector3.BACK
+var _env_hand_smooth_norm_l: Vector3 = Vector3.BACK
+var _env_hand_smooth_norm_r: Vector3 = Vector3.BACK
+var _env_hand_pos_init_l: bool = false
+var _env_hand_pos_init_r: bool = false
+
 ## Huesos de dedos y puntas de pie con ejes anatómicos exactos calculados desde el rest-pose del modelo 3D
 var _finger_entries_l: Array[Dictionary] = []
 var _finger_entries_r: Array[Dictionary] = []
@@ -720,8 +746,9 @@ func _process(delta: float) -> void:
 	if not _is_low_perf or _is_player_owner:
 		_update_finger_fists(dt, applied_delta_char)
 
-	# 4. Solver de contacto exacto pies-suelo: mantiene el pie de apoyo plantado al milímetro en el asfalto
+	# 4. Solver de contacto exacto pies-suelo y manos-superficie (paredes/mesas/objetos fuera de combate)
 	_apply_exact_foot_grounding(dt, base_hips_pose_pos)
+	_apply_exact_hand_surface_ik(dt)
 	_update_contact_shadow()
 	if _wound_overlay_attached:
 		_update_wound_overlay_uniforms()
@@ -748,6 +775,26 @@ func set_stair_step_heights(left_dy: float, right_dy: float, on_steps: bool) -> 
 	_stair_step_l_y = clampf(left_dy, -0.34, 0.36)
 	_stair_step_r_y = clampf(right_dy, -0.34, 0.36)
 	_on_stair_steps = on_steps
+
+
+func set_env_hand_ik_targets(
+	left_w: float,
+	left_world_pos: Vector3,
+	left_world_normal: Vector3,
+	right_w: float,
+	right_world_pos: Vector3,
+	right_world_normal: Vector3
+) -> void:
+	_env_hand_target_w_l = clampf(left_w, 0.0, 1.0)
+	_env_hand_target_w_r = clampf(right_w, 0.0, 1.0)
+	if left_w > 0.02:
+		_env_hand_world_pos_l = left_world_pos
+		if left_world_normal.length_squared() > 0.01:
+			_env_hand_world_norm_l = left_world_normal.normalized()
+	if right_w > 0.02:
+		_env_hand_world_pos_r = right_world_pos
+		if right_world_normal.length_squared() > 0.01:
+			_env_hand_world_norm_r = right_world_normal.normalized()
 
 
 func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void:
@@ -1060,6 +1107,191 @@ func _solve_two_bone_leg_ik(
 	skeleton.set_bone_pose_rotation(foot_idx, local_foot_b.get_rotation_quaternion().normalized())
 
 
+## IK analítico de 2 huesos para apoyar una o ambas manos directamente sobre paredes, barandillas, mesas y cajas fuera de combate.
+func _apply_exact_hand_surface_ik(dt: float) -> void:
+	if skeleton == null or _stickman == null or _visual_root == null:
+		return
+	var combat_r: float = _stickman.get_combat_readiness()
+	var allow_ik: bool = (
+		_stickman.is_upright_grounded()
+		and not _stickman.is_strike_active()
+		and not _stickman.is_sprinting_active()
+		and combat_r < 0.45
+		and _stickman.get_door_push_weight() < 0.28
+	)
+	var out_gate: float = smoothstep(0.45, 0.12, combat_r) if allow_ik else 0.0
+	var des_l: float = _env_hand_target_w_l * out_gate
+	var des_r: float = _env_hand_target_w_r * out_gate
+	if weapon_visual != null and weapon_visual.visible:
+		des_r = 0.0
+
+	var rate_l: float = 8.5 if des_l > _env_hand_smooth_w_l else (18.0 if combat_r >= 0.40 else 11.5)
+	var rate_r: float = 8.5 if des_r > _env_hand_smooth_w_r else (18.0 if combat_r >= 0.40 else 11.5)
+	_env_hand_smooth_w_l = lerpf(_env_hand_smooth_w_l, des_l, 1.0 - exp(-rate_l * dt))
+	_env_hand_smooth_w_r = lerpf(_env_hand_smooth_w_r, des_r, 1.0 - exp(-rate_r * dt))
+
+	if _env_hand_smooth_w_l <= 0.015:
+		_env_hand_pos_init_l = false
+	else:
+		var p_alpha_l: float = 1.0 - exp(-16.0 * dt)
+		if not _env_hand_pos_init_l:
+			_env_hand_smooth_pos_l = _env_hand_world_pos_l
+			_env_hand_smooth_norm_l = _env_hand_world_norm_l
+			_env_hand_pos_init_l = true
+		else:
+			_env_hand_smooth_pos_l = _env_hand_smooth_pos_l.lerp(_env_hand_world_pos_l, p_alpha_l)
+			_env_hand_smooth_norm_l = _env_hand_smooth_norm_l.lerp(_env_hand_world_norm_l, p_alpha_l).normalized()
+
+	if _env_hand_smooth_w_r <= 0.015:
+		_env_hand_pos_init_r = false
+	else:
+		var p_alpha_r: float = 1.0 - exp(-16.0 * dt)
+		if not _env_hand_pos_init_r:
+			_env_hand_smooth_pos_r = _env_hand_world_pos_r
+			_env_hand_smooth_norm_r = _env_hand_world_norm_r
+			_env_hand_pos_init_r = true
+		else:
+			_env_hand_smooth_pos_r = _env_hand_smooth_pos_r.lerp(_env_hand_world_pos_r, p_alpha_r)
+			_env_hand_smooth_norm_r = _env_hand_smooth_norm_r.lerp(_env_hand_world_norm_r, p_alpha_r).normalized()
+
+	if _env_hand_smooth_w_l <= 0.015 and _env_hand_smooth_w_r <= 0.015:
+		return
+
+	var vis_inv: Transform3D = _visual_root.global_transform.affine_inverse()
+	var vis_basis_inv: Basis = _visual_root.global_transform.basis.orthonormalized().inverse()
+
+	if _env_hand_smooth_w_l > 0.015 and _arm_bone_l >= 0 and _forearm_bone_l >= 0 and _hand_bone_l >= 0:
+		var pos_l_char: Vector3 = vis_inv * _env_hand_smooth_pos_l
+		var norm_l_char: Vector3 = (vis_basis_inv * _env_hand_smooth_norm_l).normalized()
+		_solve_two_bone_arm_ik(true, _arm_bone_l, _forearm_bone_l, _hand_bone_l, pos_l_char, norm_l_char, _env_hand_smooth_w_l)
+
+	if _env_hand_smooth_w_r > 0.015 and _arm_bone_r >= 0 and _forearm_bone_r >= 0 and _hand_bone_r >= 0:
+		var pos_r_char: Vector3 = vis_inv * _env_hand_smooth_pos_r
+		var norm_r_char: Vector3 = (vis_basis_inv * _env_hand_smooth_norm_r).normalized()
+		_solve_two_bone_arm_ik(false, _arm_bone_r, _forearm_bone_r, _hand_bone_r, pos_r_char, norm_r_char, _env_hand_smooth_w_r)
+
+
+func _solve_two_bone_arm_ik(
+	is_left: bool,
+	arm_idx: int,
+	forearm_idx: int,
+	hand_idx: int,
+	hit_pos_char: Vector3,
+	hit_normal_char: Vector3,
+	ik_weight: float
+) -> void:
+	var s_g: Transform3D = skeleton.get_bone_global_pose(arm_idx)
+	var e_g: Transform3D = skeleton.get_bone_global_pose(forearm_idx)
+	var w_g: Transform3D = skeleton.get_bone_global_pose(hand_idx)
+
+	var s_pos: Vector3 = _skel_to_visual_xform * s_g.origin
+	var e_pos: Vector3 = _skel_to_visual_xform * e_g.origin
+	var w_pos: Vector3 = _skel_to_visual_xform * w_g.origin
+
+	var v_se: Vector3 = e_pos - s_pos
+	var v_ew: Vector3 = w_pos - e_pos
+	var l1: float = v_se.length()
+	var l2: float = v_ew.length()
+	if l1 < 0.05 or l2 < 0.05:
+		return
+
+	var sgn: float = -1.0 if is_left else 1.0
+	var n_surf: Vector3 = hit_normal_char.normalized() if hit_normal_char.length_squared() > 0.01 else Vector3.BACK
+	var p_des: Vector3 = -n_surf # La palma apunta hacia adentro de la pared / superficie
+
+	# Dirección natural de los dedos: hacia arriba en paredes verticales, hacia adelante sobre mesas/barandillas
+	var f_raw: Vector3
+	if n_surf.y >= 0.55:
+		f_raw = Vector3(sgn * 0.22, 0.0, -0.96).normalized()
+	else:
+		f_raw = Vector3(0.0, 0.94, -0.22).normalized()
+	var f_proj: Vector3 = f_raw - p_des * f_raw.dot(p_des)
+	var f_des: Vector3 = f_proj.normalized() if f_proj.length_squared() > 0.001 else Vector3.UP
+
+	# Ubicar la muñeca de modo que el centro real de la palma quede apoyado al ras de la superficie (sin atravesarla)
+	var target_wrist: Vector3 = hit_pos_char + n_surf * 0.036 - f_des * 0.058
+	var to_t: Vector3 = target_wrist - s_pos
+	var raw_d: float = to_t.length()
+	if raw_d < 0.02:
+		return
+	# Guardia anatómica: si el jugador gira bruscamente dando la espalda o cruzando demasiado el pecho, liberar IK suavemente
+	var back_guard: float = clampf((0.28 - hit_pos_char.z) / 0.24, 0.0, 1.0)
+	var dist_guard: float = clampf(((l1 + l2) * 1.42 - raw_d) / 0.35, 0.0, 1.0)
+	var side_guard: float = clampf((0.20 - hit_pos_char.x * (-sgn)) / 0.20, 0.0, 1.0)
+	var ik_w: float = clampf(ik_weight * back_guard * dist_guard * side_guard, 0.0, 1.0)
+	if ik_w <= 0.01:
+		return
+	var min_d: float = maxf(0.16, absf(l1 - l2) + 0.07)
+	var max_d: float = (l1 + l2) * 0.962
+	var d: float = clampf(raw_d, min_d, max_d)
+	var u_st: Vector3 = to_t / raw_d
+	var clamped_t: Vector3 = s_pos + u_st * d
+
+	# Polo anatómico del codo: siempre cayendo hacia abajo, ligeramente hacia afuera y atrás (jamás codos rotos hacia arriba)
+	var pole_hint: Vector3 = Vector3(sgn * 0.52, -0.82, 0.34).normalized()
+	var pole_perp: Vector3 = pole_hint - u_st * pole_hint.dot(u_st)
+	if pole_perp.length_squared() < 0.01:
+		var alt_pole: Vector3 = Vector3(sgn * 0.85, -0.45, 0.25).normalized()
+		pole_perp = (alt_pole - u_st * alt_pole.dot(u_st)).normalized()
+	else:
+		pole_perp = pole_perp.normalized()
+
+	var along: float = (l1 * l1 + d * d - l2 * l2) / (2.0 * d)
+	var perp: float = sqrt(maxf(0.0, l1 * l1 - along * along))
+	var e_new: Vector3 = s_pos + u_st * along + pole_perp * perp
+
+	var u_se_old: Vector3 = v_se / l1
+	var u_se_new: Vector3 = (e_new - s_pos).normalized()
+	var q_arm_delta: Quaternion = _quat_from_to(u_se_old, u_se_new)
+
+	var u_ew_after_arm: Vector3 = (q_arm_delta * (v_ew / l2)).normalized()
+	var u_ew_new: Vector3 = (clamped_t - e_new).normalized()
+	var q_forearm_delta: Quaternion = _quat_from_to(u_ew_after_arm, u_ew_new)
+
+	var arm_global_char: Basis = (_skel_to_visual_basis_ortho * s_g.basis).orthonormalized()
+	var forearm_global_char: Basis = (_skel_to_visual_basis_ortho * e_g.basis).orthonormalized()
+	var new_arm_char: Basis = (Basis(q_arm_delta) * arm_global_char).orthonormalized()
+	var new_forearm_char: Basis = (Basis(q_forearm_delta * q_arm_delta) * forearm_global_char).orthonormalized()
+
+	var arm_parent_idx: int = skeleton.get_bone_parent(arm_idx)
+	var arm_parent_char: Basis = (_skel_to_visual_basis_ortho * skeleton.get_bone_global_pose(arm_parent_idx).basis).orthonormalized() if arm_parent_idx >= 0 else _hips_parent_global_rest_char
+	var local_arm_b: Basis = (arm_parent_char.inverse() * new_arm_char).orthonormalized()
+	var local_forearm_b: Basis = (new_arm_char.inverse() * new_forearm_char).orthonormalized()
+
+	if ik_w >= 0.99:
+		skeleton.set_bone_pose_rotation(arm_idx, local_arm_b.get_rotation_quaternion().normalized())
+		skeleton.set_bone_pose_rotation(forearm_idx, local_forearm_b.get_rotation_quaternion().normalized())
+	else:
+		var q_arm_fk: Quaternion = skeleton.get_bone_pose_rotation(arm_idx).normalized()
+		var q_arm_ik: Quaternion = local_arm_b.get_rotation_quaternion().normalized()
+		if q_arm_fk.dot(q_arm_ik) < 0.0:
+			q_arm_ik = -q_arm_ik
+		skeleton.set_bone_pose_rotation(arm_idx, q_arm_fk.slerp(q_arm_ik, ik_w).normalized())
+
+		var q_fa_fk: Quaternion = skeleton.get_bone_pose_rotation(forearm_idx).normalized()
+		var q_fa_ik: Quaternion = local_forearm_b.get_rotation_quaternion().normalized()
+		if q_fa_fk.dot(q_fa_ik) < 0.0:
+			q_fa_ik = -q_fa_ik
+		skeleton.set_bone_pose_rotation(forearm_idx, q_fa_fk.slerp(q_fa_ik, ik_w).normalized())
+
+	# Alinear la palma exactamente paralela a la pared o superficie del objeto
+	var palm_ready: bool = _hand_palm_ready_l if is_left else _hand_palm_ready_r
+	if palm_ready:
+		var palm_to_bone: Basis = _hand_palm_to_bone_l if is_left else _hand_palm_to_bone_r
+		var s_des: Vector3 = f_des.cross(p_des).normalized()
+		var des_palm_frame: Basis = Basis(f_des, p_des, s_des).orthonormalized()
+		var target_hand_char: Basis = (des_palm_frame * palm_to_bone).orthonormalized()
+		var actual_forearm_char: Basis = new_forearm_char if ik_w >= 0.99 else (_skel_to_visual_basis_ortho * skeleton.get_bone_global_pose(forearm_idx).basis).orthonormalized()
+		var local_hand_ik_q: Quaternion = (actual_forearm_char.inverse() * target_hand_char).orthonormalized().get_rotation_quaternion().normalized()
+		if ik_w >= 0.99:
+			skeleton.set_bone_pose_rotation(hand_idx, local_hand_ik_q)
+		else:
+			var q_h_fk: Quaternion = skeleton.get_bone_pose_rotation(hand_idx).normalized()
+			if q_h_fk.dot(local_hand_ik_q) < 0.0:
+				local_hand_ik_q = -local_hand_ik_q
+			skeleton.set_bone_pose_rotation(hand_idx, q_h_fk.slerp(local_hand_ik_q, ik_w).normalized())
+
+
 func _quat_from_to(from_dir: Vector3, to_dir: Vector3) -> Quaternion:
 	var a: Vector3 = from_dir.normalized()
 	var b: Vector3 = to_dir.normalized()
@@ -1281,6 +1513,12 @@ func _cache_skeleton_mapping() -> void:
 		_bone_links.append(entry)
 
 	# Calibrar ejes anatómicos exactos de dedos y pulgares de ambas manos desde el rest-pose real del esqueleto
+	_arm_bone_l = _find_bone_by_suffix("LeftArm")
+	_forearm_bone_l = _find_bone_by_suffix("LeftForeArm")
+	_hand_bone_l = _find_bone_by_suffix("LeftHand")
+	_arm_bone_r = _find_bone_by_suffix("RightArm")
+	_forearm_bone_r = _find_bone_by_suffix("RightForeArm")
+	_hand_bone_r = _find_bone_by_suffix("RightHand")
 	_cache_hand_finger_rig(true)
 	_cache_hand_finger_rig(false)
 
@@ -1365,6 +1603,22 @@ func _cache_hand_finger_rig(is_left: bool) -> void:
 		v_palm_char = v_palm_char.normalized()
 	if v_palm_char.y > 0.35:
 		v_palm_char = -v_palm_char
+
+	# Guardar marco ortonormal exacto de la palma respecto al hueso Hand (para apoyar la palma plana contra paredes/mesas)
+	var f_rest: Vector3 = v_mid_char.normalized()
+	var p_rest_raw: Vector3 = v_palm_char - f_rest * v_palm_char.dot(f_rest)
+	if p_rest_raw.length_squared() > 0.001:
+		var p_rest: Vector3 = p_rest_raw.normalized()
+		var s_rest: Vector3 = f_rest.cross(p_rest).normalized()
+		var rest_palm_frame: Basis = Basis(f_rest, p_rest, s_rest).orthonormalized()
+		var hand_rest_b: Basis = _get_bone_rest_basis_in_char(hand_idx)
+		var palm_to_bone: Basis = (rest_palm_frame.inverse() * hand_rest_b).orthonormalized()
+		if is_left:
+			_hand_palm_to_bone_l = palm_to_bone
+			_hand_palm_ready_l = true
+		else:
+			_hand_palm_to_bone_r = palm_to_bone
+			_hand_palm_ready_r = true
 
 	# Calcular la postura exacta de agarre en el hueco de la palma derecha (el tubo sale perpendicular por el lado pulgar/índice)
 	if not is_left:
