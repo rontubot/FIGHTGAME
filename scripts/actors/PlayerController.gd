@@ -1055,7 +1055,9 @@ func _update_camera_shake(delta: float) -> void:
 		camera_3d.rotation.z = lerp_angle(camera_3d.rotation.z, target_roll, clampf(10.5 * delta, 0.0, 1.0))
 
 		if _fov_tween == null or not _fov_tween.is_valid():
-			var target_fov: float = _base_camera_fov - sev * 2.2 - hb * sev * 3.4
+			var planar_spd: float = Vector2(velocity.x, velocity.z).length()
+			var speed_fov_boost: float = smoothstep(3.3, 7.2, planar_spd) * 3.8 + (2.4 if _combat_dash_timer > 0.0 else 0.0) + (2.2 if (env_component != null and env_component.is_vaulting) else 0.0)
+			var target_fov: float = _base_camera_fov + speed_fov_boost - sev * 2.2 - hb * sev * 3.4
 			camera_3d.fov = lerpf(camera_3d.fov, target_fov, clampf(11.0 * delta, 0.0, 1.0))
 
 

@@ -55,6 +55,15 @@ var _blur_chromatic: float = 0.0
 var _blur_vignette: float = 0.0
 var _blur_time: float = 0.0
 var _low_hp_pulse_weight: float = 0.0
+## Desenfoque de movimiento sutil (direccional + radial) sincronizado con velocidad, esquives, dashes, parkour y giros rápidos
+var _motion_blur_vec: Vector2 = Vector2.ZERO
+var _motion_blur_radial: float = 0.0
+var _motion_blur_strength: float = 0.0
+var _motion_burst_dir: Vector2 = Vector2.ZERO
+var _motion_burst_strength: float = 0.0
+var _motion_burst_radial: float = 0.0
+var _prev_cam_fwd: Vector3 = Vector3.FORWARD
+var _prev_cam_ready: bool = false
 
 var _player: PlayerController = null
 var _stage_manager: StageFlowManager = null
@@ -121,6 +130,7 @@ func _ready() -> void:
 			_player.situational_detector.situation_updated.connect(_on_situation_updated)
 
 		if _player.dodge_component != null:
+			_player.dodge_component.dodge_started.connect(_on_player_dodge_started_motion)
 			_player.dodge_component.dodge_failed.connect(_on_dodge_failed)
 			_player.dodge_component.planted_evade_succeeded.connect(_on_planted_evade_succeeded)
 
@@ -130,6 +140,7 @@ func _ready() -> void:
 			_player.env_component.weapon_broken.connect(_on_weapon_broken)
 			_player.env_component.wall_slam_occurred.connect(_on_player_wall_slam_blur)
 			_player.env_component.vault_started.connect(func(_obs: Node) -> void:
+				trigger_motion_blur_burst(Vector2(0.0, -0.55), 0.44, 0.52)
 				_show_feedback("VAULT", Color(0.65, 0.90, 1.0, 1.0), 0.9)
 			)
 			_player.env_component.ledge_throw_executed.connect(func(_a: Node3D, _v: Node3D, _l: Node) -> void:
@@ -202,6 +213,9 @@ func _build_impact_blur_overlay() -> void:
 	_impact_blur_mat.set_shader_parameter(&"vignette_strength", 0.0)
 	_impact_blur_mat.set_shader_parameter(&"injury_severity", 0.0)
 	_impact_blur_mat.set_shader_parameter(&"heartbeat_pulse", 0.0)
+	_impact_blur_mat.set_shader_parameter(&"motion_blur_vec", Vector2.ZERO)
+	_impact_blur_mat.set_shader_parameter(&"motion_blur_radial", 0.0)
+	_impact_blur_mat.set_shader_parameter(&"motion_blur_strength", 0.0)
 
 	_impact_blur_rect = ColorRect.new()
 	_impact_blur_rect.name = "ImpactHitBlurOverlay"
@@ -225,6 +239,28 @@ func trigger_impact_vision_blur(strength: float, chromatic: float = 0.008, vigne
 	_blur_intensity = clampf(maxf(_blur_intensity, strength), 0.0, 1.0)
 	_blur_chromatic = clampf(maxf(_blur_chromatic, chromatic), 0.0, 0.024)
 	_blur_vignette = clampf(maxf(_blur_vignette, vignette), 0.0, 0.95)
+
+
+func trigger_motion_blur_burst(screen_dir: Vector2, strength: float, radial: float = 0.18) -> void:
+	if screen_dir.length_squared() > 0.001:
+		_motion_burst_dir = screen_dir.normalized()
+	_motion_burst_strength = clampf(maxf(_motion_burst_strength, strength), 0.0, 0.85)
+	_motion_burst_radial = clampf(maxf(_motion_burst_radial, radial), 0.0, 0.85)
+
+
+func _on_player_dodge_started_motion(maneuver: CombatEnums.DodgeManeuver, is_perfect_evade: bool, _threat_attacker: Node3D) -> void:
+	var boost: float = 1.18 if is_perfect_evade else 1.0
+	match maneuver:
+		CombatEnums.DodgeManeuver.SLIP_LEFT:
+			trigger_motion_blur_burst(Vector2(-1.0, 0.08), 0.46 * boost, 0.24 * boost)
+		CombatEnums.DodgeManeuver.SLIP_RIGHT:
+			trigger_motion_blur_burst(Vector2(1.0, 0.08), 0.46 * boost, 0.24 * boost)
+		CombatEnums.DodgeManeuver.DUCK:
+			trigger_motion_blur_burst(Vector2(0.0, 1.0), 0.42 * boost, 0.22 * boost)
+		CombatEnums.DodgeManeuver.STEP_BACK:
+			trigger_motion_blur_burst(Vector2(0.0, -0.35), 0.44 * boost, 0.44 * boost)
+		_:
+			trigger_motion_blur_burst(Vector2(0.75, 0.0), 0.36 * boost, 0.24 * boost)
 
 
 func _update_impact_blur_overlay(delta: float) -> void:
@@ -253,7 +289,83 @@ func _update_impact_blur_overlay(delta: float) -> void:
 	var eff_chrom: float = clampf(maxf(_blur_chromatic, _low_hp_pulse_weight * 0.0065 + beat_drive * 0.014), 0.0, 0.032)
 	var eff_vig: float = clampf(maxf(_blur_vignette, _low_hp_pulse_weight * 0.56 + beat_drive * 0.36), 0.0, 0.94)
 
-	var has_active_fx: bool = eff_blur > 0.003 or eff_vig > 0.003 or _low_hp_pulse_weight > 0.003
+	# Desenfoque de movimiento cinematográfico sutil (velocidad real, sprint, esquive, dash, parkour y giros rápidos de cámara)
+	var target_mb_vec: Vector2 = Vector2.ZERO
+	var target_mb_radial: float = 0.0
+	var target_mb_strength: float = 0.0
+	_motion_burst_strength = move_toward(_motion_burst_strength, 0.0, 2.75 * delta)
+	_motion_burst_radial = move_toward(_motion_burst_radial, 0.0, 2.55 * delta)
+
+	if _player != null and is_instance_valid(_player) and _player.combat_component != null and _player.combat_component.is_alive():
+		var cam: Camera3D = _player.camera_3d if _player.camera_3d != null else get_viewport().get_camera_3d()
+		var vel: Vector3 = _player.velocity
+		var planar_spd: float = Vector2(vel.x, vel.z).length()
+		var is_dash: bool = _player.stickman_animator != null and _player.stickman_animator.is_combat_dash_active()
+		var is_vault: bool = _player.env_component != null and _player.env_component.is_vaulting
+		var is_dodge_st: bool = _player.combat_component.current_state == CombatEnums.CombatState.DODGING
+
+		# 1. Velocidad de desplazamiento y sprint -> estela radial sutil en periferia (centro nítido)
+		var spd_w: float = smoothstep(3.15, 7.20, planar_spd)
+		if _player.is_sprinting and planar_spd > 2.6:
+			spd_w = maxf(spd_w, smoothstep(2.6, 5.4, planar_spd) * 0.44)
+		if is_dash:
+			spd_w = maxf(spd_w, 0.62)
+		if is_vault:
+			spd_w = maxf(spd_w, 0.56)
+		target_mb_radial = maxf(spd_w * 0.68, _motion_burst_radial)
+
+		# 2. Proyección direccional de la velocidad del jugador y del giro rápido de cámara al plano de pantalla
+		if cam != null:
+			var cam_b: Basis = cam.global_transform.basis.orthonormalized()
+			var cam_fwd: Vector3 = -cam_b.z
+			var cam_right: Vector3 = cam_b.x
+			var cam_up: Vector3 = cam_b.y
+
+			# Movimiento lateral/vertical rápido del personaje (dash lateral, esquive, carrera cruzada)
+			if planar_spd > 2.8 or is_dash or is_dodge_st or is_vault:
+				var vx_scr: float = cam_right.dot(vel)
+				var vy_scr: float = -cam_up.dot(vel)
+				var screen_vel: Vector2 = Vector2(vx_scr, vy_scr)
+				var vel_scale: float = 0.0014 if (is_dash or is_dodge_st or is_vault) else 0.00055
+				target_mb_vec += screen_vel * vel_scale
+
+			# Giro rápido de cámara (whip pan sutil solo por encima de 1.8 rad/s)
+			if _prev_cam_ready and delta > 0.0005:
+				var cam_d: Vector3 = (cam_fwd - _prev_cam_fwd) / delta
+				var yaw_rate: float = cam_d.dot(cam_right)
+				var pitch_rate: float = -cam_d.dot(cam_up)
+				var ang_v: Vector2 = Vector2(yaw_rate, pitch_rate)
+				var ang_spd: float = ang_v.length()
+				if ang_spd > 1.85:
+					var pan_w: float = smoothstep(1.85, 8.5, ang_spd)
+					target_mb_vec += (ang_v / ang_spd) * (pan_w * 0.0085)
+			_prev_cam_fwd = cam_fwd
+			_prev_cam_ready = true
+		else:
+			_prev_cam_ready = false
+
+		# 3. Ráfaga direccional de esquive / slip / golpe rápido
+		if _motion_burst_strength > 0.01:
+			target_mb_vec += _motion_burst_dir * (_motion_burst_strength * 0.0145)
+
+		if target_mb_vec.length() > 0.018:
+			target_mb_vec = target_mb_vec.normalized() * 0.018
+
+		var dir_strength: float = clampf(target_mb_vec.length() / 0.013, 0.0, 0.82)
+		target_mb_strength = clampf(maxf(maxf(spd_w * 0.52, dir_strength), _motion_burst_strength), 0.0, 0.78)
+	else:
+		_prev_cam_ready = false
+
+	var mb_alpha_dt: float = 1.0 - exp(-(18.0 if target_mb_strength > _motion_blur_strength else 11.5) * delta)
+	_motion_blur_vec = _motion_blur_vec.lerp(target_mb_vec, mb_alpha_dt)
+	_motion_blur_radial = lerpf(_motion_blur_radial, target_mb_radial, mb_alpha_dt)
+	_motion_blur_strength = lerpf(_motion_blur_strength, target_mb_strength, mb_alpha_dt)
+	if target_mb_strength <= 0.001 and _motion_blur_strength < 0.004:
+		_motion_blur_strength = 0.0
+		_motion_blur_radial = 0.0
+		_motion_blur_vec = Vector2.ZERO
+
+	var has_active_fx: bool = eff_blur > 0.003 or eff_vig > 0.003 or _low_hp_pulse_weight > 0.003 or _motion_blur_strength > 0.003
 	if _impact_blur_rect != null:
 		_impact_blur_rect.visible = has_active_fx
 	if not has_active_fx:
@@ -265,6 +377,9 @@ func _update_impact_blur_overlay(delta: float) -> void:
 	_impact_blur_mat.set_shader_parameter(&"injury_severity", _low_hp_pulse_weight)
 	_impact_blur_mat.set_shader_parameter(&"heartbeat_pulse", hb_pulse)
 	_impact_blur_mat.set_shader_parameter(&"time_sec", _blur_time)
+	_impact_blur_mat.set_shader_parameter(&"motion_blur_vec", _motion_blur_vec)
+	_impact_blur_mat.set_shader_parameter(&"motion_blur_radial", _motion_blur_radial)
+	_impact_blur_mat.set_shader_parameter(&"motion_blur_strength", _motion_blur_strength)
 
 
 func _on_player_hit_received_blur(_attacker: Node3D, attack_data: AttackData, hp_dmg: float, _st_dmg: float, was_blocked: bool) -> void:
@@ -740,6 +855,7 @@ func _on_player_critical_recovery_evade(maneuver: CombatEnums.DodgeManeuver, _at
 
 
 func _on_planted_evade_succeeded(maneuver: CombatEnums.DodgeManeuver, _attacker: Node3D) -> void:
+	_on_player_dodge_started_motion(maneuver, true, _attacker)
 	var name_str: String = CombatEnums.dodge_maneuver_to_string(maneuver)
 	_show_feedback("★ ESQUIVE LIMPIO (%s) — ¡CONTRA!" % name_str, Color(0.42, 0.98, 0.68, 1.0), 1.15)
 
@@ -754,7 +870,12 @@ func _on_moveset_changed(new_moveset: MovesetResource) -> void:
 
 
 func _on_player_attack_started(attack_data: AttackData, _target: Node3D) -> void:
-	if attack_data == null or not show_debug_telemetry:
+	if attack_data == null:
+		return
+	var swing_x: float = -0.85 if attack_data.active_socket == &"hand_l" else 0.85
+	var swing_str: float = 0.24 if attack_data.attack_type in [CombatEnums.AttackType.HEAVY, CombatEnums.AttackType.COUNTER] else 0.13
+	trigger_motion_blur_burst(Vector2(swing_x, -0.15), swing_str, 0.12 if swing_str > 0.20 else 0.05)
+	if not show_debug_telemetry:
 		return
 	var color: Color = Color(0.92, 0.95, 1.0, 1.0)
 	if attack_data.attack_type == CombatEnums.AttackType.HEAVY:
