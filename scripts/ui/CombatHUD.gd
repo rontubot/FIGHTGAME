@@ -872,7 +872,7 @@ func _on_moveset_changed(new_moveset: MovesetResource) -> void:
 func _on_player_attack_started(attack_data: AttackData, _target: Node3D) -> void:
 	if attack_data == null:
 		return
-	var swing_x: float = -0.85 if attack_data.active_socket == &"hand_l" else 0.85
+	var swing_x: float = -0.85 if attack_data.hitbox_socket in [&"hand_l", &"foot_l"] else 0.85
 	var swing_str: float = 0.24 if attack_data.attack_type in [CombatEnums.AttackType.HEAVY, CombatEnums.AttackType.COUNTER] else 0.13
 	trigger_motion_blur_burst(Vector2(swing_x, -0.15), swing_str, 0.12 if swing_str > 0.20 else 0.05)
 	if not show_debug_telemetry:
