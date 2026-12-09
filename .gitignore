@@ -14,3 +14,5 @@ Thumbs.db
 *.log
 web/*.import
 builds/
+launcher/TheLastManStanding/
+launcher/launcher_config.json

@@ -1,0 +1,92 @@
+name: Build & Publish Windows Portable Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-portable-release
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.7.2
+  GODOT_TAG: 4.7.2-stable
+
+jobs:
+  build-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Godot binary and export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/godot-cache
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_TAG }}-win64-v1
+
+      - name: Download Godot 4.7.2 and Windows export template
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/godot-cache ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
+          curl -fSL "https://github.com/godotengine/godot/releases/download/${{ env.GODOT_TAG }}/Godot_v${{ env.GODOT_TAG }}_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -o /tmp/godot.zip -d /tmp/godot-cache
+          chmod +x /tmp/godot-cache/Godot_v${{ env.GODOT_TAG }}_linux.x86_64
+          rm -f /tmp/godot.zip
+
+          curl -fSL "https://github.com/godotengine/godot/releases/download/${{ env.GODOT_TAG }}/Godot_v${{ env.GODOT_TAG }}_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -o -j /tmp/templates.tpz "templates/windows_release_x86_64.exe" "templates/version.txt" -d ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
+          rm -f /tmp/templates.tpz
+
+      - name: Import resources and export Windows Desktop build
+        run: |
+          mkdir -p builds
+          GODOT_BIN="/tmp/godot-cache/Godot_v${{ env.GODOT_TAG }}_linux.x86_64"
+          "$GODOT_BIN" --headless --editor --path . --quit || true
+          "$GODOT_BIN" --headless --path . --export-release "Windows Desktop" "builds/TheLastManStanding.exe"
+          ls -lh builds/TheLastManStanding.exe
+
+      - name: Generate version.json and portable ZIP package
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, datetime
+          sha = os.environ.get("COMMIT_SHA", "").strip()
+          msg = os.environ.get("COMMIT_MSG", "").splitlines()[0].strip() if os.environ.get("COMMIT_MSG") else ""
+          data = {
+              "commit": sha,
+              "short_commit": sha[:7],
+              "built_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "message": msg,
+              "exe": "TheLastManStanding.exe"
+          }
+          with open("builds/version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+          EOF
+          cd builds
+          zip -9 -r TheLastManStanding-Windows.zip TheLastManStanding.exe version.json
+          ls -lh TheLastManStanding-Windows.zip version.json
+
+      - name: Publish rolling 'latest' GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          NOTES="Build portable automática de Windows x86_64 para **THE LAST MAN STANDING**.\n\nCOMMIT:${COMMIT_SHA}\nCommit corto: \`${SHORT_SHA}\`\n\nDescarga \`TheLastManStanding_Launcher.exe\` para mantener el juego siempre actualizado con un clic."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest --title "THE LAST MAN STANDING — Latest (${SHORT_SHA})" --notes "$(printf '%b' "${NOTES}")" --target "${COMMIT_SHA}"
+          else
+            gh release create latest --title "THE LAST MAN STANDING — Latest (${SHORT_SHA})" --notes "$(printf '%b' "${NOTES}")" --target "${COMMIT_SHA}"
+          fi
+          gh release upload latest builds/TheLastManStanding-Windows.zip builds/version.json launcher/TheLastManStanding_Launcher.exe --clobber

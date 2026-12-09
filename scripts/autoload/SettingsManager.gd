@@ -38,10 +38,68 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	graphics_quality = QUALITY_PERFORMANCE if OS.has_feature("web") else QUALITY_HIGH
 	_load_settings()
+	_apply_launcher_cli_args()
 	_build_ui()
 	_overlay.visible = false
 	_apply_audio_settings()
 	_apply_scene_video_settings.call_deferred()
+
+
+func _apply_launcher_cli_args() -> void:
+	if OS.has_feature("web"):
+		return
+	var user_args: PackedStringArray = OS.get_cmdline_user_args()
+	if user_args.is_empty():
+		return
+	var quality_changed: bool = false
+	var target_res: Vector2i = Vector2i.ZERO
+	var target_mode: String = ""
+	for raw_arg: String in user_args:
+		var arg: String = raw_arg.strip_edges()
+		if arg.begins_with("--quality="):
+			var q_str: String = arg.substr("--quality=".length()).strip_edges().to_lower()
+			var q_val: int = graphics_quality
+			if q_str == "0" or q_str == "performance" or q_str == "rendimiento" or q_str == "low":
+				q_val = QUALITY_PERFORMANCE
+			elif q_str == "1" or q_str == "balanced" or q_str == "equilibrado" or q_str == "medium":
+				q_val = QUALITY_BALANCED
+			elif q_str == "2" or q_str == "high" or q_str == "alto":
+				q_val = QUALITY_HIGH
+			graphics_quality = clampi(q_val, QUALITY_PERFORMANCE, QUALITY_HIGH)
+			quality_changed = true
+		elif arg.begins_with("--resolution="):
+			var res_parts: PackedStringArray = arg.substr("--resolution=".length()).to_lower().split("x")
+			if res_parts.size() == 2:
+				var rw: int = int(res_parts[0])
+				var rh: int = int(res_parts[1])
+				if rw >= 640 and rh >= 360:
+					target_res = Vector2i(rw, rh)
+		elif arg.begins_with("--window-mode="):
+			target_mode = arg.substr("--window-mode=".length()).strip_edges().to_lower()
+	if quality_changed:
+		_save_settings()
+	if target_mode == "fullscreen":
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	elif target_mode == "borderless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+		var scr_idx: int = DisplayServer.window_get_current_screen()
+		var scr_pos: Vector2i = DisplayServer.screen_get_position(scr_idx)
+		var scr_sz: Vector2i = DisplayServer.screen_get_size(scr_idx)
+		DisplayServer.window_set_size(scr_sz)
+		DisplayServer.window_set_position(scr_pos)
+	elif target_mode == "windowed":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+		if target_res != Vector2i.ZERO:
+			DisplayServer.window_set_size(target_res)
+			var scr_idx2: int = DisplayServer.window_get_current_screen()
+			var scr_pos2: Vector2i = DisplayServer.screen_get_position(scr_idx2)
+			var scr_sz2: Vector2i = DisplayServer.screen_get_size(scr_idx2)
+			DisplayServer.window_set_position(scr_pos2 + (scr_sz2 - target_res) / 2)
+	elif target_res != Vector2i.ZERO and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED:
+		DisplayServer.window_set_size(target_res)
 
 
 func _exit_tree() -> void:

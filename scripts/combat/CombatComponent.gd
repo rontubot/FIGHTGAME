@@ -2336,27 +2336,27 @@ func _apply_signature_ko_combo_style(
 					ko_atk.display_name = "1-2 Recto KO"
 				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
 		&"trident_2l_ko":
-			# L -> L -> R: Revés Giratorio (Spinning Backfist) en cabeza o Gazelle Uppercut al cuerpo/cambio de nivel
+			# L -> L -> R (Boxeo puro): Cruzado Derecho KO (derecha -> izquierda), Volea Overhand o Gazelle Uppercut al cuerpo
 			if eff_height == int(CombatEnums.AttackHeight.MID):
 				ko_atk.animation_state = &"boxing_gazelle_ko_r"
 				ko_atk.hitbox_socket = &"hand_r"
 				ko_atk.attack_direction = CombatEnums.AttackDirection.CENTER
 				ko_atk.attack_height = CombatEnums.AttackHeight.MID
 				ko_atk.display_name = "Tridente Gazelle KO"
-			elif has_level_change or randf() < 0.62:
-				ko_atk.animation_state = &"boxing_spinning_backfist_r"
+			elif has_level_change or randf() < 0.56:
+				ko_atk.animation_state = &"boxing_hook_r"
 				ko_atk.hitbox_socket = &"hand_r"
 				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
 				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
-				ko_atk.display_name = "Revés Giratorio KO"
+				ko_atk.display_name = "Cruzado Derecho KO"
 			else:
 				ko_atk.animation_state = &"boxing_overhand_r"
 				ko_atk.hitbox_socket = &"hand_r"
 				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
 				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
-				ko_atk.display_name = "Volea Tridente KO"
+				ko_atk.display_name = "Volea Overhand KO"
 		&"blitz_3l_ko":
-			# L -> L -> L+ -> R: Finisher Blitz Explosivo (Gazelle KO o Superman Punch / Revés Giratorio)
+			# L -> L -> L+ -> R (Boxeo puro): Gazelle Uppercut KO o Cruzado Derecho Demoledor (derecha -> izquierda)
 			if eff_height == int(CombatEnums.AttackHeight.MID):
 				ko_atk.animation_state = &"boxing_gazelle_ko_r"
 				ko_atk.hitbox_socket = &"hand_r"
@@ -2370,13 +2370,13 @@ func _apply_signature_ko_combo_style(
 				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
 				ko_atk.display_name = "Uppercut Blitz KO"
 			else:
-				ko_atk.animation_state = &"boxing_spinning_backfist_r"
+				ko_atk.animation_state = &"boxing_hook_r"
 				ko_atk.hitbox_socket = &"hand_r"
 				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
 				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH
-				ko_atk.display_name = "Tornado Backfist KO"
+				ko_atk.display_name = "Cruzado Demoledor KO"
 		&"evade_ko":
-			# Esquive -> R: se adapta al movimiento de esquive que acabas de hacer!
+			# Esquive -> R (Boxeo puro): contragolpe de boxeo adaptado exactamente al esquive realizado
 			var m: CombatEnums.DodgeManeuver = _recent_evade_maneuver
 			if stance == CombatEnums.Stance.CROUCHED or m == CombatEnums.DodgeManeuver.DUCK:
 				ko_atk.animation_state = &"boxing_gazelle_ko_r"
@@ -2385,32 +2385,32 @@ func _apply_signature_ko_combo_style(
 				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH if eff_height != int(CombatEnums.AttackHeight.MID) else CombatEnums.AttackHeight.MID
 				ko_atk.display_name = "Gazelle Contragolpe KO"
 			elif m == CombatEnums.DodgeManeuver.STEP_BACK:
-				ko_atk.animation_state = &"boxing_superman_ko_r"
+				ko_atk.animation_state = &"boxing_cross_r"
 				ko_atk.hitbox_socket = &"hand_r"
 				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
 				ko_atk.attack_height = CombatEnums.AttackHeight.HIGH if eff_height != int(CombatEnums.AttackHeight.MID) else CombatEnums.AttackHeight.MID
-				ko_atk.display_name = "Superman Punch KO"
+				ko_atk.display_name = "Pull-Counter Cross KO"
 			elif m == CombatEnums.DodgeManeuver.SLIP_LEFT:
 				ko_atk.animation_state = &"boxing_body_hook_l" if eff_height == int(CombatEnums.AttackHeight.MID) else &"boxing_hook_l"
 				ko_atk.hitbox_socket = &"hand_l"
 				ko_atk.attack_direction = CombatEnums.AttackDirection.LEFT
 				ko_atk.display_name = "Slip-Hook Relámpago KO"
 			elif m == CombatEnums.DodgeManeuver.SLIP_RIGHT:
-				ko_atk.animation_state = &"boxing_spinning_backfist_r" if randf() < 0.38 else &"boxing_cross_r"
+				ko_atk.animation_state = &"boxing_uppercut_r" if eff_height == int(CombatEnums.AttackHeight.MID) else &"boxing_cross_r"
 				ko_atk.hitbox_socket = &"hand_r"
 				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
 				ko_atk.display_name = "Slip-Cross Contragolpe KO"
 			else:
-				ko_atk.animation_state = &"boxing_spinning_backfist_r"
+				ko_atk.animation_state = &"boxing_overhand_r"
 				ko_atk.hitbox_socket = &"hand_r"
 				ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
-				ko_atk.display_name = "Contragolpe Giratorio KO"
+				ko_atk.display_name = "Volea Contragolpe KO"
 		&"vault_ko":
-			ko_atk.animation_state = &"boxing_superman_ko_r"
+			ko_atk.animation_state = &"boxing_overhand_r"
 			ko_atk.hitbox_socket = &"hand_r"
 			ko_atk.attack_direction = CombatEnums.AttackDirection.RIGHT
 			ko_atk.attack_height = CombatEnums.AttackHeight.HIGH if eff_height != int(CombatEnums.AttackHeight.MID) else CombatEnums.AttackHeight.MID
-			ko_atk.display_name = "Impacto en Vuelo KO"
+			ko_atk.display_name = "Volea de Entrada KO"
 		&"parry_ko":
 			ko_atk.animation_state = &"boxing_gazelle_ko_r" if eff_height == int(CombatEnums.AttackHeight.MID) else &"boxing_cross_r"
 			ko_atk.hitbox_socket = &"hand_r"
