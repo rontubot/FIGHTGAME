@@ -14,17 +14,21 @@ var _player: Node3D = null
 var _enemies_container: Node = null
 var _rain_particles: GPUParticles3D = null
 var _rain_bg_particles: GPUParticles3D = null
-var _rain_ground_mist: GPUParticles3D = null
-var _neon_light: OmniLight3D = null
+var _neon_sign: RealisticNeonSign3D = null
 var _lightning_light: DirectionalLight3D = null
 var _next_lightning_time: float = 9.5
 var _lightning_flash: float = 0.0
-var _neon_label: Label3D = null
 var _time: float = 0.0
-var _neon_flicker_played: bool = false
+
+## Simulación física real de gotas de lluvia chocando con suelo, mesas, cajas, contenedores y personajes (ondas + gotas rebotando)
+var _rain_ripple_pool: Array[Dictionary] = []
+var _rain_ripple_cursor: int = 0
+var _rain_drop_pool: Array[Dictionary] = []
+var _rain_drop_cursor: int = 0
+var _rain_sim_accum: float = 0.0
 
 var _splash_mesh: QuadMesh = null
-var _splash_mat: StandardMaterial3D = null
+var _splash_mat: Material = null
 var _splash_pool: Array[CPUParticles3D] = []
 var _splash_pool_idx: int = 0
 var _is_low_perf: bool = false
@@ -36,14 +40,15 @@ func _ready() -> void:
 	_enemies_container = get_node_or_null(enemies_container_path)
 
 	_prepare_splash_assets()
-	_build_birra_verde_storefront()
+	_build_logo_neon_storefront()
 	_build_back_streetlight_and_horizon()
 	_build_urban_wet_props()
 	_build_reflection_probe()
 	_build_rain_system()
+	_init_physical_rain_droplet_sim()
 	_hook_combat_splashes()
 
-	var neon_pos: Vector3 = _neon_label.global_position if _neon_label != null else Vector3(-4.46, 3.92, 1.6)
+	var neon_pos: Vector3 = _neon_sign.global_position if _neon_sign != null else Vector3(-4.84, 4.35, 1.6)
 	SoundManager.start_alley_ambience(neon_pos, Vector3(0.0, 1.4, -18.5))
 
 
@@ -55,29 +60,15 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	_time += delta
 
-	# Seguir suavemente al jugador con las capas de lluvia y micro-salpicaduras en charcos (máxima densidad, mínimo costo GPU)
+	# Seguir suavemente al jugador con las capas de lluvia y actualizar simulación física de gotas chocando con suelo/objetos/luchadores
 	if _player != null and is_instance_valid(_player):
 		var p_pos: Vector3 = _player.global_position
 		if _rain_particles != null:
 			_rain_particles.global_position = p_pos + Vector3(0.0, 5.4, -1.2)
 		if _rain_bg_particles != null:
 			_rain_bg_particles.global_position = p_pos + Vector3(0.0, 6.2, -3.5)
-		if _rain_ground_mist != null:
-			_rain_ground_mist.global_position = Vector3(p_pos.x, p_pos.y + 0.06, p_pos.z - 0.8)
 
-	# Parpadeo eléctrico natural del neón BirraVerde sincronizado con chispazo de audio 3D
-	if _neon_light != null:
-		var hum: float = sin(_time * 18.0) * 0.06
-		var flicker: float = 0.0
-		var in_flicker: bool = fmod(_time, 5.7) > 5.56
-		if in_flicker:
-			flicker = -0.95 * absf(sin(_time * 85.0))
-			if not _neon_flicker_played:
-				_neon_flicker_played = true
-				SoundManager.trigger_neon_flicker_buzz(_neon_light.global_position)
-		else:
-			_neon_flicker_played = false
-		_neon_light.light_energy = maxf(1.8, 3.4 + hum + flicker * 0.75)
+	_update_physical_rain_droplet_sim(delta)
 
 	# Relámpago lejano ocasional iluminando dramáticamente el callejón bajo tormenta
 	if _lightning_light != null:
@@ -93,15 +84,23 @@ func _process(delta: float) -> void:
 
 
 func _prepare_splash_assets() -> void:
-	_splash_mat = StandardMaterial3D.new()
-	_splash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_splash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_splash_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	_splash_mat.albedo_color = Color(0.82, 0.94, 0.92, 0.72)
-	_splash_mat.no_depth_test = false
+	var drop_sh: Shader = load("res://shaders/rain_droplet_pearl.gdshader") as Shader
+	if drop_sh != null:
+		var sm: ShaderMaterial = ShaderMaterial.new()
+		sm.shader = drop_sh
+		sm.set_shader_parameter(&"drop_color", Color(0.78, 0.94, 0.98, 0.78))
+		sm.set_shader_parameter(&"opacity", 0.92)
+		_splash_mat = sm
+	else:
+		var fb: StandardMaterial3D = StandardMaterial3D.new()
+		fb.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fb.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fb.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		fb.albedo_color = Color(0.82, 0.94, 0.92, 0.72)
+		_splash_mat = fb
 
 	_splash_mesh = QuadMesh.new()
-	_splash_mesh.size = Vector2(0.055, 0.055)
+	_splash_mesh.size = Vector2(0.048, 0.056)
 	_splash_mesh.material = _splash_mat
 
 	_splash_pool.clear()
@@ -227,73 +226,38 @@ func _on_any_state_changed(_old_state: CombatEnums.CombatState, new_state: Comba
 		SoundManager.play_sfx_3d(&"body_fall_wet", fighter.global_position + Vector3(0.0, 0.15, 0.0), 0.0, 1.0, 140)
 
 
-func _build_birra_verde_storefront() -> void:
+func _build_logo_neon_storefront() -> void:
 	var store_root: Node3D = Node3D.new()
-	store_root.name = "BirraVerdeStorefront"
+	store_root.name = "LogoNeonStorefront"
 	add_child(store_root)
 
 	# Materiales PBR texturizados de fachada (persiana corrugada real y metal húmedo envejecido)
-	var dark_metal: Material = _make_gritty_alley_mat(2, Color(0.14, 0.16, 0.17, 1.0), Color(0.18, 0.10, 0.05, 1.0), 1.2, 0.65, 0.72, 0.34, 0.76)
-	var shutter_mat: StandardMaterial3D = _make_pbr_prop_mat("shutter", Color(0.62, 0.66, 0.68, 1.0), 0.34, 0.68, Vector3(1.6, 1.4, 1.0))
-	var neon_backing_mat: StandardMaterial3D = _make_wet_mat(Color(0.04, 0.14, 0.08, 1.0), 0.18, 0.35)
-	neon_backing_mat.emission_enabled = true
-	neon_backing_mat.emission = Color(0.10, 0.62, 0.28, 1.0)
-	neon_backing_mat.emission_energy_multiplier = 0.75
-
-	var neon_tube_mat: StandardMaterial3D = StandardMaterial3D.new()
-	neon_tube_mat.albedo_color = Color(0.70, 1.0, 0.80, 1.0)
-	neon_tube_mat.emission_enabled = true
-	neon_tube_mat.emission = Color(0.22, 1.0, 0.45, 1.0)
-	neon_tube_mat.emission_energy_multiplier = 3.8
+	var dark_metal: Material = _make_gritty_alley_mat(2, Color(0.16, 0.18, 0.20, 1.0), Color(0.18, 0.10, 0.05, 1.0), 1.2, 0.65, 0.74, 0.32, 0.78)
+	var shutter_mat: StandardMaterial3D = _make_pbr_prop_mat("shutter", Color(0.66, 0.70, 0.72, 1.0), 0.30, 0.72, Vector3(1.6, 1.4, 1.0))
 
 	# Persiana metálica cerrada corrugada en la pared izquierda (x = -4.92, z = 1.6)
 	_add_box(store_root, Vector3(-4.92, 1.55, 1.6), Vector3(0.18, 3.1, 4.4), shutter_mat)
-	for i: int in range(11):
-		var slat_y: float = 0.25 + float(i) * 0.26
-		_add_box(store_root, Vector3(-4.81, slat_y, 1.6), Vector3(0.05, 0.08, 4.3), dark_metal)
+	# Marco, cajón superior y barra de refuerzo de la persiana
+	_add_box(store_root, Vector3(-4.74, 3.16, 1.6), Vector3(0.46, 0.16, 4.58), dark_metal)
+	_add_box(store_root, Vector3(-4.84, 1.55, 3.84), Vector3(0.18, 3.16, 0.14), dark_metal)
+	_add_box(store_root, Vector3(-4.84, 1.55, -0.64), Vector3(0.18, 3.16, 0.14), dark_metal)
 
-	# Tejadillo metálico sobre la persiana
-	_add_box(store_root, Vector3(-4.68, 3.18, 1.6), Vector3(0.65, 0.12, 4.6), dark_metal)
+	# CARTEL OFICIAL 3D TUBULAR `THE LAST / MAN / STANDING` reemplazando el antiguo BirraVerde
+	_neon_sign = RealisticNeonSign3D.new()
+	_neon_sign.name = "TheLastManStandingAlleyNeon"
+	_neon_sign.position = Vector3(-4.84, 4.46, 1.6)
+	_neon_sign.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	_neon_sign.scale = Vector3(0.92, 0.92, 0.92)
+	_neon_sign.enable_audio_buzz = true
+	_neon_sign.cast_real_light = true
+	_neon_sign.light_energy_base = 4.4
+	_neon_sign.light_range = 13.5
+	_neon_sign.play_startup_ignition = false
+	store_root.add_child(_neon_sign)
 
-	# Caja del cartel neón "BirraVerde"
-	_add_box(store_root, Vector3(-4.72, 3.92, 1.6), Vector3(0.32, 1.18, 4.25), dark_metal)
-	_add_box(store_root, Vector3(-4.54, 3.92, 1.6), Vector3(0.06, 1.04, 4.08), neon_backing_mat)
-	# Tubos neón superior e inferior enmarcando el letrero
-	_add_box(store_root, Vector3(-4.50, 4.46, 1.6), Vector3(0.05, 0.05, 4.05), neon_tube_mat)
-	_add_box(store_root, Vector3(-4.50, 3.38, 1.6), Vector3(0.05, 0.05, 4.05), neon_tube_mat)
-
-	# Texto luminoso "BirraVerde" mirando hacia dentro del callejón (+X)
-	_neon_label = Label3D.new()
-	_neon_label.name = "BirraVerdeNeonText"
-	_neon_label.text = "BirraVerde"
-	_neon_label.position = Vector3(-4.46, 3.92, 1.6)
-	_neon_label.rotation_degrees = Vector3(0.0, 90.0, 0.0)
-	_neon_label.pixel_size = 0.0082
-	_neon_label.font_size = 112
-	_neon_label.outline_size = 14
-	_neon_label.outline_modulate = Color(0.06, 0.45, 0.20, 0.9)
-	_neon_label.modulate = Color(0.55, 1.0, 0.72, 1.0)
-	_neon_label.shaded = false
-	store_root.add_child(_neon_label)
-
-	# Luz principal verde neón localizada (sin sobrecargar el callejón ni generar sombras omnidireccionales)
-	_neon_light = OmniLight3D.new()
-	_neon_light.name = "BirraVerdeNeonLight"
-	_neon_light.position = Vector3(-3.65, 3.65, 1.6)
-	_neon_light.light_color = Color(0.18, 0.98, 0.46, 1.0)
-	_neon_light.light_energy = 3.4
-	_neon_light.omni_range = 11.5
-	_neon_light.omni_attenuation = 1.65
-	_neon_light.shadow_enabled = false
-	_neon_light.distance_fade_enabled = true
-	_neon_light.distance_fade_begin = 22.0
-	_neon_light.distance_fade_length = 6.0
-	store_root.add_child(_neon_light)
-
-	# Rejilla de ventilación oscura a la izquierda (primer plano)
+	# Rejilla de ventilación texturizada a la izquierda (primer plano)
 	_add_box(store_root, Vector3(-4.90, 2.85, 6.2), Vector3(0.22, 1.15, 2.1), dark_metal)
-	for j: int in range(6):
-		_add_box(store_root, Vector3(-4.78, 2.42 + float(j) * 0.17, 6.2), Vector3(0.06, 0.05, 1.95), shutter_mat)
+	_add_box(store_root, Vector3(-4.78, 2.85, 6.2), Vector3(0.06, 1.00, 1.95), shutter_mat)
 
 	# Puerta metálica lateral interactiva del callejón (comparte el mismo sistema `InteractiveDoor` en todos los Stages)
 	var alley_door: InteractiveDoor = InteractiveDoor.new()
@@ -313,7 +277,7 @@ func _build_back_streetlight_and_horizon() -> void:
 	lamp_root.name = "BackStreetlight"
 	add_child(lamp_root)
 
-	var pole_mat: StandardMaterial3D = _make_wet_mat(Color(0.11, 0.12, 0.14, 1.0), 0.34, 0.75)
+	var pole_mat: Material = _make_gritty_alley_mat(2, Color(0.18, 0.20, 0.23, 1.0), Color(0.20, 0.12, 0.06, 1.0), 1.4, 0.60, 0.72, 0.34, 0.78)
 	var bulb_mat: StandardMaterial3D = StandardMaterial3D.new()
 	bulb_mat.albedo_color = Color(0.92, 0.97, 1.0, 1.0)
 	bulb_mat.emission_enabled = true
@@ -332,10 +296,10 @@ func _build_back_streetlight_and_horizon() -> void:
 	var back_light: OmniLight3D = OmniLight3D.new()
 	back_light.name = "StreetlightBackKey"
 	back_light.position = Vector3(1.85, 6.65, -13.8)
-	back_light.light_color = Color(0.68, 0.84, 1.0, 1.0)
-	back_light.light_energy = 3.6
-	back_light.omni_range = 18.0
-	back_light.omni_attenuation = 1.48
+	back_light.light_color = Color(0.72, 0.86, 1.0, 1.0)
+	back_light.light_energy = 4.4
+	back_light.omni_range = 19.5
+	back_light.omni_attenuation = 1.35
 	back_light.shadow_enabled = false
 	back_light.distance_fade_enabled = true
 	back_light.distance_fade_begin = 28.0
@@ -350,26 +314,28 @@ func _build_back_streetlight_and_horizon() -> void:
 	_add_wall_streetlamp(lamp_root, Vector3(4.95, 4.75, -1.5), -1.0, Color(0.70, 0.86, 1.0, 1.0), pole_mat)
 	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 5.05, -11.8), 1.0, Color(1.0, 0.74, 0.42, 1.0), pole_mat)
 
-	# Señal luminosa roja de salida de emergencia (solo emisiva, sin luz extra redundante)
-	var exit_box_mat: StandardMaterial3D = StandardMaterial3D.new()
-	exit_box_mat.albedo_color = Color(1.0, 0.34, 0.22, 1.0)
+	# Luz industrial compacta de salida de emergencia con cristal texturizado y jaula metálica
+	var exit_box_mat: StandardMaterial3D = _make_pbr_prop_mat("window", Color(0.95, 0.32, 0.20, 1.0), 0.26, 0.10, Vector3(1.0, 1.0, 1.0))
 	exit_box_mat.emission_enabled = true
-	exit_box_mat.emission = Color(1.0, 0.26, 0.14, 1.0)
-	exit_box_mat.emission_energy_multiplier = 3.2
-	_add_box(lamp_root, Vector3(4.90, 3.15, 7.6), Vector3(0.18, 0.36, 0.92), pole_mat)
-	var exit_glow: MeshInstance3D = _add_box(lamp_root, Vector3(4.80, 3.15, 7.6), Vector3(0.06, 0.24, 0.76), exit_box_mat)
+	exit_box_mat.emission = Color(0.95, 0.24, 0.14, 1.0)
+	exit_box_mat.emission_energy_multiplier = 2.0
+	_add_box(lamp_root, Vector3(4.90, 3.15, 7.6), Vector3(0.18, 0.28, 0.62), pole_mat)
+	var exit_glow: MeshInstance3D = _add_box(lamp_root, Vector3(4.80, 3.15, 7.6), Vector3(0.06, 0.18, 0.48), exit_box_mat)
 	exit_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Silueta de edificio cerrando el fondo del callejón (con ventana tenue)
-	var bg_bldg_mat: StandardMaterial3D = _make_wet_mat(Color(0.04, 0.05, 0.07, 1.0), 0.65, 0.08)
+	# Edificio de ladrillo PBR cerrando el fondo del callejón (misma escala de ladrillo que las paredes laterales)
+	var bg_bldg_mat: StandardMaterial3D = _make_pbr_prop_mat("brick", Color(0.20, 0.23, 0.28, 1.0), 0.72, 0.04, Vector3(11.0, 9.5, 1.0))
 	_add_box(lamp_root, Vector3(0.0, 6.5, -21.5), Vector3(16.0, 14.0, 2.0), bg_bldg_mat)
 
-	var warm_win_mat: StandardMaterial3D = StandardMaterial3D.new()
-	warm_win_mat.albedo_color = Color(0.95, 0.75, 0.45, 1.0)
+	# Ventana iluminada cálida con textura PBR de cristales/marcos (sin bloque plano amarillo)
+	var warm_win_mat: StandardMaterial3D = _make_pbr_prop_mat("window", Color(0.92, 0.78, 0.56, 1.0), 0.22, 0.10, Vector3(1.0, 1.0, 1.0))
+	var win_alb: Texture2D = load("res://assets/textures/pbr/window_albedo.jpg") as Texture2D
 	warm_win_mat.emission_enabled = true
-	warm_win_mat.emission = Color(0.92, 0.62, 0.28, 1.0)
-	warm_win_mat.emission_energy_multiplier = 1.15
-	_add_box(lamp_root, Vector3(4.85, 2.9, -6.8), Vector3(0.12, 0.9, 0.65), warm_win_mat)
+	warm_win_mat.emission = Color(0.94, 0.66, 0.34, 1.0)
+	if win_alb != null:
+		warm_win_mat.emission_texture = win_alb
+	warm_win_mat.emission_energy_multiplier = 1.35
+	_add_box(lamp_root, Vector3(4.88, 2.9, -6.8), Vector3(0.14, 1.35, 0.92), warm_win_mat)
 
 
 func _add_soft_bulb_halo(parent_node: Node3D, pos: Vector3, glow_col: Color, halo_size: float, intensity: float) -> void:
@@ -442,18 +408,20 @@ func _build_urban_wet_props() -> void:
 	var wood_pallet_mat: Material = _make_gritty_alley_mat(1, Color(0.62, 0.52, 0.42, 1.0), Color(0.16, 0.11, 0.07, 1.0), 0.75, 0.60, 0.58, 0.64, 0.04)
 	var pipe_mat: Material = _make_gritty_alley_mat(2, Color(0.22, 0.24, 0.26, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.75, 0.64, 0.60, 0.34, 0.78)
 
-	# LADO IZQUIERDO: 2 botes de basura + bolsas negras mojadas
+	# LADO IZQUIERDO: 2 botes de basura + bolsas negras mojadas (con colisión real para lluvia y físicas)
 	_add_cylinder(props_root, Vector3(-4.35, 0.46, 6.8), 0.32, 0.27, 0.92, trash_can_mat)
 	_add_cylinder(props_root, Vector3(-4.35, 0.94, 6.8), 0.34, 0.34, 0.07, trash_can_mat)
 	_add_cylinder(props_root, Vector3(-4.30, 0.46, 7.65), 0.32, 0.27, 0.92, trash_can_mat)
 	_add_cylinder(props_root, Vector3(-4.30, 0.94, 7.65), 0.34, 0.34, 0.07, trash_can_mat)
+	_add_prop_collider(props_root, Vector3(-4.32, 0.48, 7.22), Vector3(0.72, 0.96, 1.56))
 	_add_sphere(props_root, Vector3(-4.22, 0.26, 5.95), 0.32, trash_bag_mat)
 	_add_sphere(props_root, Vector3(-4.48, 0.22, 5.42), 0.26, trash_bag_mat)
 
-	# LADO DERECHO: Contenedor metálico (Dumpster) con tapa abierta + cajas mojadas + pallet de madera
+	# LADO DERECHO: Contenedor metálico (Dumpster) con tapa abierta + cajas mojadas + pallet de madera (con colisión real)
 	_add_box(props_root, Vector3(4.25, 0.62, 2.4), Vector3(1.15, 1.24, 2.3), dumpster_mat)
 	var lid: MeshInstance3D = _add_box(props_root, Vector3(4.55, 1.38, 2.4), Vector3(1.15, 0.09, 2.26), trash_bag_mat)
 	lid.rotation_degrees = Vector3(0.0, 0.0, -34.0)
+	_add_prop_collider(props_root, Vector3(4.25, 0.66, 2.4), Vector3(1.20, 1.32, 2.34))
 	_add_sphere(props_root, Vector3(4.15, 1.20, 2.1), 0.34, trash_bag_mat)
 	_add_sphere(props_root, Vector3(4.18, 1.18, 2.7), 0.30, trash_bag_mat)
 
@@ -461,12 +429,14 @@ func _build_urban_wet_props() -> void:
 	_add_box(props_root, Vector3(4.25, 0.28, 4.45), Vector3(0.68, 0.56, 0.65), cardboard_mat)
 	var tilted_box: MeshInstance3D = _add_box(props_root, Vector3(4.05, 0.24, 5.18), Vector3(0.62, 0.48, 0.58), cardboard_mat)
 	tilted_box.rotation_degrees = Vector3(0.0, 14.0, 0.0)
+	_add_prop_collider(props_root, Vector3(4.18, 0.28, 4.82), Vector3(0.84, 0.56, 1.44))
 
 	# Pallet de madera mojada en primer plano derecho
 	for s: int in range(4):
 		_add_box(props_root, Vector3(3.95, 0.13, 6.0 + float(s) * 0.32), Vector3(1.15, 0.04, 0.20), wood_pallet_mat)
 	_add_box(props_root, Vector3(3.52, 0.06, 6.48), Vector3(0.12, 0.10, 1.18), wood_pallet_mat)
 	_add_box(props_root, Vector3(4.38, 0.06, 6.48), Vector3(0.12, 0.10, 1.18), wood_pallet_mat)
+	_add_prop_collider(props_root, Vector3(3.95, 0.08, 6.48), Vector3(1.16, 0.16, 1.22))
 
 	# Tuberías industriales verticales en ambas paredes
 	for z_pipe: float in [-11.5, -4.2, 0.8, 5.4]:
@@ -571,14 +541,16 @@ func _build_reflection_probe() -> void:
 		return
 	var probe: ReflectionProbe = ReflectionProbe.new()
 	probe.name = "AlleyReflectionProbe"
-	probe.position = Vector3(0.0, 3.2, -1.5)
+	probe.position = Vector3(0.0, 2.4, 0.5)
+	probe.origin_offset = Vector3(0.0, -1.1, 0.0)
 	probe.size = Vector3(13.0, 9.5, 38.0)
 	probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	probe.intensity = 1.25
-	probe.max_distance = 24.0
+	probe.intensity = 2.35
+	probe.max_distance = 28.0
 	probe.box_projection = true
 	probe.interior = false
-	add_child(probe)
+	probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+	add_child.call_deferred(probe)
 
 
 func _build_rain_system() -> void:
@@ -652,41 +624,201 @@ func _build_rain_system() -> void:
 		_rain_bg_particles.process_material = bg_pmat
 		add_child(_rain_bg_particles)
 
-	# Capa 3: Micro-salpicaduras continuas de gotas impactando contra el asfalto y charcos alrededor del jugador
-	_rain_ground_mist = GPUParticles3D.new()
-	_rain_ground_mist.name = "RainGroundMicroSplashes"
-	_rain_ground_mist.amount = 36 if _is_low_perf else 80
-	_rain_ground_mist.lifetime = 0.24
-	_rain_ground_mist.preprocess = 0.24
-	_rain_ground_mist.visibility_aabb = AABB(Vector3(-10.0, -1.0, -10.0), Vector3(20.0, 3.0, 20.0))
-
-	var gm_mat: StandardMaterial3D = StandardMaterial3D.new()
-	gm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	gm_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	gm_mat.albedo_color = Color(0.76, 0.89, 0.94, 0.34)
-	var gm_mesh: QuadMesh = QuadMesh.new()
-	gm_mesh.size = Vector2(0.042, 0.036)
-	gm_mesh.material = gm_mat
-	_rain_ground_mist.draw_pass_1 = gm_mesh
-
-	var gm_proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
-	gm_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	gm_proc.emission_box_extents = Vector3(5.8, 0.03, 7.2)
-	gm_proc.direction = Vector3(0.0, 1.0, 0.0)
-	gm_proc.spread = 58.0
-	gm_proc.initial_velocity_min = 0.65
-	gm_proc.initial_velocity_max = 1.45
-	gm_proc.gravity = Vector3(0.0, -9.8, 0.0)
-	_rain_ground_mist.process_material = gm_proc
-	add_child(_rain_ground_mist)
-
 	if _player != null:
 		var p_pos: Vector3 = _player.global_position
 		_rain_particles.global_position = p_pos + Vector3(0.0, 5.4, -1.2)
 		if _rain_bg_particles != null:
 			_rain_bg_particles.global_position = p_pos + Vector3(0.0, 6.2, -3.5)
-		_rain_ground_mist.global_position = Vector3(p_pos.x, p_pos.y + 0.06, p_pos.z - 0.8)
+
+
+## Inicializa el pool ligero (cero GC) de ondas circulares en charcos y gotas redondas rebotando sobre suelo, objetos y personajes.
+func _init_physical_rain_droplet_sim() -> void:
+	_rain_ripple_pool.clear()
+	_rain_drop_pool.clear()
+
+	var ripple_sh: Shader = load("res://shaders/rain_puddle_ripple.gdshader") as Shader
+	var drop_sh: Shader = load("res://shaders/rain_droplet_pearl.gdshader") as Shader
+	var ripple_count: int = 18 if _is_low_perf else 36
+	var drop_count: int = 28 if _is_low_perf else 64
+
+	if ripple_sh != null:
+		var r_quad: QuadMesh = QuadMesh.new()
+		r_quad.size = Vector2(0.42, 0.42)
+		for i: int in range(ripple_count):
+			var rmat: ShaderMaterial = ShaderMaterial.new()
+			rmat.shader = ripple_sh
+			rmat.set_shader_parameter(&"ripple_color", Color(0.68, 0.88, 0.96, 1.0))
+			rmat.set_shader_parameter(&"progress", 1.0)
+			rmat.set_shader_parameter(&"alpha_scale", 0.68)
+			var rmi: MeshInstance3D = MeshInstance3D.new()
+			rmi.name = "RainRipple_%d" % i
+			rmi.mesh = r_quad
+			rmi.material_override = rmat
+			rmi.visible = false
+			rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(rmi)
+			_rain_ripple_pool.append({
+				"mesh": rmi,
+				"mat": rmat,
+				"age": 99.0,
+				"dur": 0.48,
+			})
+
+	if drop_sh != null:
+		var d_quad: QuadMesh = QuadMesh.new()
+		d_quad.size = Vector2(0.028, 0.036)
+		for j: int in range(drop_count):
+			var dmat: ShaderMaterial = ShaderMaterial.new()
+			dmat.shader = drop_sh
+			dmat.set_shader_parameter(&"drop_color", Color(0.84, 0.96, 1.0, 0.88))
+			dmat.set_shader_parameter(&"opacity", 0.0)
+			var dmi: MeshInstance3D = MeshInstance3D.new()
+			dmi.name = "RainBounceDrop_%d" % j
+			dmi.mesh = d_quad
+			dmi.material_override = dmat
+			dmi.visible = false
+			dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(dmi)
+			_rain_drop_pool.append({
+				"mesh": dmi,
+				"mat": dmat,
+				"pos": Vector3.ZERO,
+				"vel": Vector3.ZERO,
+				"age": 99.0,
+				"dur": 0.30,
+			})
+
+
+## Simula gotas físicas de lluvia cayendo y colisionando contra charcos, mesas, cajas, contenedores y los propios personajes.
+func _update_physical_rain_droplet_sim(delta: float) -> void:
+	# 1. Actualizar ondas circulares activas
+	for r_entry: Dictionary in _rain_ripple_pool:
+		var age: float = float(r_entry["age"])
+		var dur: float = float(r_entry["dur"])
+		if age < dur:
+			age += delta
+			r_entry["age"] = age
+			var rmi: MeshInstance3D = r_entry["mesh"] as MeshInstance3D
+			var rmat: ShaderMaterial = r_entry["mat"] as ShaderMaterial
+			if age >= dur:
+				rmi.visible = false
+			else:
+				rmat.set_shader_parameter(&"progress", clampf(age / dur, 0.0, 1.0))
+
+	# 2. Actualizar física balística de las gotas rebotando (gravedad real + desvanecimiento)
+	for d_entry: Dictionary in _rain_drop_pool:
+		var age_d: float = float(d_entry["age"])
+		var dur_d: float = float(d_entry["dur"])
+		if age_d < dur_d:
+			age_d += delta
+			d_entry["age"] = age_d
+			var dmi: MeshInstance3D = d_entry["mesh"] as MeshInstance3D
+			var dmat: ShaderMaterial = d_entry["mat"] as ShaderMaterial
+			if age_d >= dur_d:
+				dmi.visible = false
+			else:
+				var vel: Vector3 = (d_entry["vel"] as Vector3) + Vector3(0.0, -9.8, 0.0) * delta
+				var pos: Vector3 = (d_entry["pos"] as Vector3) + vel * delta
+				d_entry["vel"] = vel
+				d_entry["pos"] = pos
+				dmi.global_position = pos
+				var fade_d: float = 1.0 - smoothstep(0.35, 1.0, age_d / dur_d)
+				dmat.set_shader_parameter(&"opacity", fade_d)
+
+	# 3. Lanzar rayos de impacto de lluvia contra suelo, objetos (mesas/cajas/contenedores) y luchadores (Capas 1|2|3|8 = 15)
+	if _player == null or not is_instance_valid(_player) or not is_inside_tree():
+		return
+	var w3d: World3D = get_world_3d()
+	var dss: PhysicsDirectSpaceState3D = w3d.direct_space_state if w3d != null else null
+	if dss == null:
+		return
+
+	_rain_sim_accum += delta
+	var spawn_step: float = 0.055 if _is_low_perf else 0.032
+	if _rain_sim_accum < spawn_step:
+		return
+	_rain_sim_accum = 0.0
+
+	var center: Vector3 = _player.global_position
+	var rays_per_tick: int = 3 if _is_low_perf else 5
+	var rain_dir: Vector3 = Vector3(0.095, -1.0, 0.04).normalized()
+
+	for k: int in range(rays_per_tick):
+		var sample_xz: Vector3
+		if k == 0 and randf() < 0.55:
+			# Rayo focalizado alrededor del jugador para que las gotas repiquen visiblemente sobre cabeza/hombros y suelo inmediato
+			sample_xz = center + Vector3(randf_range(-0.42, 0.42), 0.0, randf_range(-0.42, 0.42))
+		elif k == 1:
+			# Zona frontal cercana en el campo visual directo de la cámara (charcos, mesas y cajas delante del jugador)
+			sample_xz = center + Vector3(randf_range(-3.6, 3.6), 0.0, randf_range(-6.5, -1.2))
+		else:
+			sample_xz = center + Vector3(randf_range(-4.8, 4.8), 0.0, randf_range(-12.5, 2.2))
+
+		var ray_from: Vector3 = Vector3(sample_xz.x, center.y + 4.8, sample_xz.z) - rain_dir * 0.5
+		var ray_to: Vector3 = ray_from + rain_dir * 6.5
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_from, ray_to, 15)
+		var hit: Dictionary = dss.intersect_ray(q)
+		if hit.is_empty():
+			continue
+
+		var h_pos: Vector3 = hit["position"] as Vector3
+		var h_norm: Vector3 = (hit["normal"] as Vector3).normalized()
+		var h_col: Variant = hit.get("collider", null)
+		var hit_fighter: bool = (h_col is CharacterBody3D)
+
+		if hit_fighter:
+			# Gota rebotando físicamente sobre la cabeza, hombros o espalda del personaje
+			_spawn_rain_bounce_droplets(h_pos + h_norm * 0.025, h_norm, 3, 1.35)
+		elif h_norm.y >= 0.55:
+			# Onda circular real sobre el charco, mesa, caja o tapa de contenedor + micro-gotas rebotando hacia arriba
+			var is_floor_puddle: bool = (h_pos.y < center.y + 0.16)
+			var rip_scale: float = randf_range(0.85, 1.45) if is_floor_puddle else randf_range(0.48, 0.80)
+			_spawn_rain_ripple(h_pos + h_norm * 0.018, h_norm, rip_scale)
+			_spawn_rain_bounce_droplets(h_pos + h_norm * 0.025, h_norm, 2 if is_floor_puddle else 3, 1.25 if is_floor_puddle else 1.50)
+
+
+func _spawn_rain_ripple(world_pos: Vector3, normal: Vector3, scale_mult: float) -> void:
+	if _rain_ripple_pool.is_empty():
+		return
+	var entry: Dictionary = _rain_ripple_pool[_rain_ripple_cursor]
+	_rain_ripple_cursor = (_rain_ripple_cursor + 1) % _rain_ripple_pool.size()
+	var rmi: MeshInstance3D = entry["mesh"] as MeshInstance3D
+	var rmat: ShaderMaterial = entry["mat"] as ShaderMaterial
+	entry["age"] = 0.0
+	entry["dur"] = randf_range(0.34, 0.52)
+
+	# Alinear plano del Quad con la normal real de la superficie impactada (charco horizontal o tapa inclinada)
+	var up_n: Vector3 = normal.normalized()
+	var ref_x: Vector3 = Vector3.RIGHT if absf(up_n.x) < 0.85 else Vector3.FORWARD
+	var x_ax: Vector3 = up_n.cross(ref_x).normalized()
+	var y_ax: Vector3 = x_ax.cross(up_n).normalized()
+	rmi.global_transform = Transform3D(Basis(x_ax, y_ax, up_n).scaled(Vector3.ONE * scale_mult), world_pos)
+
+	# Teñir levemente la onda con el neón verde si cae cerca del cartel
+	var near_neon: bool = _neon_sign != null and world_pos.distance_squared_to(_neon_sign.global_position) < 42.0
+	var r_col: Color = Color(0.56, 0.96, 0.78, 1.0) if near_neon else Color(0.70, 0.88, 0.96, 1.0)
+	rmat.set_shader_parameter(&"ripple_color", r_col)
+	rmat.set_shader_parameter(&"progress", 0.0)
+	rmi.visible = true
+
+
+func _spawn_rain_bounce_droplets(world_pos: Vector3, normal: Vector3, count: int, speed_mult: float) -> void:
+	if _rain_drop_pool.is_empty():
+		return
+	for _i: int in range(count):
+		var entry: Dictionary = _rain_drop_pool[_rain_drop_cursor]
+		_rain_drop_cursor = (_rain_drop_cursor + 1) % _rain_drop_pool.size()
+		var dmi: MeshInstance3D = entry["mesh"] as MeshInstance3D
+		var dmat: ShaderMaterial = entry["mat"] as ShaderMaterial
+		entry["age"] = 0.0
+		entry["dur"] = randf_range(0.18, 0.30)
+		entry["pos"] = world_pos
+		var spread_v: Vector3 = Vector3(randf_range(-0.85, 0.85), randf_range(0.9, 1.75), randf_range(-0.85, 0.85))
+		entry["vel"] = (normal * 0.85 + spread_v).normalized() * randf_range(1.1, 2.2) * speed_mult
+		dmi.global_position = world_pos
+		dmi.scale = Vector3.ONE * randf_range(0.75, 1.25)
+		dmat.set_shader_parameter(&"opacity", 0.95)
+		dmi.visible = true
 
 
 func _make_pbr_prop_mat(tex_prefix: String, tint: Color, rough: float, metal: float, uv_sc: Vector3) -> StandardMaterial3D:
@@ -707,13 +839,27 @@ func _make_pbr_prop_mat(tex_prefix: String, tint: Color, rough: float, metal: fl
 		m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 		m.roughness_texture = orm
 		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
-		m.metallic_texture = orm
-		m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
 	m.roughness = rough
 	m.metallic = metal
-	m.metallic_specular = 0.72
+	m.metallic_specular = 0.76
+	m.clearcoat_enabled = true
+	m.clearcoat = 0.34
+	m.clearcoat_roughness = 0.16
 	m.uv1_scale = uv_sc
 	return m
+
+
+func _add_prop_collider(parent_node: Node3D, pos: Vector3, sz: Vector3) -> void:
+	var sb: StaticBody3D = StaticBody3D.new()
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	sb.position = pos
+	var cs: CollisionShape3D = CollisionShape3D.new()
+	var sh: BoxShape3D = BoxShape3D.new()
+	sh.size = sz
+	cs.shape = sh
+	sb.add_child(cs)
+	parent_node.add_child(sb)
 
 
 func _make_wet_mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:

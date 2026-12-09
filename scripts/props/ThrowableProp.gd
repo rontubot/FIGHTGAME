@@ -298,6 +298,25 @@ func _make_prop_mat(col: Color, rough: float, met: float, track_highlight: bool)
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic = met
+	# Añadir textura PBR real (normal + ORM) a cada objeto interactivo para eliminar aspecto de plástico liso
+	var tex_prefix: String = "shutter" if met >= 0.35 else ("cardboard" if rough >= 0.70 else "dock_concrete")
+	var alb: Texture2D = load("res://assets/textures/pbr/%s_albedo.jpg" % tex_prefix) as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/%s_normal.png" % tex_prefix) as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/%s_orm.png" % tex_prefix) as Texture2D
+	if alb != null and met < 0.70 and rough >= 0.25:
+		m.albedo_texture = alb
+		m.albedo_color = col.lightened(0.28)
+	if nrm != null:
+		m.normal_enabled = true
+		m.normal_texture = nrm
+		m.normal_scale = 0.85 if rough < 0.25 else 1.20
+	if orm != null:
+		m.ao_enabled = true
+		m.ao_texture = orm
+		m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.roughness_texture = orm
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	m.uv1_scale = Vector3(1.5, 1.5, 1.0)
 	if track_highlight:
 		_highlight_mats.append(m)
 	return m

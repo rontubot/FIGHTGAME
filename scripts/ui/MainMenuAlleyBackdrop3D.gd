@@ -425,17 +425,27 @@ func _build_rain_and_splashes() -> void:
 	mist.name = "MenuRainGroundSplashes"
 	mist.position = Vector3(0.0, 0.03, -0.8)
 	mist.amount = 38 if _is_low_perf else 100
-	mist.lifetime = 0.22
-	mist.preprocess = 0.22
+	mist.lifetime = 0.24
+	mist.preprocess = 0.24
 	mist.visibility_aabb = AABB(Vector3(-6.0, -1.0, -8.0), Vector3(12.0, 2.5, 16.0))
 
-	var gm_mat: StandardMaterial3D = StandardMaterial3D.new()
-	gm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	gm_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	gm_mat.albedo_color = Color(0.72, 0.88, 0.86, 0.16)
+	var drop_sh: Shader = load("res://shaders/rain_droplet_pearl.gdshader") as Shader
+	var gm_mat: Material
+	if drop_sh != null:
+		var sm_d: ShaderMaterial = ShaderMaterial.new()
+		sm_d.shader = drop_sh
+		sm_d.set_shader_parameter(&"drop_color", Color(0.74, 0.92, 0.96, 0.52))
+		sm_d.set_shader_parameter(&"opacity", 0.85)
+		gm_mat = sm_d
+	else:
+		var fb_d: StandardMaterial3D = StandardMaterial3D.new()
+		fb_d.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fb_d.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fb_d.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		fb_d.albedo_color = Color(0.72, 0.88, 0.86, 0.22)
+		gm_mat = fb_d
 	var gm_mesh: QuadMesh = QuadMesh.new()
-	gm_mesh.size = Vector2(0.018, 0.015)
+	gm_mesh.size = Vector2(0.024, 0.030)
 	gm_mesh.material = gm_mat
 	mist.draw_pass_1 = gm_mesh
 
@@ -457,8 +467,8 @@ func _build_reflection_probe() -> void:
 	probe.position = Vector3(0.0, 2.8, -2.5)
 	probe.size = Vector3(9.5, 8.5, 26.0)
 	probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	probe.intensity = 1.15
-	probe.max_distance = 18.0
+	probe.intensity = 1.68
+	probe.max_distance = 22.0
 	probe.box_projection = true
 	probe.interior = false
 	add_child(probe)
@@ -478,9 +488,9 @@ func _make_wet_asphalt_material() -> Material:
 	mat.set_shader_parameter(&"normal_strength", 1.50)
 	mat.set_shader_parameter(&"asphalt_dry_color", Color(0.24, 0.27, 0.30, 1.0))
 	mat.set_shader_parameter(&"asphalt_wet_color", Color(0.08, 0.11, 0.14, 1.0))
-	mat.set_shader_parameter(&"puddle_coverage", 0.56)
-	mat.set_shader_parameter(&"puddle_sharpness", 6.2)
-	mat.set_shader_parameter(&"rain_ripple_strength", 0.50)
+	mat.set_shader_parameter(&"puddle_coverage", 0.64)
+	mat.set_shader_parameter(&"puddle_sharpness", 7.0)
+	mat.set_shader_parameter(&"rain_ripple_strength", 0.62)
 	mat.set_shader_parameter(&"rain_speed", 2.85)
 	mat.set_shader_parameter(&"parallax_depth", 0.022)
 	return mat
@@ -549,11 +559,12 @@ func _make_pbr_standard_mat(tex_prefix: String, tint: Color, rough: float, metal
 		m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 		m.roughness_texture = orm
 		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
-		m.metallic_texture = orm
-		m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
 	m.roughness = rough
 	m.metallic = metal
-	m.metallic_specular = 0.72
+	m.metallic_specular = 0.76
+	m.clearcoat_enabled = true
+	m.clearcoat = 0.34
+	m.clearcoat_roughness = 0.16
 	m.uv1_scale = uv_sc
 	return m
 

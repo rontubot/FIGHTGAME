@@ -321,9 +321,7 @@ func _spawn_broken_planks(center: Vector3, impact_dir: Vector3, strength: float)
 		var mi: MeshInstance3D = MeshInstance3D.new()
 		var bm: BoxMesh = BoxMesh.new()
 		bm.size = p_size
-		var mat: StandardMaterial3D = StandardMaterial3D.new()
-		mat.albedo_color = plank_col.darkened(randf_range(0.0, 0.22))
-		mat.roughness = 0.84
+		var mat: StandardMaterial3D = _make_pbr_obstacle_mat("wainscot_wood", Color(0.86, 0.78, 0.68, 1.0).darkened(randf_range(0.0, 0.22)), 0.76, 0.02, Vector3(1.2, 1.0, 1.0))
 		bm.material = mat
 		mi.mesh = bm
 		plank.add_child(mi)
@@ -408,12 +406,12 @@ func _upgrade_visuals() -> void:
 			_damage_tint_meshes.append(mi)
 		return
 
-	# Reemplazar el cubo plano greybox por una caja de carga detallada o mesa industrial con patas reales
-	var base_color: Color = Color(0.32, 0.22, 0.14, 1.0)
+	# Reemplazar el cubo plano greybox por una caja de carga detallada o mesa industrial con patas reales y texturas PBR
+	var base_color: Color = Color(0.84, 0.76, 0.68, 1.0)
 	for mi: MeshInstance3D in existing_meshes:
 		var m: Material = mi.get_active_material(0)
 		if m is StandardMaterial3D:
-			base_color = (m as StandardMaterial3D).albedo_color
+			base_color = (m as StandardMaterial3D).albedo_color.lightened(0.32)
 		mi.visible = false
 
 	if kind == ObstacleKind.INDUSTRIAL_TABLE:
@@ -427,9 +425,9 @@ func _build_reinforced_crate_visual(parent: Node3D, base_color: Color) -> void:
 	var sy: float = box_size.y
 	var sz: float = box_size.z
 
-	var inner_mat: StandardMaterial3D = _make_std_mat(base_color.darkened(0.24), 0.86, 0.02)
-	var frame_mat: StandardMaterial3D = _make_std_mat(base_color.lightened(0.06), 0.78, 0.04)
-	var iron_mat: StandardMaterial3D = _make_std_mat(Color(0.14, 0.16, 0.18, 1.0), 0.42, 0.75)
+	var inner_mat: StandardMaterial3D = _make_pbr_obstacle_mat("wainscot_wood", base_color.darkened(0.08), 0.68, 0.03, Vector3(1.2, 1.2, 1.0))
+	var frame_mat: StandardMaterial3D = _make_pbr_obstacle_mat("wainscot_wood", base_color.lightened(0.08), 0.56, 0.05, Vector3(1.6, 1.6, 1.0))
+	var iron_mat: StandardMaterial3D = _make_pbr_obstacle_mat("shutter", Color(0.58, 0.64, 0.70, 1.0), 0.34, 0.78, Vector3(1.4, 1.4, 1.0))
 
 	# Núcleo de tablones interiores (ligeramente remetido para crear sombra real)
 	_add_part(parent, Vector3.ZERO, Vector3(sx * 0.90, sy * 0.92, sz * 0.90), inner_mat, true)
@@ -474,8 +472,14 @@ func _build_industrial_table_visual(parent: Node3D, base_color: Color) -> void:
 	var sy: float = box_size.y
 	var sz: float = box_size.z
 
-	var top_mat: StandardMaterial3D = _make_std_mat(base_color.darkened(0.10), 0.66, 0.14)
-	var steel_mat: StandardMaterial3D = _make_std_mat(Color(0.14, 0.16, 0.19, 1.0), 0.40, 0.78)
+	var top_mat: StandardMaterial3D = _make_pbr_obstacle_mat("hallway_wood", base_color.lightened(0.10), 0.40, 0.08, Vector3(1.5, 1.2, 1.0))
+	top_mat.clearcoat_enabled = true
+	top_mat.clearcoat = 0.52
+	top_mat.clearcoat_roughness = 0.14
+	var steel_mat: StandardMaterial3D = _make_pbr_obstacle_mat("shutter", Color(0.56, 0.62, 0.68, 1.0), 0.32, 0.80, Vector3(1.4, 1.4, 1.0))
+	steel_mat.clearcoat_enabled = true
+	steel_mat.clearcoat = 0.36
+	steel_mat.clearcoat_roughness = 0.18
 
 	# Tablero superior sólido con borde metálico
 	var top_h: float = 0.085
@@ -507,6 +511,31 @@ func _add_part(parent: Node3D, local_pos: Vector3, sz: Vector3, mat: Material, t
 	if track_damage:
 		_damage_tint_meshes.append(mi)
 	return mi
+
+
+func _make_pbr_obstacle_mat(tex_prefix: String, tint: Color, rough: float, metal: float, uv_sc: Vector3) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.albedo_color = tint
+	var alb: Texture2D = load("res://assets/textures/pbr/%s_albedo.jpg" % tex_prefix) as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/%s_normal.png" % tex_prefix) as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/%s_orm.png" % tex_prefix) as Texture2D
+	if alb != null:
+		m.albedo_texture = alb
+	if nrm != null:
+		m.normal_enabled = true
+		m.normal_texture = nrm
+		m.normal_scale = 1.25
+	if orm != null:
+		m.ao_enabled = true
+		m.ao_texture = orm
+		m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.roughness_texture = orm
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	m.roughness = rough
+	m.metallic = metal
+	m.metallic_specular = 0.72
+	m.uv1_scale = uv_sc
+	return m
 
 
 func _make_std_mat(col: Color, rough: float, met: float) -> StandardMaterial3D:

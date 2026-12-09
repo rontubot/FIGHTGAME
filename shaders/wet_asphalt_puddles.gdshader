@@ -132,18 +132,25 @@ void fragment() {
 	vec3 final_wn = normalize(mix(dry_wn, water_wn, puddle_mask * 0.92));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_wn, 0.0)).xyz);
 
-	// Reflejos Fresnel realistas: el árido conserva su textura rugosa y los charcos reflejan las farolas y neones
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.8);
-	float base_r = clamp(orm.g * 0.96, 0.34, 0.94);
-	float damp_r = clamp(base_r * 0.56, 0.16, 0.52);
+	// Reflejos Fresnel intensos en charcos espejo y asfalto mojado (reflejan neón, farolas y cielo tormentoso en Forward+ y WebGL2)
+	float ndotv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float fresnel = pow(1.0 - ndotv, 2.8);
+	float base_r = clamp(orm.g * 0.88, 0.24, 0.86);
+	float damp_r = clamp(base_r * 0.38, 0.08, 0.34);
 	float final_rough = mix(base_r, damp_r, damp_rim);
-	final_rough = mix(final_rough - fresnel * 0.10, 0.028, puddle_mask);
+	final_rough = mix(final_rough - fresnel * 0.18, 0.012, puddle_mask);
 
-	ROUGHNESS = clamp(final_rough, 0.02, 0.95);
-	METALLIC = mix(0.02, 0.12, puddle_mask);
-	SPECULAR = mix(0.52 + fresnel * 0.25, 0.96, puddle_mask);
-	CLEARCOAT = mix(0.20 * damp_rim + fresnel * 0.20, 0.94, puddle_mask);
-	CLEARCOAT_ROUGHNESS = mix(0.28, 0.035, puddle_mask);
-	AO = clamp(mix(orm.r, 1.0, puddle_mask * 0.55), 0.35, 1.0);
-	AO_LIGHT_AFFECT = 0.55;
+	// Destello de reflejo rasante del cielo lluvioso + ondas de lluvia sobre la película de agua (visible incluso sin SSR)
+	float ripple_glint = clamp(length(ripple_n) * 2.8, 0.0, 1.0);
+	vec3 sky_mirror = vec3(0.08, 0.13, 0.19) * (0.28 + fresnel * 1.15) * puddle_mask;
+	vec3 ripple_spark = vec3(0.32, 0.48, 0.56) * ripple_glint * (0.35 + fresnel * 0.85) * puddle_mask;
+	EMISSION = sky_mirror + ripple_spark;
+
+	ROUGHNESS = clamp(final_rough, 0.012, 0.90);
+	METALLIC = mix(0.05, 0.34, puddle_mask);
+	SPECULAR = mix(0.68 + fresnel * 0.32, 1.0, puddle_mask);
+	CLEARCOAT = mix(0.36 * damp_rim + fresnel * 0.32, 1.0, puddle_mask);
+	CLEARCOAT_ROUGHNESS = mix(0.18, 0.012, puddle_mask);
+	AO = clamp(mix(orm.r, 1.0, puddle_mask * 0.68), 0.38, 1.0);
+	AO_LIGHT_AFFECT = 0.48;
 }
