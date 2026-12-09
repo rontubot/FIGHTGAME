@@ -262,8 +262,8 @@ func _build_logo_neon_storefront() -> void:
 	_neon_sign.scale = Vector3(0.92, 0.92, 0.92)
 	_neon_sign.enable_audio_buzz = true
 	_neon_sign.cast_real_light = true
-	_neon_sign.light_energy_base = 4.4
-	_neon_sign.light_range = 13.5
+	_neon_sign.light_energy_base = 3.2
+	_neon_sign.light_range = 10.5
 	_neon_sign.play_startup_ignition = false
 	store_root.add_child(_neon_sign)
 
@@ -304,39 +304,43 @@ func _build_back_streetlight_and_horizon() -> void:
 	var bulb_mi: MeshInstance3D = _add_sphere(lamp_root, Vector3(2.05, 7.12, -14.2), 0.16, bulb_mat)
 	bulb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Luz fría de contraluz optimizada (sin conos poligonales duros ni sombras costosas)
-	var back_light: OmniLight3D = OmniLight3D.new()
+	# Foco frío de contraluz focalizado en la farola del fondo (pozo dramático de luz sin inundar el callejón)
+	var back_light: SpotLight3D = SpotLight3D.new()
 	back_light.name = "StreetlightBackKey"
-	back_light.position = Vector3(1.85, 6.65, -13.8)
-	back_light.light_color = Color(0.72, 0.86, 1.0, 1.0)
-	back_light.light_energy = 4.4
-	back_light.omni_range = 19.5
-	back_light.omni_attenuation = 1.35
+	back_light.position = Vector3(2.05, 7.05, -14.2)
+	back_light.rotation_degrees = Vector3(-84.0, 0.0, 0.0)
+	back_light.light_color = Color(0.70, 0.86, 1.0, 1.0)
+	back_light.light_energy = 9.0
+	back_light.spot_range = 16.5
+	back_light.spot_attenuation = 1.40
+	back_light.spot_angle = 52.0
+	back_light.spot_angle_attenuation = 1.65
 	back_light.shadow_enabled = false
 	back_light.distance_fade_enabled = true
 	back_light.distance_fade_begin = 28.0
 	back_light.distance_fade_length = 6.0
 	lamp_root.add_child(back_light)
 
-	# Halo suave billboard en la farola del fondo (reemplaza el cono sólido geométrico que cortaba la cámara)
-	_add_soft_bulb_halo(lamp_root, Vector3(2.05, 7.12, -14.15), Color(0.66, 0.84, 1.0, 1.0), 2.8, 0.34)
+	# Cono de luz volumétrico con calado profundo y bordes completamente difuminados + halo en bombilla
+	_add_soft_bulb_halo(lamp_root, Vector3(2.05, 7.12, -14.15), Color(0.66, 0.84, 1.0, 1.0), 2.5, 0.34)
+	_add_feathered_light_cone(lamp_root, Vector3(2.05, 7.05, -14.2), 0.16, 3.25, 7.0, Color(0.64, 0.82, 1.0, 1.0), 0.30, 3.45)
 
 	# Faroles murales físicos 3D alineados con StreetLampSouth, StreetLampCenter y StreetLampNorth
-	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 4.75, 11.2), 1.0, Color(1.0, 0.78, 0.46, 1.0), pole_mat)
-	_add_wall_streetlamp(lamp_root, Vector3(4.95, 4.75, -1.5), -1.0, Color(0.70, 0.86, 1.0, 1.0), pole_mat)
-	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 5.05, -11.8), 1.0, Color(1.0, 0.74, 0.42, 1.0), pole_mat)
+	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 4.75, 11.2), 1.0, Color(1.0, 0.76, 0.44, 1.0), pole_mat)
+	_add_wall_streetlamp(lamp_root, Vector3(4.95, 4.75, -1.5), -1.0, Color(0.68, 0.86, 1.0, 1.0), pole_mat)
+	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 5.05, -11.8), 1.0, Color(1.0, 0.72, 0.40, 1.0), pole_mat)
 
 	# Luz industrial compacta de salida de emergencia con cristal texturizado y jaula metálica
-	var exit_box_mat: StandardMaterial3D = _make_pbr_prop_mat("window", Color(0.95, 0.32, 0.20, 1.0), 0.26, 0.10, Vector3(1.0, 1.0, 1.0))
+	var exit_box_mat: StandardMaterial3D = _make_pbr_prop_mat("window", Color(0.95, 0.30, 0.18, 1.0), 0.26, 0.10, Vector3(1.0, 1.0, 1.0))
 	exit_box_mat.emission_enabled = true
-	exit_box_mat.emission = Color(0.95, 0.24, 0.14, 1.0)
-	exit_box_mat.emission_energy_multiplier = 2.0
+	exit_box_mat.emission = Color(0.95, 0.22, 0.12, 1.0)
+	exit_box_mat.emission_energy_multiplier = 1.65
 	_add_box(lamp_root, Vector3(4.90, 3.15, 7.6), Vector3(0.18, 0.28, 0.62), pole_mat)
 	var exit_glow: MeshInstance3D = _add_box(lamp_root, Vector3(4.80, 3.15, 7.6), Vector3(0.06, 0.18, 0.48), exit_box_mat)
 	exit_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Edificio de ladrillo PBR cerrando el fondo del callejón (misma escala de ladrillo que las paredes laterales)
-	var bg_bldg_mat: StandardMaterial3D = _make_pbr_prop_mat("brick", Color(0.20, 0.23, 0.28, 1.0), 0.72, 0.04, Vector3(11.0, 9.5, 1.0))
+	# Edificio de ladrillo PBR oscuro cerrando el fondo del callejón en penumbra
+	var bg_bldg_mat: StandardMaterial3D = _make_pbr_prop_mat("brick", Color(0.10, 0.12, 0.15, 1.0), 0.78, 0.04, Vector3(11.0, 9.5, 1.0))
 	_add_box(lamp_root, Vector3(0.0, 6.5, -21.5), Vector3(16.0, 14.0, 2.0), bg_bldg_mat)
 
 	# Ventana iluminada cálida con textura PBR de cristales/marcos (sin bloque plano amarillo)
@@ -399,7 +403,40 @@ func _add_wall_streetlamp(parent_node: Node3D, wall_pos: Vector3, inward_sign: f
 	bulb_m.emission_energy_multiplier = 5.5
 	var bulb: MeshInstance3D = _add_sphere(parent_node, Vector3(head_x, wall_pos.y - 0.10, wall_pos.z), 0.13, bulb_m)
 	bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_add_soft_bulb_halo(parent_node, Vector3(head_x, wall_pos.y - 0.14, wall_pos.z), glow_col, 1.55, 0.28)
+	_add_soft_bulb_halo(parent_node, Vector3(head_x, wall_pos.y - 0.14, wall_pos.z), glow_col, 1.35, 0.26)
+	# Cono de luz volumétrico profundamente calado y difuminado (bordes invisibles + fade automático cerca de la cámara)
+	_add_feathered_light_cone(parent_node, Vector3(head_x, wall_pos.y - 0.12, wall_pos.z), 0.14, 2.45, 4.65, glow_col, 0.27, 3.55)
+
+
+func _add_feathered_light_cone(parent_node: Node3D, top_pos: Vector3, top_r: float, bot_r: float, height: float, glow_col: Color, intensity_val: float, softness: float) -> void:
+	var sh: Shader = load("res://shaders/volumetric_light_cone.gdshader") as Shader
+	if sh == null:
+		return
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"beam_color", glow_col)
+	sm.set_shader_parameter(&"intensity", intensity_val)
+	sm.set_shader_parameter(&"edge_softness", softness)
+	sm.set_shader_parameter(&"vertical_falloff", 1.48)
+	sm.set_shader_parameter(&"mist_amount", 0.32)
+	sm.set_shader_parameter(&"near_cam_fade_start", 1.6)
+	sm.set_shader_parameter(&"near_cam_fade_end", 4.8)
+
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = top_r
+	cm.bottom_radius = bot_r
+	cm.height = height
+	cm.radial_segments = 24
+	cm.rings = 6
+	cm.cap_top = false
+	cm.cap_bottom = false
+	cm.material = sm
+
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = cm
+	mi.position = top_pos - Vector3(0.0, height * 0.5, 0.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent_node.add_child(mi)
 
 
 func _build_urban_wet_props() -> void:
@@ -659,9 +696,9 @@ func _init_physical_rain_droplet_sim() -> void:
 		for i: int in range(ripple_count):
 			var rmat: ShaderMaterial = ShaderMaterial.new()
 			rmat.shader = ripple_sh
-			rmat.set_shader_parameter(&"ripple_color", Color(0.76, 0.84, 0.88, 1.0))
+			rmat.set_shader_parameter(&"ripple_color", Color(0.72, 0.80, 0.86, 1.0))
 			rmat.set_shader_parameter(&"progress", 1.0)
-			rmat.set_shader_parameter(&"alpha_scale", 0.28)
+			rmat.set_shader_parameter(&"alpha_scale", 0.16)
 			var rmi: MeshInstance3D = MeshInstance3D.new()
 			rmi.name = "RainRipple_%d" % i
 			rmi.mesh = r_quad
