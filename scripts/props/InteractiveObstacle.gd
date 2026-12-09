@@ -13,10 +13,16 @@ enum ObstacleKind {
 	METAL_FIXTURE,
 }
 
+enum SizeTier {
+	MEDIUM,
+	LARGE,
+}
+
 const META_CONTROLLER: StringName = &"interactive_obstacle_ctrl"
 
 var body: StaticBody3D = null
 var kind: ObstacleKind = ObstacleKind.WOOD_CRATE
+var size_tier: SizeTier = SizeTier.MEDIUM
 var box_size: Vector3 = Vector3(1.2, 0.9, 1.2)
 var max_durability: float = 100.0
 var durability: float = 100.0
@@ -29,6 +35,9 @@ var _tilt_vel: Vector2 = Vector2.ZERO
 var _squash_y: float = 0.0
 var _squash_vel: float = 0.0
 var _slide_vel: Vector3 = Vector3.ZERO
+var _shove_active_timer: float = 0.0
+var _shove_kicker: Node3D = null
+var _shove_hit_victims: Array[int] = []
 var _last_impact_ms: int = 0
 var _damage_tint_meshes: Array[MeshInstance3D] = []
 
@@ -75,18 +84,24 @@ func initialize_on_body(target_body: StaticBody3D) -> void:
 				break
 
 	var lname: String = body.name.to_lower()
+	var footprint_area: float = box_size.x * box_size.z
 	if lname.contains("radiator") or lname.contains("metal") or lname.contains("steel") or lname.contains("concrete"):
 		kind = ObstacleKind.METAL_FIXTURE
+		size_tier = SizeTier.LARGE
 		is_breakable = false
 		max_durability = 999.0
 	elif lname.contains("table") or lname.contains("desk") or lname.contains("mesa"):
 		kind = ObstacleKind.INDUSTRIAL_TABLE
+		# Las mesas son medianas: pueden patearse de cerca (arrastre corto + micro-stun) y también usarse en contraataques
+		size_tier = SizeTier.MEDIUM
 		is_breakable = true
 		max_durability = 100.0
 	else:
 		kind = ObstacleKind.WOOD_CRATE
+		# Cajas grandes (huella >= 1.85 m2, p.ej. AlleyCrateNorth / cajas pesadas de carga) -> LARGE; pallets/cajas compactas -> MEDIUM
+		size_tier = SizeTier.LARGE if footprint_area >= 1.85 else SizeTier.MEDIUM
 		is_breakable = true
-		max_durability = 100.0
+		max_durability = 120.0 if size_tier == SizeTier.LARGE else 90.0
 
 	durability = max_durability
 	if not body.has_meta(&"env_vault_height"):
@@ -102,18 +117,26 @@ func _physics_process(delta: float) -> void:
 
 	var dt: float = minf(delta, 0.05)
 
-	# 1. Deslizamiento físico real por el suelo (con comprobación de pared para no clipear nunca)
+	# 1. Deslizamiento físico real por el suelo (con comprobación de pared y choque micro-stun contra luchadores si fue pateado)
+	if _shove_active_timer > 0.0:
+		_shove_active_timer = maxf(0.0, _shove_active_timer - dt)
 	if _slide_vel.length_squared() > 0.0004:
 		var step: Vector3 = _slide_vel * dt
 		step.y = 0.0
 		if _can_slide_step(step):
 			body.global_position += step
 			_nudge_resting_throwables(step, _slide_vel)
+			if _shove_active_timer > 0.0:
+				_check_shove_fighter_collision(_slide_vel)
 		else:
 			# Rebote sordo al topar la caja contra la pared
 			_tilt_vel += Vector2(-_slide_vel.z * 2.4, _slide_vel.x * 2.4)
 			_slide_vel = Vector3.ZERO
-		_slide_vel = _slide_vel.move_toward(Vector3.ZERO, 9.5 * dt)
+			_shove_active_timer = 0.0
+		var drag_rate: float = 11.8 if _shove_active_timer > 0.0 else 9.5
+		_slide_vel = _slide_vel.move_toward(Vector3.ZERO, drag_rate * dt)
+		if _slide_vel.length_squared() <= 0.04:
+			_shove_active_timer = 0.0
 
 	# 2. Resorte amortiguado de balanceo/inclinación y compresión vertical del mueble/caja
 	if _visual_pivot != null:
@@ -162,6 +185,65 @@ func react_to_vault(push_dir: Vector3, strength: float = 1.0) -> void:
 	SoundManager.play_sfx_3d(&"footstep_wet", top_pos, -1.5, 0.84 if kind == ObstacleKind.WOOD_CRATE else 1.08, 70)
 	_spawn_impact_chips(top_pos, flat_dir, 5)
 	_jostle_nearby_throwables(flat_dir, 2.2 * strength)
+
+
+## Patada pesada a un objeto MEDIANO (mesa o caja mediana): se arrastra poco por su peso
+## y si golpea a alguien lo empuja con micro-stun sin hacerle daño letal.
+func kick_shove(push_dir: Vector3, kicker: Node3D) -> bool:
+	if is_broken or body == null or size_tier != SizeTier.MEDIUM or kind == ObstacleKind.METAL_FIXTURE:
+		return false
+	var flat_dir: Vector3 = Vector3(push_dir.x, 0.0, push_dir.z)
+	if flat_dir.length_squared() < 0.001:
+		return false
+	flat_dir = flat_dir.normalized()
+
+	var local_dir: Vector3 = body.global_transform.basis.inverse() * flat_dir
+	_tilt_vel += Vector2(local_dir.z * 3.4, -local_dir.x * 3.4)
+	_squash_vel -= 0.95
+	# Empuje pesado corto (~0.65-0.95m de arrastre con alta fricción)
+	_slide_vel = flat_dir * 3.95
+	_shove_active_timer = 0.36
+	_shove_kicker = kicker
+	_shove_hit_victims.clear()
+
+	var hit_pos: Vector3 = body.global_position + Vector3(0.0, box_size.y * 0.35, 0.0)
+	SoundManager.play_sfx_3d(&"wall_slam", hit_pos, -2.2, 0.78 if kind == ObstacleKind.INDUSTRIAL_TABLE else 0.86, 80)
+	_spawn_impact_chips(hit_pos, flat_dir, 4)
+	_jostle_nearby_throwables(flat_dir, 2.6)
+	return true
+
+
+func _check_shove_fighter_collision(vel: Vector3) -> void:
+	var tree: SceneTree = get_tree()
+	if tree == null or body == null:
+		return
+	var push_dir: Vector3 = Vector3(vel.x, 0.0, vel.z)
+	if push_dir.length_squared() < 0.04:
+		return
+	push_dir = push_dir.normalized()
+	var hit_radius: float = maxf(box_size.x, box_size.z) * 0.52 + 0.44
+
+	for grp: StringName in [&"enemies", &"player"]:
+		for node: Node in tree.get_nodes_in_group(grp):
+			if not (node is FighterBase) or node == _shove_kicker:
+				continue
+			var f: FighterBase = node as FighterBase
+			var fid: int = f.get_instance_id()
+			if _shove_hit_victims.has(fid):
+				continue
+			var diff: Vector3 = f.global_position - body.global_position
+			if absf(diff.y) > 1.25:
+				continue
+			if Vector2(diff.x, diff.z).length() > hit_radius:
+				continue
+			if f.combat_component != null and f.combat_component.is_alive():
+				_shove_hit_victims.append(fid)
+				# 0 daño de HP: solo empuje físico + micro-stun por el peso de la mesa/caja arrastrada
+				f.combat_component.apply_heavy_object_shove_microstun(push_dir, 4.1, 0.65, 16.0)
+				SoundManager.play_sfx_3d(&"block_impact", f.global_position + Vector3(0.0, 0.95, 0.0), 0.5, 0.82, 90)
+				_slide_vel *= 0.42
+				var local_d: Vector3 = body.global_transform.basis.inverse() * push_dir
+				_tilt_vel -= Vector2(local_d.z * 2.2, -local_d.x * 2.2)
 
 
 ## Reacción física fuerte cuando un luchador choca al esquivar, tropieza o es estampado contra el objeto.

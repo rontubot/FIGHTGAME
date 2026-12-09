@@ -121,32 +121,49 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event.is_action_pressed(&"attack_light"):
 		_exit_stealth()
+		if env_component != null and env_component.has_held_small_prop():
+			env_component.try_throw_held_small_prop(_get_aim_target_world_position())
+			environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_THROWABLE)
+			return
 		_update_mouse_aim_targeting()
 		var strike_dir_l: Vector3 = (-camera_3d.global_transform.basis.z.normalized()) if camera_3d != null else aim_dir
 		combat_component.request_light_attack(strike_dir_l, int(_aim_selected_height), _aim_selected_target)
 	elif event.is_action_pressed(&"attack_heavy"):
 		_exit_stealth()
+		if env_component != null and env_component.has_held_small_prop():
+			env_component.try_throw_held_small_prop(_get_aim_target_world_position())
+			environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_THROWABLE)
+			return
 		_update_mouse_aim_targeting()
 		var strike_dir_h: Vector3 = (-camera_3d.global_transform.basis.z.normalized()) if camera_3d != null else aim_dir
 		combat_component.request_heavy_attack(strike_dir_h, int(_aim_selected_height), _aim_selected_target)
 	elif event.is_action_pressed(&"throw_weapon"):
-		# Ruedita del mouse: lanza el arma equipada (o un objeto cercano) hacia lo que estés apuntando
+		# Ruedita del mouse: lanza el objeto pequeño agarrado, el arma equipada o patea/lanza si está muy cerca
 		_exit_stealth()
 		var target_pos: Vector3 = _get_aim_target_world_position()
 		if env_component != null:
-			if env_component.try_throw_equipped_weapon(target_pos):
+			if env_component.has_held_small_prop() and env_component.try_throw_held_small_prop(target_pos):
+				environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_THROWABLE)
+			elif env_component.try_throw_equipped_weapon(target_pos):
 				environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_WEAPON)
 			elif env_component.try_use_nearest_throwable_toward(target_pos):
 				environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_THROWABLE)
 	elif event.is_action_pressed(&"interact_pickup"):
+		# PRIORIDAD 1: Contraataque `[E]` siempre gana en combate si hay golpe/proyectil entrante
 		if not combat_component.try_arkham_counter():
 			var visible_target: Node3D = combat_component.find_soft_lock_target(aim_dir, 7.0)
-			var action: StringName = env_component.try_contextual_interact(visible_target, _get_camera_relative_input())
-			if action != &"":
-				environment_action_performed.emit(action)
-			elif CombatDirector.get_active_enemy_count() > 0:
-				# Penaliza spamear [E] al vacío en combate: consume estamina y deja breve apertura
-				combat_component.trigger_counter_whiff()
+			if env_component != null and env_component.has_held_small_prop():
+				env_component.try_throw_held_small_prop(_get_aim_target_world_position())
+				environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_THROWABLE)
+			else:
+				var cam_orig: Vector3 = camera_3d.global_position if camera_3d != null else (global_position + Vector3(0.0, 1.55, 0.0))
+				var cam_fwd: Vector3 = (-camera_3d.global_transform.basis.z.normalized()) if camera_3d != null else aim_dir
+				var action: StringName = env_component.try_contextual_interact(visible_target, _get_camera_relative_input(), cam_orig, cam_fwd)
+				if action != &"":
+					environment_action_performed.emit(action)
+				elif CombatDirector.get_active_enemy_count() > 0:
+					# Penaliza spamear [E] al vacío en combate cuando no apuntas a ningún objeto
+					combat_component.trigger_counter_whiff()
 	elif event.is_action_pressed(&"dodge"):
 		# Toque rápido de [ESPACIO]: esquive situacional de boxeo (Slip / Duck / Pull-Back).
 		# Mantener [ESPACIO] > 0.22s entra suavemente en Guardia Plantada.
@@ -225,6 +242,16 @@ func _physics_process(delta: float) -> void:
 	]:
 		var guard_pressed: bool = Input.is_action_pressed(&"guard") and not plant_pressed
 		var guard_just_pressed: bool = Input.is_action_just_pressed(&"guard") and not plant_pressed
+		if guard_just_pressed and env_component != null and (dodge_component == null or not dodge_component.has_active_incoming_threat()):
+			var aim_fwd_q: Vector3 = _get_mouse_look_forward()
+			var lock_t_q: Node3D = combat_component.find_soft_lock_target(aim_fwd_q, 7.5)
+			var kick_res: StringName = env_component.try_kick_nearby_object(_get_aim_target_world_position(), lock_t_q)
+			if kick_res != &"":
+				if is_stealthing:
+					_exit_stealth()
+				environment_action_performed.emit(kick_res)
+				guard_pressed = false
+				guard_just_pressed = false
 		if guard_pressed and is_stealthing:
 			_exit_stealth()
 		combat_component.set_guarding(guard_pressed, guard_just_pressed)

@@ -4936,24 +4936,25 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 
 
 func _pose_takedown_flurry(elapsed: float) -> Dictionary:
-	var step_idx: int = 0 if elapsed < 0.16 else (1 if elapsed < 0.32 else 2)
+	# Remate KO rápido, seco y conciso (0.38s total): carga explosiva con mano guía + derechazo/gancho fulminante a la mandíbula
+	var step_idx: int = 0 if elapsed < 0.13 else 1
 	if step_idx != _takedown_step_idx:
 		_takedown_step_idx = step_idx
 		_capture_launch_pose()
 	var target: Dictionary
 	var local_t: float = 0.0
 	if step_idx == 0:
-		_set_fist_highlight(&"hand_l", true, 1.8)
-		target = _pose_boxing_attack_key(&"boxing_jab_l", false)
-		local_t = clampf(elapsed / 0.13, 0.0, 1.0)
-	elif step_idx == 1:
-		_set_fist_highlight(&"hand_r", true, 1.8)
-		target = _pose_boxing_attack_key(&"boxing_cross_r", false)
-		local_t = clampf((elapsed - 0.16) / 0.13, 0.0, 1.0)
+		# Fase 0 (0.00-0.13s): carga tensa compacta con paso corto y torsión de cadera preparando el golpe definitivo
+		_set_fist_highlight(&"hand_r", true, 2.0)
+		target = _pose_boxing_attack_key(&"boxing_overhand_r", true)
+		local_t = clampf(elapsed / 0.11, 0.0, 1.0)
 	else:
-		_set_fist_highlight(&"hand_r", true, 2.2)
-		target = _pose_boxing_attack_key(&"boxing_uppercut_r", false)
-		local_t = clampf((elapsed - 0.32) / 0.15, 0.0, 1.0)
+		# Fase 1 (0.13-0.38s): descarga brutal y limpia de golpe KO directo a la mandíbula con giro completo de hombros
+		_set_fist_highlight(&"hand_r", true, 2.8)
+		target = _pose_boxing_attack_key(&"boxing_cross_r", false)
+		target["chest"] = (target.get("chest", Vector3.ZERO) as Vector3) + Vector3(-8.0, 18.0, -6.0)
+		target["pelvis"] = (target.get("pelvis", Vector3.ZERO) as Vector3) + Vector3(0.0, 14.0, 0.0)
+		local_t = clampf((elapsed - 0.13) / 0.09, 0.0, 1.0)
 	var ease_t: float = smoothstep(0.0, 1.0, local_t)
 	return _blend_poses(_launch_pose if not _launch_pose.is_empty() else target, target, ease_t)
 

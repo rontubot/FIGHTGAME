@@ -56,11 +56,9 @@ func _ready() -> void:
 	throw_damage = clampf(throw_damage * 0.56, 7.0, 13.0)
 	throw_structure_damage = clampf(throw_structure_damage * 0.48, 14.0, 26.0)
 
-	# Botellas/vidrio se rompen al 1er impacto; objetos duros (microondas/cajas/extintores/armas) aguantan max_uses (2) antes de partirse
-	var lower_name: String = display_name.to_lower()
-	if lower_name.contains("bottle") or lower_name.contains("botella") or lower_name.contains("glass") or lower_name.contains("vidrio"):
-		max_uses = 1
-	remaining_uses = maxi(1, max_uses)
+	# Todos los objetos pequeños arrojables/pateables se rompen tras impactar a un luchador (1 uso efectivo en combate)
+	max_uses = 1
+	remaining_uses = 1
 
 	for child: Node in get_children():
 		if child is MeshInstance3D:
@@ -440,10 +438,10 @@ func _on_body_entered(body: Node) -> void:
 		body.call(&"receive_hit", thrower, hit_attack, hit_dir, global_position)
 		if body is Node3D:
 			prop_hit_fighter.emit(self, body as Node3D, throw_damage)
-		# Rebote físico realista hacia atrás/arriba al golpear al rival antes de caer al suelo
-		linear_velocity = (-hit_dir * 2.4) + Vector3(randf_range(-1.1, 1.1), 1.8, randf_range(-1.1, 1.1))
-		angular_velocity = Vector3(randf_range(-10.0, 10.0), randf_range(-10.0, 10.0), randf_range(-10.0, 10.0))
-		_finish_impact(true)
+		# Al impactar contra una persona el objeto pequeño se rompe de inmediato (jamás vuelve a lanzarse/patearse)
+		remaining_uses = 0
+		_end_flight(false)
+		_shatter_prop()
 	elif body.is_in_group(&"env_door"):
 		if body.has_meta(&"door_controller"):
 			var door_v: Variant = body.get_meta(&"door_controller")

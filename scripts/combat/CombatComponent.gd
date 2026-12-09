@@ -40,8 +40,8 @@ signal moveset_changed(new_moveset: MovesetResource)
 ## Paso corto y realista de boxeo en corta distancia (sin efecto teletransporte; a media/larga distancia entra con slips).
 @export var magnetic_lunge_speed: float = 5.6
 @export var max_lunge_step: float = 0.78
-@export var takedown_range: float = 2.5
-@export var takedown_duration: float = 0.55
+@export var takedown_range: float = 1.85
+@export var takedown_duration: float = 0.38
 @export var knockdown_duration: float = 2.65
 @export var structure_broken_duration: float = 3.2
 @export var wall_slam_stun_duration: float = 0.85
@@ -177,6 +177,7 @@ var _lucidity_focus_timer: float = 0.0
 var _lucidity_focus_duration: float = 2.25
 var _inspired_strike_timer: float = 0.0
 var _is_lucidity_slowmo_active: bool = false
+var _env_counter_combo_toggle: int = 0
 
 
 func _exit_tree() -> void:
@@ -1508,12 +1509,40 @@ func _execute_arkham_counter_on(attacker: Node3D, plan: Dictionary) -> bool:
 
 	# Cancelar cualquier ataque propio en curso para atrapar el brazo con fluidez
 	_cancel_active_attack()
+	if env_component != null and env_component.has_held_small_prop():
+		env_component.drop_held_small_prop()
 	soft_lock_target = attacker
 	_face_target_instantly(attacker)
 
 	var style: CombatEnums.CounterStyle = plan.get("style", CombatEnums.CounterStyle.ARM_TRAP_TAKEDOWN) as CombatEnums.CounterStyle
 	var is_ko: bool = bool(plan.get("is_ko_finisher", false))
-	var total_lock_time: float = 0.58 if is_ko else 0.52
+
+	# COMBINACIÓN CREATIVA CON OBJETO GRANDE CERCANO: si hay una caja grande/mesa junto al rival,
+	# el contraataque lo estampa contra el objeto o lo empuja contra el objeto y remata al rebote!
+	var env_obs: InteractiveObstacle = null
+	var env_combo_mode: int = 0 # 0 = normal, 1 = estampa contra objeto, 2 = empuje contra objeto + golpe de remate KO
+	if style != CombatEnums.CounterStyle.LEDGE_THROW_COUNTER and env_component != null:
+		env_obs = env_component.find_nearby_large_combat_obstacle(attacker.global_position, 2.75)
+		if env_obs != null and env_obs.body != null:
+			_env_counter_combo_toggle = (_env_counter_combo_toggle + 1) % 2
+			env_combo_mode = 1 if _env_counter_combo_toggle == 0 else 2
+			plan = plan.duplicate()
+			plan["env_object_combo"] = env_combo_mode
+			plan["env_obstacle"] = env_obs
+			plan["title"] = "★ ESTAMPA CONTRA OBJETO" if env_combo_mode == 1 else "★ EMPUJE + REMATE KO"
+			var att_c_check: CombatComponent = _get_combat_component(attacker)
+			if att_c_check != null and not _is_node_boss(attacker):
+				var low_hp_or_bal: bool = (att_c_check.current_hp <= att_c_check.max_hp * 0.58) or (att_c_check.current_structure <= att_c_check.max_structure * 0.45)
+				if low_hp_or_bal:
+					is_ko = true
+					plan["is_ko_finisher"] = true
+					plan["hp_damage"] = maxf(float(plan.get("hp_damage", 16.0)) + 28.0, att_c_check.current_hp + 20.0)
+				else:
+					plan["hp_damage"] = float(plan.get("hp_damage", 14.0)) + (24.0 if env_combo_mode == 1 else 28.0)
+				plan["structure_damage"] = float(plan.get("structure_damage", 34.0)) + 52.0
+				plan["causes_knockdown"] = is_ko or env_combo_mode == 1
+
+	var total_lock_time: float = 0.52 if env_combo_mode > 0 else (0.56 if is_ko else 0.50)
 
 	# Sincronizar al rival dentro de la llave (`GRAPPLED_VICTIM`)
 	var attacker_combat: CombatComponent = _get_combat_component(attacker)
@@ -1526,30 +1555,48 @@ func _execute_arkham_counter_on(attacker: Node3D, plan: Dictionary) -> bool:
 	arkham_counter_executed.emit(attacker, plan)
 	# Breve cámara lenta orgánica en tiempo real (~0.55s) para resaltar la reacción y llave del contraataque
 	if target_group == &"enemies":
-		_trigger_counter_slowmo(counter_slowmo_scale, 0.68 if is_ko else counter_slowmo_duration)
+		_trigger_counter_slowmo(counter_slowmo_scale, 0.65 if is_ko else counter_slowmo_duration)
 
 	# Paso natural de cierre para sujetar el brazo del rival a distancia real de agarre (1.02m)
-	_perform_magnetic_lunge(attacker, 1.02, 0.14)
+	_perform_magnetic_lunge(attacker, 1.02, 0.13)
 
-	# Fase 1 (0.17s): Torsión de muñeca/codo — ambos cuerpos se tuercen sincronizados
-	get_tree().create_timer(0.17).timeout.connect(func() -> void:
+	# Fase 1 (0.15s): Torsión de muñeca/codo o empujón inicial directo contra el objeto grande
+	get_tree().create_timer(0.15).timeout.connect(func() -> void:
 		if not is_alive() or current_state != CombatEnums.CombatState.COUNTERING or not is_instance_valid(attacker):
 			return
 		_face_target_instantly(attacker)
 		counter_choreography_phase.emit(style, 1)
 		if attacker_combat != null and attacker_combat.is_alive():
 			attacker_combat.advance_grappled_victim_phase(1)
-		camera_impact_impulse.emit(0.22)
+		if env_combo_mode == 2 and env_obs != null and is_instance_valid(env_obs) and env_obs.body != null:
+			# Empuja al rival de espaldas contra la caja grande antes de rematarlo al rebote
+			var to_o: Vector3 = env_obs.body.global_position - attacker.global_position
+			to_o.y = 0.0
+			var to_o_dir: Vector3 = to_o.normalized() if to_o.length_squared() > 0.01 else _get_forward_dir()
+			env_obs.apply_physical_impact(to_o_dir, 1.45, 30.0)
+			SoundManager.play_sfx_3d(&"wall_slam", env_obs.body.global_position + Vector3(0.0, 0.65, 0.0), 1.0, 0.90, 90)
+			camera_impact_impulse.emit(0.38)
+		else:
+			camera_impact_impulse.emit(0.24)
 	)
 
-	# Fase 2 (0.36s): Resolución de la llave — empuje táctico / stun breve o incapacitación si estaba muy dañado
-	get_tree().create_timer(0.36).timeout.connect(func() -> void:
+	# Fase 2 (0.33s): Resolución — estampa brutal contra la caja, remate al rebote o llave estándar
+	get_tree().create_timer(0.33).timeout.connect(func() -> void:
 		if not is_alive() or not is_instance_valid(attacker):
 			return
 		_face_target_instantly(attacker)
 		counter_choreography_phase.emit(style, 2)
 		if attacker_combat != null and attacker_combat.is_alive():
 			attacker_combat.advance_grappled_victim_phase(2)
+		if env_combo_mode == 1 and env_obs != null and is_instance_valid(env_obs) and env_obs.body != null:
+			var slam_d: Vector3 = env_obs.body.global_position - owner_body.global_position
+			slam_d.y = 0.0
+			var slam_n: Vector3 = slam_d.normalized() if slam_d.length_squared() > 0.01 else _get_forward_dir()
+			env_obs.apply_physical_impact(slam_n, 1.95, 54.0)
+			SoundManager.play_sfx_3d(&"wall_slam", env_obs.body.global_position + Vector3(0.0, 0.72, 0.0), 2.5, 0.84, 110)
+			SoundManager.play_sfx_3d(&"punch_heavy", attacker.global_position + Vector3(0.0, 1.25, 0.0), 2.0, 0.88, 100)
+		elif env_combo_mode == 2:
+			SoundManager.play_sfx_3d(&"punch_heavy", attacker.global_position + Vector3(0.0, 1.38, 0.0), 3.0, 0.86, 120)
 		_deliver_arkham_counter_impact(attacker, plan)
 	)
 	return true
@@ -1617,6 +1664,30 @@ func apply_parry_recoil(stun_duration: float = 0.92, structure_loss: float = 28.
 		_set_state(CombatEnums.CombatState.STUNNED)
 		_stun_total_duration = stun_duration
 		_state_timer = stun_duration
+
+
+## Empuje físico + micro-stun SIN daño de HP cuando una mesa o caja mediana pateada choca contra un luchador.
+func apply_heavy_object_shove_microstun(push_dir: Vector3, push_speed: float = 4.1, stun_duration: float = 0.65, structure_loss: float = 16.0) -> void:
+	if not is_alive():
+		return
+	if current_state in [CombatEnums.CombatState.TAKEDOWN_ATTACKER, CombatEnums.CombatState.TAKEDOWN_VICTIM, CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.DEAD]:
+		return
+	_cancel_active_attack()
+	var flat_d: Vector3 = Vector3(push_dir.x, 0.0, push_dir.z)
+	flat_d = flat_d.normalized() if flat_d.length_squared() > 0.001 else -_get_forward_dir()
+	_knockback_velocity = flat_d * clampf(push_speed, 2.2, 5.5)
+	_wall_slam_checked = false
+	_set_structure(current_structure - structure_loss)
+	if current_structure <= 0.0:
+		_set_state(CombatEnums.CombatState.STRUCTURE_BROKEN)
+		_state_timer = structure_broken_duration
+		structure_broken.emit(owner_body)
+	else:
+		_set_state(CombatEnums.CombatState.STUNNED)
+		_stun_total_duration = clampf(stun_duration, 0.45, 0.85)
+		_state_timer = _stun_total_duration
+	var local_d: Vector3 = (visual_root.global_transform.basis.inverse() * flat_d) if visual_root != null else Vector3.BACK
+	physical_impact_applied.emit(CombatEnums.HitZone.BODY, local_d, 0.72, false, current_structure / maxf(1.0, max_structure), CombatEnums.BalanceLossDirection.BACK)
 
 
 func apply_knockdown(duration: float = -1.0) -> void:
@@ -1723,26 +1794,51 @@ func try_takedown(input_dir_world: Vector3) -> bool:
 	if victim == null or _is_node_boss(victim):
 		return false
 
-	var td_attack: AttackData = current_moveset.get_takedown_attack()
+	var raw_td: AttackData = current_moveset.get_takedown_attack()
+	var td_attack: AttackData = raw_td.duplicate() as AttackData if raw_td != null else AttackData.new()
+	td_attack.attack_id = &"ko_finisher_decisive"
+	td_attack.display_name = "GOLPE DE KO"
+	td_attack.attack_type = CombatEnums.AttackType.HEAVY
+	td_attack.attack_height = CombatEnums.AttackHeight.HIGH
+	td_attack.hp_damage = 999.0
+	td_attack.structure_damage = 140.0
+	td_attack.knockback_force = 8.4
+	td_attack.guard_break = true
+	td_attack.is_ko_finisher = true
+	td_attack.hitstop_duration = 0.075
+
 	soft_lock_target = victim
 	_face_target_instantly(victim)
-	_perform_magnetic_lunge(victim, 1.05, 0.16)
+	# Paso corto y explosivo a distancia de nocaut real (0.86m) en 0.11s
+	_perform_magnetic_lunge(victim, 0.86, 0.11)
 
+	var fast_td_dur: float = clampf(takedown_duration, 0.34, 0.42)
 	_set_state(CombatEnums.CombatState.TAKEDOWN_ATTACKER)
-	_state_timer = takedown_duration
+	_state_timer = fast_td_dur
 	takedown_started.emit(owner_body, victim)
+	if owner_body != null:
+		SoundManager.play_sfx_3d(&"whoosh_heavy", owner_body.global_position + Vector3(0.0, 1.38, 0.0), 1.5, 0.92, 90)
 
-	# Inmovilizar víctima y ejecutar remate al concluir la ventana de takedown
+	# Inmovilizar víctima durante la descarga seca del golpe de KO
 	var victim_combat: CombatComponent = _get_combat_component(victim)
 	if victim_combat != null:
-		victim_combat.enter_takedown_victim_state(takedown_duration + 0.1)
+		victim_combat.enter_takedown_victim_state(fast_td_dur + 0.06)
 
-	get_tree().create_timer(takedown_duration * 0.72).timeout.connect(func() -> void:
+	get_tree().create_timer(fast_td_dur * 0.54).timeout.connect(func() -> void:
 		if not is_alive() or not is_instance_valid(victim):
 			return
-		var hit_dir: Vector3 = (victim.global_position - owner_body.global_position).normalized()
+		var hit_dir: Vector3 = (victim.global_position - owner_body.global_position)
+		hit_dir.y = 0.0
+		hit_dir = hit_dir.normalized() if hit_dir.length_squared() > 0.001 else _get_forward_dir()
+		var jaw_pos: Vector3 = victim.global_position + Vector3(0.0, 1.48, 0.0)
+		SoundManager.play_sfx_3d(&"punch_heavy", jaw_pos, 3.8, 0.80, 140)
+		SoundManager.play_sfx_3d(&"wall_slam", jaw_pos, 1.8, 1.15, 110)
 		if victim.has_method(&"receive_hit"):
-			victim.call(&"receive_hit", owner_body, td_attack, hit_dir)
+			victim.call(&"receive_hit", owner_body, td_attack, hit_dir, jaw_pos)
+		camera_impact_impulse.emit(0.88)
+		_trigger_hitstop(0.075)
+		if target_group == &"enemies":
+			_trigger_counter_slowmo(0.38, 0.28)
 		# Recompensa Sifu/Arkham: restaurar parte de salud y postura al completar remate
 		_set_hp(current_hp + max_hp * 0.12)
 		_set_structure(current_structure + max_structure * 0.35)

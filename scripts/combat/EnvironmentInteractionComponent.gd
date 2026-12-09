@@ -22,9 +22,10 @@ const GROUP_THROWABLE: StringName = &"env_throwable"
 const GROUP_WEAPON: StringName = &"env_weapon"
 
 @export_group("Interaction Radii")
-@export var pickup_radius: float = 2.4
-@export var throwable_kick_radius: float = 2.6
-@export var ledge_check_radius: float = 2.8
+@export var pickup_radius: float = 1.72
+@export var throwable_kick_radius: float = 1.38
+@export var medium_obstacle_kick_radius: float = 1.48
+@export var ledge_check_radius: float = 2.6
 @export var door_interact_radius: float = 2.05
 @export var vault_check_distance: float = 1.45
 
@@ -49,6 +50,8 @@ var _env_action_timer: float = 0.0
 var _bump_cooldown: float = 0.0
 var _active_grabbed_prop: ThrowableProp = null
 var _active_grab_socket: StringName = &"hand_r"
+var _held_small_prop: ThrowableProp = null
+var _held_small_socket: StringName = &"hand_r"
 
 var _vault_obstacle: Node3D = null
 var _vault_start_pos: Vector3 = Vector3.ZERO
@@ -81,6 +84,14 @@ func _physics_process(delta: float) -> void:
 			_active_grabbed_prop.global_position = _active_grabbed_prop.global_position.lerp(hand_pos, clampf(26.0 * delta, 0.0, 1.0))
 		else:
 			_active_grabbed_prop = null
+	if _held_small_prop != null:
+		if is_instance_valid(_held_small_prop) and owner_body != null and not _held_small_prop.is_thrown:
+			var hold_pos: Vector3 = _get_hand_socket_world_pos(_held_small_socket)
+			_held_small_prop.global_position = _held_small_prop.global_position.lerp(hold_pos, clampf(28.0 * delta, 0.0, 1.0))
+			_held_small_prop.linear_velocity = Vector3.ZERO
+			_held_small_prop.angular_velocity = Vector3.ZERO
+		else:
+			_held_small_prop = null
 
 
 func setup(body: CharacterBody3D, visual: Node3D) -> void:
@@ -106,15 +117,24 @@ func consume_weapon_durability(amount: int = 1) -> bool:
 	return false
 
 
-## Evalúa automáticamente la mejor interacción contextual al pulsar Interact (`E`):
-## Prioridad: 1) Lanzar enemigo aturdido por `env_ledge`, 2) Recoger `env_weapon`,
-## 3) Patear/Arrojar `env_throwable`. (El parkour sobre cajas/mesas se ejecuta SOLO con `[Shift]`).
-func try_contextual_interact(preferred_target: Node3D, _preferred_move_dir: Vector3 = Vector3.ZERO) -> StringName:
+## Evalúa interacción contextual con `[E]` exigiendo que la vista/mouse apunte al objeto pequeño o arma
+## (para no robar jamás el `[E]` de contraataque en medio de una pelea).
+func try_contextual_interact(preferred_target: Node3D, _preferred_move_dir: Vector3 = Vector3.ZERO, cam_origin: Vector3 = Vector3.ZERO, cam_fwd: Vector3 = Vector3.ZERO) -> StringName:
 	if owner_body == null or is_vaulting or is_interacting_env:
 		return &""
 
 	if preferred_target != null and try_ledge_throw(preferred_target):
 		return GROUP_LEDGE
+
+	var use_view_aim: bool = cam_fwd.length_squared() > 0.01
+	if use_view_aim:
+		var aimed_wep: WeaponProp = find_aimed_weapon(cam_origin, cam_fwd, pickup_radius)
+		if aimed_wep != null and _pickup_specific_weapon(aimed_wep):
+			return GROUP_WEAPON
+		var aimed_prop: ThrowableProp = find_aimed_small_prop(cam_origin, cam_fwd, pickup_radius)
+		if aimed_prop != null and try_grab_small_prop(aimed_prop):
+			return &"grab_small_prop"
+		return &""
 
 	if try_pickup_nearest_weapon():
 		return GROUP_WEAPON
@@ -125,12 +145,212 @@ func try_contextual_interact(preferred_target: Node3D, _preferred_move_dir: Vect
 	return &""
 
 
+func has_held_small_prop() -> bool:
+	return _held_small_prop != null and is_instance_valid(_held_small_prop) and not _held_small_prop.is_thrown
+
+
+func drop_held_small_prop() -> void:
+	if _held_small_prop != null and is_instance_valid(_held_small_prop):
+		_held_small_prop.freeze = false
+		_held_small_prop.is_claimed = false
+	_held_small_prop = null
+
+
+## Agarra un objeto pequeño con la mano al apuntarle y pulsar `[E]` (listo para lanzar con `[LMB]`, `[Rueda]` o `[E]`).
+func try_grab_small_prop(prop: ThrowableProp) -> bool:
+	if prop == null or not is_instance_valid(prop) or not prop.can_be_thrown() or owner_body == null or is_interacting_env:
+		return false
+	if has_held_small_prop():
+		drop_held_small_prop()
+
+	var rel_y: float = prop.global_position.y - owner_body.global_position.y
+	var is_ground: bool = rel_y < 0.48
+	var total_dur: float = 0.24 if is_ground else 0.19
+	var grab_delay: float = 0.11 if is_ground else 0.08
+	var use_left: bool = has_weapon_equipped()
+	var hand_sock: StringName = &"hand_l" if use_left else &"hand_r"
+
+	prop.is_claimed = true
+	is_interacting_env = true
+	_env_action_timer = total_dur
+	_face_world_position(prop.global_position)
+
+	var anim: ProceduralStickmanAnimator = _get_stickman_animator()
+	if anim != null:
+		anim.play_env_interaction(&"pickup_ground" if is_ground else &"pickup_mid", total_dur)
+
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		prop.is_claimed = false
+		is_interacting_env = false
+		return false
+
+	tree.create_timer(grab_delay).timeout.connect(func() -> void:
+		if not is_instance_valid(self) or not is_instance_valid(owner_body) or not is_instance_valid(prop):
+			return
+		var combat_c: CombatComponent = owner_body.get_node_or_null("Components/CombatComponent") as CombatComponent
+		if combat_c != null and (not combat_c.is_alive() or combat_c.current_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.WALL_SLAMMED]):
+			prop.is_claimed = false
+			return
+		prop.freeze = true
+		prop.linear_velocity = Vector3.ZERO
+		prop.angular_velocity = Vector3.ZERO
+		_held_small_socket = hand_sock
+		_held_small_prop = prop
+		SoundManager.play_sfx_3d(&"whoosh_light", owner_body.global_position + Vector3(0.0, 1.0, 0.0), -2.5, 1.28, 70)
+	)
+	return true
+
+
+## Lanza el objeto pequeño que el personaje lleva agarrado en la mano hacia el punto exacto donde apunta el mouse.
+func try_throw_held_small_prop(target_world_pos: Vector3) -> bool:
+	if not has_held_small_prop() or owner_body == null or is_interacting_env:
+		return false
+	var prop: ThrowableProp = _held_small_prop
+	var use_left: bool = (_held_small_socket == &"hand_l")
+	_held_small_prop = null
+	_active_grab_socket = _held_small_socket
+	_active_grabbed_prop = prop
+
+	var total_dur: float = 0.26
+	var release_delay: float = 0.11
+	_consume_throw_stamina(6.0)
+	_throw_cooldown = 0.45
+	is_interacting_env = true
+	_env_action_timer = total_dur
+	_face_world_position(target_world_pos)
+
+	var anim: ProceduralStickmanAnimator = _get_stickman_animator()
+	if anim != null:
+		anim.play_env_interaction(&"prop_throw_l" if use_left else &"prop_throw_r", total_dur)
+
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		_active_grabbed_prop = null
+		prop.freeze = false
+		prop.is_claimed = false
+		is_interacting_env = false
+		return false
+
+	tree.create_timer(release_delay).timeout.connect(func() -> void:
+		if not is_instance_valid(self) or not is_instance_valid(owner_body):
+			_active_grabbed_prop = null
+			return
+		var released_from: Vector3 = _get_hand_socket_world_pos(&"hand_l" if use_left else &"hand_r")
+		_active_grabbed_prop = null
+		if not is_instance_valid(prop) or prop.is_thrown:
+			return
+		SoundManager.play_sfx_3d(&"whoosh_heavy", owner_body.global_position + Vector3(0.0, 1.38, 0.0), 0.2, 1.08, 80)
+		prop.launch_toward(target_world_pos, owner_body, 1.12, false, released_from)
+		throwable_launched.emit(prop, target_world_pos)
+	)
+	return true
+
+
+## Patada contextual con `[Q]` a distancia CORTA y realista:
+## - Objeto PEQUEÑO (<= 1.38m): puntapié rápido que lo dispara al objetivo y se rompe al impactar.
+## - Objeto MEDIANO (mesa/caja mediana <= 1.48m): patada pesada que lo arrastra poco y aplica micro-stun sin daño.
+func try_kick_nearby_object(aim_target_pos: Vector3, preferred_target: Node3D = null) -> StringName:
+	if _throw_cooldown > 0.0 or is_interacting_env or is_vaulting or owner_body == null:
+		return &""
+
+	# 1. Objeto pequeño al alcance real del pie (<= 1.38m y a ras de suelo)
+	var small_prop: ThrowableProp = find_nearest_throwable(throwable_kick_radius)
+	if small_prop != null and small_prop.can_be_thrown():
+		var rel_y: float = small_prop.global_position.y - owner_body.global_position.y
+		if rel_y < 0.52:
+			var target_pos: Vector3 = preferred_target.global_position if (preferred_target != null and is_instance_valid(preferred_target)) else aim_target_pos
+			if _execute_forced_small_prop_kick(small_prop, target_pos):
+				return &"kick_small"
+
+	# 2. Objeto mediano (mesa o caja mediana) justo delante para empujarlo con patada pesada
+	var med_obs: InteractiveObstacle = find_kickable_medium_obstacle(medium_obstacle_kick_radius)
+	if med_obs != null and med_obs.body != null:
+		var kick_dir: Vector3 = med_obs.body.global_position - owner_body.global_position
+		kick_dir.y = 0.0
+		if preferred_target != null and is_instance_valid(preferred_target):
+			var to_enemy: Vector3 = preferred_target.global_position - med_obs.body.global_position
+			to_enemy.y = 0.0
+			if to_enemy.length_squared() > 0.04 and to_enemy.normalized().dot(kick_dir.normalized()) > 0.35:
+				kick_dir = to_enemy
+		kick_dir = kick_dir.normalized() if kick_dir.length_squared() > 0.001 else _get_forward_dir()
+
+		_consume_throw_stamina(9.0)
+		_throw_cooldown = 0.62
+		is_interacting_env = true
+		_env_action_timer = 0.32
+		_face_world_position(med_obs.body.global_position)
+		var anim: ProceduralStickmanAnimator = _get_stickman_animator()
+		if anim != null:
+			anim.play_env_interaction(&"prop_kick_r", 0.32)
+
+		var tree: SceneTree = get_tree()
+		if tree != null:
+			tree.create_timer(0.13).timeout.connect(func() -> void:
+				if not is_instance_valid(self) or not is_instance_valid(owner_body) or not is_instance_valid(med_obs):
+					return
+				SoundManager.play_sfx_3d(&"whoosh_heavy", owner_body.global_position + Vector3(0.0, 0.85, 0.0), 0.4, 0.92, 80)
+				med_obs.kick_shove(kick_dir, owner_body)
+			)
+		return &"kick_medium"
+
+	return &""
+
+
+func _execute_forced_small_prop_kick(prop: ThrowableProp, target_world_pos: Vector3) -> bool:
+	if prop == null or not is_instance_valid(prop) or owner_body == null:
+		return false
+	var ref_basis: Basis = visual_root.global_transform.basis if visual_root != null else owner_body.global_transform.basis
+	var local_prop: Vector3 = ref_basis.inverse() * (prop.global_position - owner_body.global_position)
+	var use_left: bool = local_prop.x < -0.08
+	var anim_action: StringName = &"prop_kick_l" if use_left else &"prop_kick_r"
+	var total_dur: float = 0.28
+	var release_delay: float = 0.12
+
+	prop.is_claimed = true
+	_consume_throw_stamina(7.0)
+	_throw_cooldown = 0.52
+	is_interacting_env = true
+	_env_action_timer = total_dur
+	_face_world_position(prop.global_position)
+
+	var anim: ProceduralStickmanAnimator = _get_stickman_animator()
+	if anim != null:
+		anim.play_env_interaction(anim_action, total_dur)
+
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		prop.is_claimed = false
+		is_interacting_env = false
+		return false
+
+	tree.create_timer(release_delay).timeout.connect(func() -> void:
+		if not is_instance_valid(self) or not is_instance_valid(owner_body) or not is_instance_valid(prop) or prop.is_thrown:
+			return
+		var combat_c: CombatComponent = owner_body.get_node_or_null("Components/CombatComponent") as CombatComponent
+		if combat_c != null and (not combat_c.is_alive() or combat_c.current_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.WALL_SLAMMED]):
+			prop.is_claimed = false
+			return
+		SoundManager.play_sfx_3d(&"punch_light", prop.global_position, -1.0, 0.90, 70)
+		SoundManager.play_sfx_3d(&"whoosh_heavy", owner_body.global_position + Vector3(0.0, 0.75, 0.0), 0.2, 1.12, 80)
+		prop.launch_toward(target_world_pos, owner_body, 1.05, true, Vector3.ZERO)
+		throwable_launched.emit(prop, target_world_pos)
+	)
+	return true
+
+
 ## Recoge físicamente un arma del suelo/mesa: el personaje se orienta, baja la mano hasta el arma
 ## y solo al hacer contacto la levanta y equipa (jamás aparece por teletransporte en la mano).
 func try_pickup_nearest_weapon() -> bool:
 	if is_interacting_env or owner_body == null:
 		return false
 	var weapon: WeaponProp = find_nearest_weapon(pickup_radius)
+	return _pickup_specific_weapon(weapon)
+
+
+func _pickup_specific_weapon(weapon: WeaponProp) -> bool:
+	if is_interacting_env or owner_body == null:
+		return false
 	if weapon == null or weapon.is_picked_up or weapon.is_reserved:
 		return false
 	if not weapon.reserve_pickup():
@@ -1044,12 +1264,149 @@ func find_nearest_throwable(max_radius: float) -> ThrowableProp:
 			var prop: ThrowableProp = node as ThrowableProp
 			if not prop.can_be_thrown():
 				continue
-			if absf(prop.global_position.y - owner_body.global_position.y) > 1.65:
+			if absf(prop.global_position.y - owner_body.global_position.y) > 1.35:
 				continue
 			var d_sq: float = owner_body.global_position.distance_squared_to(prop.global_position)
 			if d_sq < best_dist_sq:
 				best_dist_sq = d_sq
 				best = prop
+	return best
+
+
+## Busca un objeto PEQUEÑO solo si está al alcance físico de la mano Y el mouse/cámara lo está apuntando con la vista.
+func find_aimed_small_prop(cam_origin: Vector3, cam_fwd: Vector3, max_radius: float) -> ThrowableProp:
+	if owner_body == null or cam_fwd.length_squared() < 0.01:
+		return null
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return null
+	var fwd_n: Vector3 = cam_fwd.normalized()
+	var best: ThrowableProp = null
+	var best_score: float = -1.0
+	for node: Node in tree.get_nodes_in_group(GROUP_THROWABLE):
+		if not (node is ThrowableProp):
+			continue
+		var prop: ThrowableProp = node as ThrowableProp
+		if not prop.can_be_thrown():
+			continue
+		var dist_player: float = owner_body.global_position.distance_to(prop.global_position)
+		if dist_player > max_radius or absf(prop.global_position.y - owner_body.global_position.y) > 1.45:
+			continue
+		var to_p: Vector3 = (prop.global_position + Vector3(0.0, 0.14, 0.0)) - cam_origin
+		var cam_d: float = to_p.length()
+		if cam_d < 0.25:
+			continue
+		var aim_dot: float = (to_p / cam_d).dot(fwd_n)
+		# Debe estar claramente dentro de la línea de vista del mouse (~26° de cono o < 0.42m del rayo)
+		var perp_dist: float = (to_p - fwd_n * to_p.dot(fwd_n)).length()
+		if aim_dot < 0.89 and perp_dist > 0.42:
+			continue
+		var score: float = aim_dot * 2.4 - dist_player * 0.45 - perp_dist * 0.8
+		if score > best_score:
+			best_score = score
+			best = prop
+	return best
+
+
+## Busca un arma en el suelo/mesa solo si está al alcance físico Y el mouse/cámara la está apuntando.
+func find_aimed_weapon(cam_origin: Vector3, cam_fwd: Vector3, max_radius: float) -> WeaponProp:
+	if owner_body == null or cam_fwd.length_squared() < 0.01:
+		return null
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return null
+	var fwd_n: Vector3 = cam_fwd.normalized()
+	var best: WeaponProp = null
+	var best_score: float = -1.0
+	for node: Node in tree.get_nodes_in_group(GROUP_WEAPON):
+		if not (node is WeaponProp):
+			continue
+		var w: WeaponProp = node as WeaponProp
+		if w.is_picked_up or w.is_reserved:
+			continue
+		var dist_player: float = owner_body.global_position.distance_to(w.global_position)
+		if dist_player > max_radius:
+			continue
+		var to_w: Vector3 = (w.global_position + Vector3(0.0, 0.12, 0.0)) - cam_origin
+		var cam_d: float = to_w.length()
+		if cam_d < 0.25:
+			continue
+		var aim_dot: float = (to_w / cam_d).dot(fwd_n)
+		var perp_dist: float = (to_w - fwd_n * to_w.dot(fwd_n)).length()
+		if aim_dot < 0.88 and perp_dist > 0.48:
+			continue
+		var score: float = aim_dot * 2.4 - dist_player * 0.45 - perp_dist * 0.8
+		if score > best_score:
+			best_score = score
+			best = w
+	return best
+
+
+## Encuentra un objeto MEDIANO (mesa o caja mediana) justo al frente al alcance de patada con `[Q]`.
+func find_kickable_medium_obstacle(max_dist: float) -> InteractiveObstacle:
+	if owner_body == null:
+		return null
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return null
+	var fwd: Vector3 = _get_forward_dir()
+	var best: InteractiveObstacle = null
+	var best_dist: float = max_dist
+	for node: Node in tree.get_nodes_in_group(GROUP_LOW_OBSTACLE):
+		var ctrl: InteractiveObstacle = InteractiveObstacle.get_controller(node)
+		if ctrl == null or ctrl.is_broken or ctrl.body == null:
+			continue
+		if ctrl.size_tier != InteractiveObstacle.SizeTier.MEDIUM or ctrl.kind == InteractiveObstacle.ObstacleKind.METAL_FIXTURE:
+			continue
+		var diff: Vector3 = ctrl.body.global_position - owner_body.global_position
+		if absf(diff.y) > 1.15:
+			continue
+		var horiz_d: float = Vector2(diff.x, diff.z).length()
+		var edge_d: float = maxf(0.0, horiz_d - maxf(ctrl.box_size.x, ctrl.box_size.z) * 0.45)
+		if edge_d > best_dist:
+			continue
+		var flat_d: Vector3 = Vector3(diff.x, 0.0, diff.z).normalized()
+		if flat_d.dot(fwd) < 0.35:
+			continue
+		best_dist = edge_d
+		best = ctrl
+	return best
+
+
+## Devuelve `&"small"` o `&"medium"` si el jugador tiene un objeto pateable justo a distancia de pie `[Q]`.
+func find_kickable_object_hint() -> StringName:
+	var sp: ThrowableProp = find_nearest_throwable(throwable_kick_radius)
+	if sp != null and sp.can_be_thrown() and (sp.global_position.y - owner_body.global_position.y) < 0.52:
+		return &"small"
+	if find_kickable_medium_obstacle(medium_obstacle_kick_radius) != null:
+		return &"medium"
+	return &""
+
+
+## Encuentra una caja/objeto GRANDE (o mesa robusta) junto a un rival en combate para combinaciones de contraataque KO.
+func find_nearby_large_combat_obstacle(center_pos: Vector3, max_dist: float = 2.75) -> InteractiveObstacle:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return null
+	var best: InteractiveObstacle = null
+	var best_score: float = 1e9
+	for node: Node in tree.get_nodes_in_group(GROUP_LOW_OBSTACLE):
+		var ctrl: InteractiveObstacle = InteractiveObstacle.get_controller(node)
+		if ctrl == null or ctrl.is_broken or ctrl.body == null:
+			continue
+		var diff: Vector3 = ctrl.body.global_position - center_pos
+		if absf(diff.y) > 1.25:
+			continue
+		var horiz_d: float = Vector2(diff.x, diff.z).length()
+		var edge_d: float = maxf(0.0, horiz_d - maxf(ctrl.box_size.x, ctrl.box_size.z) * 0.48)
+		if edge_d > max_dist:
+			continue
+		# Priorizar objetos GRANDES (cajas pesadas/fijas) y luego mesas robustas si están pegadas al combate
+		var tier_bias: float = 0.0 if ctrl.size_tier == InteractiveObstacle.SizeTier.LARGE else 0.55
+		var score: float = edge_d + tier_bias
+		if score < best_score:
+			best_score = score
+			best = ctrl
 	return best
 
 

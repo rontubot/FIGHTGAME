@@ -111,7 +111,8 @@ func _ready() -> void:
 				_show_feedback("¡GOLPE POR LA ESPALDA!", Color(1.0, 0.22, 0.24, 1.0), 1.4)
 			)
 			_player.combat_component.takedown_started.connect(func(_a: Node3D, _v: Node3D) -> void:
-				_show_feedback("★ REMATE KO", Color(1.0, 0.85, 0.28, 1.0), 1.3)
+				trigger_motion_blur_burst(Vector2(0.95, -0.18), 0.56, 0.42)
+				_show_feedback("★ GOLPE DE KO", Color(1.0, 0.85, 0.28, 1.0), 1.3)
 			)
 			_player.combat_component.lucidity_focus_triggered.connect(func(_rd: float, _id: float) -> void:
 				_blur_intensity *= 0.12
@@ -130,6 +131,12 @@ func _ready() -> void:
 				_on_moveset_changed(_player.combat_component.current_moveset)
 
 		_player.stealth_state_changed.connect(_on_stealth_state_changed)
+		_player.environment_action_performed.connect(func(act: StringName) -> void:
+			if act == &"grab_small_prop":
+				_show_feedback("AGARRADO — [LMB / E] LANZAR", Color(0.74, 0.94, 1.0, 1.0), 1.35)
+			elif act == &"kick_medium":
+				_show_feedback("EMPUJE DE OBJETO", Color(0.96, 0.78, 0.36, 1.0), 0.95)
+		)
 
 		if _player.threat_perception != null:
 			_player.threat_perception.visible_threats_updated.connect(_on_visible_threats_updated)
@@ -456,11 +463,23 @@ func _update_contextual_key_prompt(delta: float) -> void:
 		return
 
 	if _player.env_component != null:
-		var has_wep: bool = _player.env_component.find_nearest_weapon(_player.env_component.pickup_radius) != null
-		var has_thr: bool = _player.env_component.find_nearest_throwable(_player.env_component.throwable_kick_radius) != null
-		if has_wep or has_thr:
-			_set_key_prompt("E", Color(0.82, 0.90, 0.96, 0.95))
-			return
+		var has_incoming: bool = _player.dodge_component != null and _player.dodge_component.has_active_incoming_threat()
+		if not has_incoming:
+			if _player.env_component.has_held_small_prop():
+				_set_key_prompt("LMB", Color(0.72, 0.94, 1.0, 0.96))
+				return
+			var cam: Camera3D = _player.camera_3d if _player.camera_3d != null else get_viewport().get_camera_3d()
+			var cam_o: Vector3 = cam.global_position if cam != null else (_player.global_position + Vector3(0.0, 1.55, 0.0))
+			var cam_f: Vector3 = (-cam.global_transform.basis.z.normalized()) if cam != null else Vector3.FORWARD
+			var aimed_wep: bool = _player.env_component.find_aimed_weapon(cam_o, cam_f, _player.env_component.pickup_radius) != null
+			var aimed_prop: bool = _player.env_component.find_aimed_small_prop(cam_o, cam_f, _player.env_component.pickup_radius) != null
+			if aimed_wep or aimed_prop:
+				_set_key_prompt("E", Color(0.82, 0.92, 1.0, 0.96))
+				return
+			var kick_hint: StringName = _player.env_component.find_kickable_object_hint()
+			if kick_hint != &"":
+				_set_key_prompt("Q", Color(0.96, 0.76, 0.34, 0.96))
+				return
 
 	_key_prompt_pill.visible = false
 
