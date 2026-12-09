@@ -28,10 +28,15 @@ var _flicker_played: bool = false
 var _time: float = 0.0
 
 var _splash_mesh: QuadMesh = null
-var _splash_mat: StandardMaterial3D = null
+var _splash_mat: Material = null
 var _splash_pool: Array[CPUParticles3D] = []
 var _splash_pool_idx: int = 0
 var _is_low_perf: bool = false
+var _wet_floor_mats: Array[ShaderMaterial] = []
+var _foot_ripples: Array[Dictionary] = []
+var _foot_ripple_cursor: int = 0
+var _player_wake_accum: float = 0.0
+var _player_last_pos: Vector3 = Vector3.ZERO
 
 
 func _ready() -> void:
@@ -46,6 +51,7 @@ func _ready() -> void:
 	_build_lighting_and_towers()
 	_build_reflection_probes()
 	_build_rain_system()
+	_init_dock_foot_ripples()
 	_hook_combat_impacts()
 
 	SoundManager.start_alley_ambience(Vector3(-5.2, 4.0, -26.0), Vector3(0.0, 2.0, 24.0))
@@ -67,6 +73,8 @@ func _process(delta: float) -> void:
 			_rain_bg_particles.global_position = p_pos + Vector3(0.0, 6.8, -3.5)
 		if _rain_ground_mist != null:
 			_rain_ground_mist.global_position = Vector3(p_pos.x, p_pos.y + 0.06, p_pos.z - 0.8)
+
+	_update_dock_foot_ripples(delta)
 
 	# Baliza roja de navegación parpadeando sobre el puente del barco
 	if _beacon_light != null:
@@ -95,10 +103,10 @@ func _build_ocean_and_pier_architecture() -> void:
 	doors_root.name = "InteractiveDoors"
 	add_child(doors_root)
 
-	# Materiales fotorealistas PBR 1024x1024 de puerto nocturno: océano animado, asfalto mojado, hormigón de muelle y acero oxidado
+	# Materiales fotorealistas PBR 1024x1024 de puerto nocturno: océano animado, asfalto mojado con charcos cristalinos, hormigón y acero oxidado
 	var water_mat: Material = _make_dark_ocean_mat()
-	var asphalt_mat: Material = _make_wet_asphalt_shader_mat(Color(0.70, 0.74, 0.80, 1.0), Color(0.24, 0.28, 0.35, 1.0), 0.50, 0.44, "asphalt", 0.38)
-	var pier_concrete_mat: Material = _make_wet_asphalt_shader_mat(Color(0.76, 0.78, 0.82, 1.0), Color(0.28, 0.32, 0.38, 1.0), 0.42, 0.38, "dock_concrete", 0.34)
+	var asphalt_mat: Material = _make_wet_asphalt_shader_mat(Color(0.30, 0.31, 0.34, 1.0), Color(0.12, 0.13, 0.15, 1.0), 0.40, 0.40, "asphalt", 0.38)
+	var pier_concrete_mat: Material = _make_wet_asphalt_shader_mat(Color(0.36, 0.38, 0.40, 1.0), Color(0.15, 0.16, 0.18, 1.0), 0.36, 0.36, "dock_concrete", 0.34)
 	var wood_crate_mat: Material = _make_gritty_dock_mat(1, Color(0.76, 0.64, 0.50, 1.0), Color(0.20, 0.14, 0.09, 1.0), 0.68, 0.58, 0.42, 0.74, 0.04)
 	var steel_dark_mat: Material = _make_gritty_dock_mat(2, Color(0.28, 0.32, 0.36, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.55, 0.62, 0.55, 0.42, 0.78)
 	var cont_red: Material = _make_gritty_dock_mat(0, Color(0.68, 0.20, 0.18, 1.0), Color(0.24, 0.11, 0.055, 1.0), 0.42, 0.66, 0.56, 0.54, 0.52)
@@ -629,11 +637,15 @@ func _build_reflection_probes() -> void:
 		var probe: ReflectionProbe = ReflectionProbe.new()
 		probe.name = str(cfg["name"])
 		probe.position = cfg["pos"] as Vector3
+		probe.origin_offset = Vector3(0.0, -1.2, 0.0)
 		probe.size = cfg["size"] as Vector3
-		probe.intensity = 0.96
-		probe.max_distance = 28.0
+		probe.update_mode = ReflectionProbe.UPDATE_ONCE
+		probe.intensity = 1.85
+		probe.max_distance = 30.0
 		probe.box_projection = true
-		add_child(probe)
+		probe.interior = false
+		probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+		add_child.call_deferred(probe)
 
 
 func _build_rain_system() -> void:
@@ -711,13 +723,23 @@ func _build_rain_system() -> void:
 	_rain_ground_mist.lifetime = 0.24
 	_rain_ground_mist.preprocess = 0.24
 	_rain_ground_mist.visibility_aabb = AABB(Vector3(-10.0, -1.0, -10.0), Vector3(20.0, 3.0, 20.0))
-	var gm_mat: StandardMaterial3D = StandardMaterial3D.new()
-	gm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	gm_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	gm_mat.albedo_color = Color(0.72, 0.86, 0.96, 0.34)
+	var drop_sh: Shader = load("res://shaders/rain_droplet_pearl.gdshader") as Shader
+	var gm_mat: Material = null
+	if drop_sh != null:
+		var gm_sm: ShaderMaterial = ShaderMaterial.new()
+		gm_sm.shader = drop_sh
+		gm_sm.set_shader_parameter(&"drop_color", Color(0.80, 0.90, 0.96, 0.48))
+		gm_sm.set_shader_parameter(&"opacity", 0.72)
+		gm_mat = gm_sm
+	else:
+		var gm_fb: StandardMaterial3D = StandardMaterial3D.new()
+		gm_fb.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		gm_fb.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		gm_fb.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		gm_fb.albedo_color = Color(0.72, 0.86, 0.96, 0.34)
+		gm_mat = gm_fb
 	var gm_mesh: QuadMesh = QuadMesh.new()
-	gm_mesh.size = Vector2(0.044, 0.038)
+	gm_mesh.size = Vector2(0.032, 0.038)
 	gm_mesh.material = gm_mat
 	_rain_ground_mist.draw_pass_1 = gm_mesh
 	var gm_proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
@@ -733,14 +755,23 @@ func _build_rain_system() -> void:
 
 
 func _prepare_splash_assets() -> void:
-	_splash_mat = StandardMaterial3D.new()
-	_splash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_splash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_splash_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	_splash_mat.albedo_color = Color(0.76, 0.88, 0.98, 0.65)
+	var drop_sh: Shader = load("res://shaders/rain_droplet_pearl.gdshader") as Shader
+	if drop_sh != null:
+		var sm: ShaderMaterial = ShaderMaterial.new()
+		sm.shader = drop_sh
+		sm.set_shader_parameter(&"drop_color", Color(0.82, 0.92, 0.98, 0.72))
+		sm.set_shader_parameter(&"opacity", 0.88)
+		_splash_mat = sm
+	else:
+		var fb: StandardMaterial3D = StandardMaterial3D.new()
+		fb.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fb.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fb.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		fb.albedo_color = Color(0.76, 0.88, 0.98, 0.65)
+		_splash_mat = fb
 
 	_splash_mesh = QuadMesh.new()
-	_splash_mesh.size = Vector2(0.07, 0.07)
+	_splash_mesh.size = Vector2(0.048, 0.056)
 	_splash_mesh.material = _splash_mat
 
 	_splash_pool.clear()
@@ -807,19 +838,79 @@ func _on_fighter_wall_slam(victim: Node3D, _wall_node: Node, _hp_bonus: float, _
 		spawn_water_splash(victim.global_position + Vector3(0.0, 1.2, 0.0), 1.3)
 
 
-func _on_dock_footstep(_is_left: bool, intensity: float, fighter: Node3D) -> void:
-	if not is_instance_valid(fighter) or intensity < 0.25:
+func _on_dock_footstep(is_left: bool, intensity: float, fighter: Node3D) -> void:
+	if not is_instance_valid(fighter) or intensity < 0.14:
 		return
-	var vol_adj: float = lerpf(-10.5, 0.5, clampf(intensity / 1.35, 0.0, 1.0))
-	SoundManager.play_sfx_3d(&"footstep_wet", fighter.global_position + Vector3(0.0, 0.05, 0.0), vol_adj, 0.94, 100)
+	var foot_pos: Vector3 = fighter.global_position + Vector3(0.0, 0.04, 0.0)
+	if fighter.has_method(&"get_socket_global_position"):
+		var s_var: Variant = fighter.call(&"get_socket_global_position", &"foot_l" if is_left else &"foot_r")
+		if s_var is Vector3:
+			foot_pos = s_var as Vector3
+	spawn_dock_water_ripple(foot_pos, clampf(0.55 + intensity * 0.62, 0.55, 1.25))
+	if intensity >= 0.24:
+		var vol_adj: float = lerpf(-10.5, 0.5, clampf(intensity / 1.35, 0.0, 1.0))
+		SoundManager.play_sfx_3d(&"footstep_wet", foot_pos, vol_adj, 0.94, 100)
 
 
 func _on_dock_state_changed(_old: CombatEnums.CombatState, new_state: CombatEnums.CombatState, fighter: Node3D) -> void:
 	if not is_instance_valid(fighter):
 		return
 	if new_state in [CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.DEAD]:
+		spawn_dock_water_ripple(fighter.global_position, 1.45)
 		spawn_water_splash(fighter.global_position + Vector3(0.0, 0.25, 0.0), 1.1)
 		SoundManager.play_sfx_3d(&"body_fall_wet", fighter.global_position + Vector3(0.0, 0.15, 0.0), -0.5, 0.94, 140)
+
+
+func _init_dock_foot_ripples() -> void:
+	_foot_ripples.clear()
+	_foot_ripple_cursor = 0
+	for _i: int in range(8):
+		_foot_ripples.append({"pos": Vector2.ZERO, "age": 99.0, "dur": 0.92, "strength": 0.0})
+	if _player != null and is_instance_valid(_player):
+		_player_last_pos = _player.global_position
+
+
+func spawn_dock_water_ripple(world_pos: Vector3, strength: float = 0.95) -> void:
+	if _wet_floor_mats.is_empty() or _foot_ripples.is_empty():
+		return
+	var entry: Dictionary = _foot_ripples[_foot_ripple_cursor]
+	_foot_ripple_cursor = (_foot_ripple_cursor + 1) % _foot_ripples.size()
+	entry["pos"] = Vector2(world_pos.x, world_pos.z)
+	entry["age"] = 0.0
+	entry["dur"] = clampf(0.72 + strength * 0.28, 0.70, 1.20)
+	entry["strength"] = clampf(strength, 0.35, 1.50)
+
+
+func _update_dock_foot_ripples(delta: float) -> void:
+	if _wet_floor_mats.is_empty() or _foot_ripples.is_empty():
+		return
+	if _player != null and is_instance_valid(_player):
+		var cur_p: Vector3 = _player.global_position
+		var moved: float = Vector2(cur_p.x - _player_last_pos.x, cur_p.z - _player_last_pos.z).length()
+		_player_last_pos = cur_p
+		if moved > 0.008:
+			_player_wake_accum += delta
+			if _player_wake_accum >= 0.24:
+				_player_wake_accum = 0.0
+				spawn_dock_water_ripple(cur_p, clampf(0.55 + moved * 3.8, 0.55, 1.10))
+		else:
+			_player_wake_accum = 0.14
+
+	for i: int in range(_foot_ripples.size()):
+		var r: Dictionary = _foot_ripples[i]
+		var age: float = float(r["age"])
+		var dur: float = float(r["dur"])
+		var pname: StringName = StringName("foot_ripple_%d" % i)
+		if age < dur:
+			age += delta
+			r["age"] = age
+			var val: Vector4 = Vector4.ZERO
+			if age < dur:
+				var p2: Vector2 = r["pos"] as Vector2
+				val = Vector4(p2.x, p2.y, clampf(age / dur, 0.0, 1.0), float(r["strength"]))
+			for wm: ShaderMaterial in _wet_floor_mats:
+				if wm != null:
+					wm.set_shader_parameter(pname, val)
 
 
 func _spawn_door(parent: Node3D, door_name: String, pos: Vector3, yaw_deg: float, swing_sign: float, starts_open: bool) -> InteractiveDoor:
@@ -918,10 +1009,11 @@ func _make_wet_asphalt_shader_mat(dry_col: Color, wet_col: Color, puddles: float
 	sm.set_shader_parameter(&"asphalt_dry_color", dry_col)
 	sm.set_shader_parameter(&"asphalt_wet_color", wet_col)
 	sm.set_shader_parameter(&"puddle_coverage", puddles)
-	sm.set_shader_parameter(&"puddle_sharpness", 6.2)
+	sm.set_shader_parameter(&"puddle_sharpness", 8.2)
 	sm.set_shader_parameter(&"rain_ripple_strength", ripples)
 	sm.set_shader_parameter(&"rain_speed", 2.75)
 	sm.set_shader_parameter(&"parallax_depth", 0.022 if not _is_low_perf else 0.012)
+	_wet_floor_mats.append(sm)
 	return sm
 
 

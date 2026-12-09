@@ -27,6 +27,13 @@ var _rain_drop_pool: Array[Dictionary] = []
 var _rain_drop_cursor: int = 0
 var _rain_sim_accum: float = 0.0
 
+## Ondas interactivas en el agua cristalina del suelo cuando el jugador o los NPCs caminan/pisan/caen en charcos
+var _floor_water_mat: ShaderMaterial = null
+var _foot_ripples: Array[Dictionary] = []
+var _foot_ripple_cursor: int = 0
+var _player_wake_accum: float = 0.0
+var _player_last_pos: Vector3 = Vector3.ZERO
+
 var _splash_mesh: QuadMesh = null
 var _splash_mat: Material = null
 var _splash_pool: Array[CPUParticles3D] = []
@@ -46,6 +53,7 @@ func _ready() -> void:
 	_build_reflection_probe()
 	_build_rain_system()
 	_init_physical_rain_droplet_sim()
+	_init_floor_foot_ripples()
 	_hook_combat_splashes()
 
 	var neon_pos: Vector3 = _neon_sign.global_position if _neon_sign != null else Vector3(-4.84, 4.35, 1.6)
@@ -69,6 +77,7 @@ func _process(delta: float) -> void:
 			_rain_bg_particles.global_position = p_pos + Vector3(0.0, 6.2, -3.5)
 
 	_update_physical_rain_droplet_sim(delta)
+	_update_floor_foot_ripples(delta)
 
 	# Relámpago lejano ocasional iluminando dramáticamente el callejón bajo tormenta
 	if _lightning_light != null:
@@ -193,10 +202,12 @@ func _on_fighter_footstep(is_left: bool, intensity: float, fighter: Node3D) -> v
 		if s_var is Vector3:
 			foot_pos = s_var as Vector3
 			foot_pos.y = fighter.global_position.y + 0.04
+	if intensity >= 0.14:
+		spawn_foot_water_ripple(foot_pos, clampf(0.55 + intensity * 0.60, 0.55, 1.25))
 	if intensity >= 0.22:
 		var vol_adj: float = lerpf(-9.0, 2.5, clampf(intensity / 1.35, 0.0, 1.0))
 		SoundManager.play_sfx_3d(&"footstep_wet", foot_pos, vol_adj, 1.0, 95)
-	if intensity < 0.65:
+	if intensity < 0.58:
 		return
 	if _is_low_perf and fighter != _player:
 		return
@@ -222,6 +233,7 @@ func _on_any_state_changed(_old_state: CombatEnums.CombatState, new_state: Comba
 	if not is_instance_valid(fighter):
 		return
 	if new_state in [CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.DEAD]:
+		spawn_foot_water_ripple(fighter.global_position, 1.45)
 		spawn_impact_splash(fighter.global_position + Vector3(0.0, 0.08, 0.0), Vector3.UP, 1.45, true)
 		SoundManager.play_sfx_3d(&"body_fall_wet", fighter.global_position + Vector3(0.0, 0.15, 0.0), 0.0, 1.0, 140)
 
@@ -643,13 +655,13 @@ func _init_physical_rain_droplet_sim() -> void:
 
 	if ripple_sh != null:
 		var r_quad: QuadMesh = QuadMesh.new()
-		r_quad.size = Vector2(0.42, 0.42)
+		r_quad.size = Vector2(0.28, 0.28)
 		for i: int in range(ripple_count):
 			var rmat: ShaderMaterial = ShaderMaterial.new()
 			rmat.shader = ripple_sh
-			rmat.set_shader_parameter(&"ripple_color", Color(0.68, 0.88, 0.96, 1.0))
+			rmat.set_shader_parameter(&"ripple_color", Color(0.76, 0.84, 0.88, 1.0))
 			rmat.set_shader_parameter(&"progress", 1.0)
-			rmat.set_shader_parameter(&"alpha_scale", 0.68)
+			rmat.set_shader_parameter(&"alpha_scale", 0.28)
 			var rmi: MeshInstance3D = MeshInstance3D.new()
 			rmi.name = "RainRipple_%d" % i
 			rmi.mesh = r_quad
@@ -796,10 +808,68 @@ func _spawn_rain_ripple(world_pos: Vector3, normal: Vector3, scale_mult: float) 
 
 	# Teñir levemente la onda con el neón verde si cae cerca del cartel
 	var near_neon: bool = _neon_sign != null and world_pos.distance_squared_to(_neon_sign.global_position) < 42.0
-	var r_col: Color = Color(0.56, 0.96, 0.78, 1.0) if near_neon else Color(0.70, 0.88, 0.96, 1.0)
+	var r_col: Color = Color(0.62, 0.92, 0.78, 1.0) if near_neon else Color(0.78, 0.84, 0.88, 1.0)
 	rmat.set_shader_parameter(&"ripple_color", r_col)
 	rmat.set_shader_parameter(&"progress", 0.0)
 	rmi.visible = true
+
+
+func _init_floor_foot_ripples() -> void:
+	_foot_ripples.clear()
+	_foot_ripple_cursor = 0
+	for _i: int in range(8):
+		_foot_ripples.append({"pos": Vector2.ZERO, "age": 99.0, "dur": 0.92, "strength": 0.0})
+	if _player != null and is_instance_valid(_player):
+		_player_last_pos = _player.global_position
+	var parent_env: Node = get_parent()
+	if parent_env != null:
+		var floor_mi: MeshInstance3D = parent_env.get_node_or_null("Floor/MeshInstance3D") as MeshInstance3D
+		if floor_mi != null:
+			var m: Material = floor_mi.get_active_material(0)
+			if m is ShaderMaterial:
+				_floor_water_mat = m as ShaderMaterial
+
+
+func spawn_foot_water_ripple(world_pos: Vector3, strength: float = 0.95) -> void:
+	if _floor_water_mat == null or _foot_ripples.is_empty():
+		return
+	var entry: Dictionary = _foot_ripples[_foot_ripple_cursor]
+	_foot_ripple_cursor = (_foot_ripple_cursor + 1) % _foot_ripples.size()
+	entry["pos"] = Vector2(world_pos.x, world_pos.z)
+	entry["age"] = 0.0
+	entry["dur"] = clampf(0.72 + strength * 0.28, 0.70, 1.20)
+	entry["strength"] = clampf(strength, 0.35, 1.50)
+
+
+func _update_floor_foot_ripples(delta: float) -> void:
+	if _floor_water_mat == null or _foot_ripples.is_empty():
+		return
+	# Estela sutil al desplazarse/esquivar por los charcos del callejón
+	if _player != null and is_instance_valid(_player):
+		var cur_p: Vector3 = _player.global_position
+		var moved: float = Vector2(cur_p.x - _player_last_pos.x, cur_p.z - _player_last_pos.z).length()
+		_player_last_pos = cur_p
+		if moved > 0.008 and cur_p.y < 0.25:
+			_player_wake_accum += delta
+			if _player_wake_accum >= 0.24:
+				_player_wake_accum = 0.0
+				spawn_foot_water_ripple(cur_p, clampf(0.55 + moved * 3.8, 0.55, 1.10))
+		else:
+			_player_wake_accum = 0.14
+
+	for i: int in range(_foot_ripples.size()):
+		var r: Dictionary = _foot_ripples[i]
+		var age: float = float(r["age"])
+		var dur: float = float(r["dur"])
+		var pname: StringName = StringName("foot_ripple_%d" % i)
+		if age < dur:
+			age += delta
+			r["age"] = age
+			if age >= dur:
+				_floor_water_mat.set_shader_parameter(pname, Vector4.ZERO)
+			else:
+				var p2: Vector2 = r["pos"] as Vector2
+				_floor_water_mat.set_shader_parameter(pname, Vector4(p2.x, p2.y, clampf(age / dur, 0.0, 1.0), float(r["strength"])))
 
 
 func _spawn_rain_bounce_droplets(world_pos: Vector3, normal: Vector3, count: int, speed_mult: float) -> void:
