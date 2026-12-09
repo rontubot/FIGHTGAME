@@ -828,8 +828,8 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 	var hr_fk: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_upleg_bone_r).origin
 	var kr_fk: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_leg_bone_r).origin
 
-	var max_reach_l: float = (hl_fk.distance_to(kl_fk) + kl_fk.distance_to(fl_fk)) * 0.992
-	var max_reach_r: float = (hr_fk.distance_to(kr_fk) + kr_fk.distance_to(fr_fk)) * 0.992
+	var max_reach_l: float = (hl_fk.distance_to(kl_fk) + kl_fk.distance_to(fl_fk)) * 0.988
+	var max_reach_r: float = (hr_fk.distance_to(kr_fk) + kr_fk.distance_to(fr_fk)) * 0.988
 
 	var needed_drop: float = 0.0
 	if plant_l > 0.35:
@@ -858,9 +858,14 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 		var corr_skel: Vector3 = _visual_to_skel_pos_basis * Vector3(0.0, _ground_offset_y, 0.0)
 		skeleton.set_bone_pose_position(_hips_bone_idx, base_hips_pose_pos + corr_skel)
 
-	# 4. Resolver IK analítico exacto de 2 huesos (UpLeg + Leg + nivelación de Foot) para cada pierna
-	_solve_two_bone_leg_ik(true, _upleg_bone_l, _leg_bone_l, _foot_bone_l, target_l, plant_l)
-	_solve_two_bone_leg_ik(false, _upleg_bone_r, _leg_bone_r, _foot_bone_r, target_r, plant_r)
+	# 4. Resolver IK analítico exacto de 2 huesos: 100% activo en apoyo o contacto con suelo/escalón,
+	# y cede limpiamente durante el vuelo de zancada para que el doblez real de rodilla jamás se aplane.
+	var ik_w_l: float = 1.0 if fl_fk.y <= ground_y_l + 0.015 else clampf(plant_l, 0.0, 1.0)
+	var ik_w_r: float = 1.0 if fr_fk.y <= ground_y_r + 0.015 else clampf(plant_r, 0.0, 1.0)
+	if ik_w_l > 0.01:
+		_solve_two_bone_leg_ik(true, _upleg_bone_l, _leg_bone_l, _foot_bone_l, target_l, plant_l, ik_w_l)
+	if ik_w_r > 0.01:
+		_solve_two_bone_leg_ik(false, _upleg_bone_r, _leg_bone_r, _foot_bone_r, target_r, plant_r, ik_w_r)
 
 
 func _compute_grounded_foot_target(
@@ -922,12 +927,14 @@ func _compute_grounded_foot_target(
 	var clamped_fk_y: float = maxf(fk_foot_char.y, ground_y)
 	target.y = lerpf(clamped_fk_y, ground_y, clampf(plant, 0.0, 1.0))
 
-	# Suavizado rápido para eliminar micro-vibraciones sin retrasar el pie clavado en el suelo
+	# En vuelo libre (sin apoyo ni pin), seguir el arco real de la rodilla al instante sin arrastrar el pie hacia el suelo
 	var init_done: bool = _foot_ik_init_l if is_left else _foot_ik_init_r
 	var prev_s: Vector3 = _foot_ik_smooth_l if is_left else _foot_ik_smooth_r
-	var smooth_rate: float = 55.0 if pin_active else 38.0
-	var alpha: float = 1.0 - exp(-smooth_rate * dt)
-	var smoothed: Vector3 = target if not init_done else prev_s.lerp(target, alpha)
+	var smoothed: Vector3 = target
+	if init_done and (pin_active or plant > 0.08):
+		var smooth_rate: float = 55.0 if pin_active else 42.0
+		var alpha: float = 1.0 - exp(-smooth_rate * dt)
+		smoothed = prev_s.lerp(target, alpha)
 	# Garantizar siempre que la altura final nunca quede debajo del suelo
 	smoothed.y = maxf(smoothed.y, ground_y - 0.002)
 	if is_left:
@@ -945,7 +952,8 @@ func _solve_two_bone_leg_ik(
 	leg_idx: int,
 	foot_idx: int,
 	target_foot_char: Vector3,
-	plant: float
+	plant: float,
+	ik_weight: float = 1.0
 ) -> void:
 	var h_g: Transform3D = skeleton.get_bone_global_pose(upleg_idx)
 	var k_g: Transform3D = skeleton.get_bone_global_pose(leg_idx)
@@ -1011,10 +1019,24 @@ func _solve_two_bone_leg_ik(
 	var upleg_parent_idx: int = skeleton.get_bone_parent(upleg_idx)
 	var upleg_parent_char: Basis = (_skel_to_visual_basis_ortho * skeleton.get_bone_global_pose(upleg_parent_idx).basis).orthonormalized() if upleg_parent_idx >= 0 else _hips_parent_global_rest_char
 	var local_upleg_b: Basis = (upleg_parent_char.inverse() * new_upleg_char).orthonormalized()
-	skeleton.set_bone_pose_rotation(upleg_idx, local_upleg_b.get_rotation_quaternion().normalized())
-
 	var local_leg_b: Basis = (new_upleg_char.inverse() * new_leg_char).orthonormalized()
-	skeleton.set_bone_pose_rotation(leg_idx, local_leg_b.get_rotation_quaternion().normalized())
+
+	var ik_w: float = clampf(ik_weight, 0.0, 1.0)
+	if ik_w >= 0.99:
+		skeleton.set_bone_pose_rotation(upleg_idx, local_upleg_b.get_rotation_quaternion().normalized())
+		skeleton.set_bone_pose_rotation(leg_idx, local_leg_b.get_rotation_quaternion().normalized())
+	else:
+		var q_up_fk: Quaternion = skeleton.get_bone_pose_rotation(upleg_idx).normalized()
+		var q_up_ik: Quaternion = local_upleg_b.get_rotation_quaternion().normalized()
+		if q_up_fk.dot(q_up_ik) < 0.0:
+			q_up_ik = -q_up_ik
+		skeleton.set_bone_pose_rotation(upleg_idx, q_up_fk.slerp(q_up_ik, ik_w).normalized())
+
+		var q_lg_fk: Quaternion = skeleton.get_bone_pose_rotation(leg_idx).normalized()
+		var q_lg_ik: Quaternion = local_leg_b.get_rotation_quaternion().normalized()
+		if q_lg_fk.dot(q_lg_ik) < 0.0:
+			q_lg_ik = -q_lg_ik
+		skeleton.set_bone_pose_rotation(leg_idx, q_lg_fk.slerp(q_lg_ik, ik_w).normalized())
 
 	# Mantener la planta del pie nivelada contra la pendiente real del suelo/escalón cuando está apoyado
 	var target_foot_char_b: Basis = foot_global_char
@@ -1033,7 +1055,8 @@ func _solve_two_bone_leg_ik(
 		var level_w: float = clampf((plant - 0.25) / 0.75, 0.0, 1.0) * 0.72
 		target_foot_char_b = Basis(q_cur_f.slerp(q_lvl_f, level_w)).orthonormalized()
 
-	var local_foot_b: Basis = (new_leg_char.inverse() * target_foot_char_b).orthonormalized()
+	var actual_leg_char: Basis = new_leg_char if ik_w >= 0.99 else (_skel_to_visual_basis_ortho * skeleton.get_bone_global_pose(leg_idx).basis).orthonormalized()
+	var local_foot_b: Basis = (actual_leg_char.inverse() * target_foot_char_b).orthonormalized()
 	skeleton.set_bone_pose_rotation(foot_idx, local_foot_b.get_rotation_quaternion().normalized())
 
 
