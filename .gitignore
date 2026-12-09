@@ -16,3 +16,4 @@ web/*.import
 builds/
 launcher/TheLastManStanding/
 launcher/launcher_config.json
+launcher/*.import

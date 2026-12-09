@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
@@ -18,9 +19,9 @@ namespace TheLastManStandingLauncher
 {
     public class LauncherConfig
     {
-        public string Resolution = "1280x720";
-        public string WindowMode = "windowed"; // fullscreen, borderless, windowed
-        public int Quality = 2;                // 0 = Rendimiento, 1 = Equilibrado, 2 = Alto
+        public string Resolution = "1920x1080";
+        public string WindowMode = "fullscreen"; // fullscreen, borderless, windowed
+        public int Quality = 2;                  // 0 = Rendimiento, 1 = Equilibrado, 2 = Alto
     }
 
     public class LocalVersionInfo
@@ -32,6 +33,14 @@ namespace TheLastManStandingLauncher
         public string exe = "TheLastManStanding.exe";
     }
 
+    public class CommitEntry
+    {
+        public string Sha = "";
+        public string ShortSha = "";
+        public string Message = "";
+        public DateTime DateLocal = DateTime.MinValue;
+    }
+
     public class RemoteCheckResult
     {
         public bool OnlineOk = false;
@@ -39,6 +48,8 @@ namespace TheLastManStandingLauncher
         public string MainCommitSha = "";
         public string MainCommitShort = "";
         public string MainCommitMessage = "";
+        public DateTime MainCommitDate = DateTime.MinValue;
+        public List<CommitEntry> RecentCommits = new List<CommitEntry>();
         public string ReleaseCommitSha = "";
         public string ReleaseCommitShort = "";
         public string ZipDownloadUrl = "";
@@ -46,167 +57,331 @@ namespace TheLastManStandingLauncher
         public bool HasReleaseAsset = false;
     }
 
-    public class NeonButton : Button
+    internal static class DrawUtil
     {
-        public Color NormalBg = Color.FromArgb(14, 24, 20);
-        public Color HoverBg = Color.FromArgb(20, 44, 34);
-        public Color PressedBg = Color.FromArgb(10, 32, 24);
-        public Color BorderColor = Color.FromArgb(22, 232, 114);
-        public Color DisabledBg = Color.FromArgb(24, 28, 34);
-        public Color DisabledBorder = Color.FromArgb(62, 70, 80);
-
-        private bool _hovering = false;
-        private bool _pressing = false;
-
-        public NeonButton()
+        public static GraphicsPath RoundedRect(Rectangle bounds, int radius)
         {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            FlatStyle = FlatStyle.Flat;
-            Cursor = Cursors.Hand;
-            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
-            ForeColor = Color.FromArgb(238, 250, 244);
-        }
-
-        protected override void OnMouseEnter(EventArgs e)
-        {
-            base.OnMouseEnter(e);
-            _hovering = true;
-            Invalidate();
-        }
-
-        protected override void OnMouseLeave(EventArgs e)
-        {
-            base.OnMouseLeave(e);
-            _hovering = false;
-            _pressing = false;
-            Invalidate();
-        }
-
-        protected override void OnMouseDown(MouseEventArgs mevent)
-        {
-            base.OnMouseDown(mevent);
-            _pressing = true;
-            Invalidate();
-        }
-
-        protected override void OnMouseUp(MouseEventArgs mevent)
-        {
-            base.OnMouseUp(mevent);
-            _pressing = false;
-            Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs pevent)
-        {
-            Graphics g = pevent.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-
-            Color bg = !Enabled ? DisabledBg : (_pressing ? PressedBg : (_hovering ? HoverBg : NormalBg));
-            Color border = !Enabled ? DisabledBorder : BorderColor;
-            Color txt = !Enabled ? Color.FromArgb(128, 136, 146) : ForeColor;
-
-            Rectangle rect = new Rectangle(1, 1, Width - 3, Height - 3);
-            using (SolidBrush br = new SolidBrush(bg))
+            GraphicsPath path = new GraphicsPath();
+            int d = radius * 2;
+            if (radius <= 0)
             {
-                g.FillRectangle(br, rect);
+                path.AddRectangle(bounds);
+                return path;
             }
-            using (Pen p = new Pen(border, _hovering && Enabled ? 2.0f : 1.4f))
-            {
-                g.DrawRectangle(p, rect);
-            }
-
-            // Esquinas estilo corchete neón del menú principal
-            if (Enabled)
-            {
-                int c = 8;
-                using (Pen glowPen = new Pen(Color.FromArgb(190, border), 2.2f))
-                {
-                    g.DrawLine(glowPen, 1, 1, 1 + c, 1);
-                    g.DrawLine(glowPen, 1, 1, 1, 1 + c);
-                    g.DrawLine(glowPen, Width - 2, 1, Width - 2 - c, 1);
-                    g.DrawLine(glowPen, Width - 2, 1, Width - 2, 1 + c);
-                    g.DrawLine(glowPen, 1, Height - 2, 1 + c, Height - 2);
-                    g.DrawLine(glowPen, 1, Height - 2, 1, Height - 2 - c);
-                    g.DrawLine(glowPen, Width - 2, Height - 2, Width - 2 - c, Height - 2);
-                    g.DrawLine(glowPen, Width - 2, Height - 2, Width - 2, Height - 2 - c);
-                }
-            }
-
-            TextRenderer.DrawText(
-                g,
-                Text,
-                Font,
-                ClientRectangle,
-                txt,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
-            );
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
         }
     }
 
-    public class NeonProgressBar : Control
+    public class GamePillButton : Control
     {
-        private float _value = 0.0f; // 0..100
-        public string OverlayText = "";
+        public bool Selected = false;
+        public bool IsPrimary = false;
+        public bool IsDanger = false;
+        public int CornerRadius = 6;
+        private bool _hover = false;
+        private bool _pressed = false;
 
+        public GamePillButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            Font = new Font("Segoe UI Semibold", 8.8F, FontStyle.Regular);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = false; _pressed = false; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); } }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
+            using (GraphicsPath path = DrawUtil.RoundedRect(r, CornerRadius))
+            {
+                if (IsPrimary)
+                {
+                    Color c1, c2, border, txt;
+                    if (!Enabled)
+                    {
+                        c1 = Color.FromArgb(24, 32, 36);
+                        c2 = Color.FromArgb(18, 24, 28);
+                        border = Color.FromArgb(52, 64, 70);
+                        txt = Color.FromArgb(124, 138, 146);
+                    }
+                    else if (_pressed)
+                    {
+                        c1 = Color.FromArgb(12, 132, 68);
+                        c2 = Color.FromArgb(10, 102, 54);
+                        border = Color.FromArgb(90, 255, 162);
+                        txt = Color.White;
+                    }
+                    else if (_hover)
+                    {
+                        c1 = Color.FromArgb(28, 224, 118);
+                        c2 = Color.FromArgb(16, 168, 86);
+                        border = Color.FromArgb(148, 255, 194);
+                        txt = Color.FromArgb(5, 18, 11);
+                    }
+                    else
+                    {
+                        c1 = Color.FromArgb(22, 198, 102);
+                        c2 = Color.FromArgb(14, 144, 74);
+                        border = Color.FromArgb(88, 246, 156);
+                        txt = Color.FromArgb(6, 20, 12);
+                    }
+
+                    using (LinearGradientBrush lgb = new LinearGradientBrush(r, c1, c2, LinearGradientMode.Vertical))
+                    {
+                        g.FillPath(lgb, path);
+                    }
+                    // Sutil brillo superior tipo botón AAA
+                    if (Enabled)
+                    {
+                        Rectangle hi = new Rectangle(r.X + 4, r.Y + 1, r.Width - 8, 2);
+                        using (SolidBrush hb = new SolidBrush(Color.FromArgb(90, 255, 255, 255)))
+                        {
+                            g.FillRectangle(hb, hi);
+                        }
+                    }
+                    using (Pen bp = new Pen(border, 1.4f))
+                    {
+                        g.DrawPath(bp, path);
+                    }
+                    TextRenderer.DrawText(g, Text, Font, ClientRectangle, txt, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                }
+                else if (IsDanger)
+                {
+                    Color bg = !Enabled ? Color.FromArgb(110, 24, 24, 28)
+                        : (_hover ? Color.FromArgb(200, 122, 24, 34) : Color.FromArgb(150, 48, 16, 22));
+                    Color border = !Enabled ? Color.FromArgb(64, 52, 56)
+                        : (_hover ? Color.FromArgb(245, 90, 100) : Color.FromArgb(148, 48, 58));
+                    Color txt = !Enabled ? Color.FromArgb(120, 110, 114)
+                        : (_hover ? Color.White : Color.FromArgb(236, 148, 154));
+
+                    using (SolidBrush br = new SolidBrush(bg)) g.FillPath(br, path);
+                    using (Pen bp = new Pen(border, 1.15f)) g.DrawPath(bp, path);
+                    TextRenderer.DrawText(g, Text, Font, ClientRectangle, txt, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                }
+                else
+                {
+                    Color bg, border, txt;
+                    if (!Enabled)
+                    {
+                        bg = Color.FromArgb(130, 16, 22, 28);
+                        border = Color.FromArgb(38, 48, 56);
+                        txt = Color.FromArgb(100, 114, 124);
+                    }
+                    else if (Selected)
+                    {
+                        bg = _hover ? Color.FromArgb(220, 18, 66, 42) : Color.FromArgb(210, 14, 52, 34);
+                        border = Color.FromArgb(38, 232, 126);
+                        txt = Color.FromArgb(236, 255, 244);
+                    }
+                    else
+                    {
+                        bg = _hover ? Color.FromArgb(195, 24, 34, 44) : Color.FromArgb(165, 14, 20, 28);
+                        border = _hover ? Color.FromArgb(72, 118, 96) : Color.FromArgb(40, 54, 66);
+                        txt = _hover ? Color.FromArgb(232, 244, 238) : Color.FromArgb(168, 184, 194);
+                    }
+                    using (SolidBrush br = new SolidBrush(bg)) g.FillPath(br, path);
+                    using (Pen bp = new Pen(border, Selected ? 1.5f : 1.1f)) g.DrawPath(bp, path);
+                    TextRenderer.DrawText(g, Text, Font, ClientRectangle, txt, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                }
+            }
+        }
+    }
+
+    public class SlimProgressBar : Control
+    {
+        private float _value = 0f;
         public float Value
         {
             get { return _value; }
             set
             {
-                float clamped = value;
-                if (clamped < 0f) clamped = 0f;
-                if (clamped > 100f) clamped = 100f;
-                _value = clamped;
+                float c = value;
+                if (c < 0f) c = 0f;
+                if (c > 100f) c = 100f;
+                _value = c;
                 Invalidate();
             }
         }
 
-        public NeonProgressBar()
+        public SlimProgressBar()
         {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-
-            Rectangle bgRect = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(14, 19, 25)))
+            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (GraphicsPath track = DrawUtil.RoundedRect(r, Height / 2))
             {
-                g.FillRectangle(bg, bgRect);
-            }
-
-            int fillW = (int)((Width - 4) * (_value / 100.0f));
-            if (fillW > 0)
-            {
-                Rectangle fillRect = new Rectangle(2, 2, fillW, Height - 4);
-                using (LinearGradientBrush lgb = new LinearGradientBrush(
-                    fillRect,
-                    Color.FromArgb(12, 168, 84),
-                    Color.FromArgb(40, 245, 134),
-                    LinearGradientMode.Horizontal))
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(180, 16, 24, 32)))
                 {
-                    g.FillRectangle(lgb, fillRect);
+                    g.FillPath(bg, track);
+                }
+                int fw = (int)((Width - 2) * (_value / 100f));
+                if (fw > 4)
+                {
+                    Rectangle fr = new Rectangle(1, 1, fw, Height - 3);
+                    using (GraphicsPath fp = DrawUtil.RoundedRect(fr, Math.Max(2, (Height - 2) / 2)))
+                    using (LinearGradientBrush lgb = new LinearGradientBrush(fr, Color.FromArgb(18, 178, 92), Color.FromArgb(62, 248, 148), LinearGradientMode.Horizontal))
+                    {
+                        g.FillPath(lgb, fp);
+                    }
+                }
+                using (Pen bp = new Pen(Color.FromArgb(46, 74, 62), 1.0f))
+                {
+                    g.DrawPath(bp, track);
                 }
             }
+        }
+    }
 
-            using (Pen border = new Pen(Color.FromArgb(44, 72, 60), 1.2f))
+    public class ChangelogFeedControl : Control
+    {
+        public List<CommitEntry> Commits = new List<CommitEntry>();
+        public string InstalledCommitSha = "";
+        public string EmptyMessage = "Conectando con GitHub para obtener novedades...";
+        private int _scrollOffset = 0;
+
+        public ChangelogFeedControl()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            int maxScroll = Math.Max(0, Commits.Count * 54 - Height + 8);
+            _scrollOffset -= e.Delta / 3;
+            if (_scrollOffset < 0) _scrollOffset = 0;
+            if (_scrollOffset > maxScroll) _scrollOffset = maxScroll;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            if (Commits == null || Commits.Count == 0)
             {
-                g.DrawRectangle(border, bgRect);
+                using (Font f = new Font("Segoe UI", 9.0F, FontStyle.Regular))
+                {
+                    TextRenderer.DrawText(g, EmptyMessage, f, new Rectangle(8, 14, Width - 16, 40), Color.FromArgb(142, 160, 172), TextFormatFlags.WordBreak);
+                }
+                return;
             }
 
-            if (!string.IsNullOrEmpty(OverlayText))
+            // Línea vertical de timeline
+            using (Pen linePen = new Pen(Color.FromArgb(64, 42, 118, 78), 1.5f))
             {
-                TextRenderer.DrawText(
-                    g,
-                    OverlayText,
-                    Font,
-                    ClientRectangle,
-                    Color.FromArgb(236, 248, 242),
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
-                );
+                g.DrawLine(linePen, 11, 14, 11, Height - 10);
+            }
+
+            int y = 6 - _scrollOffset;
+            bool passedInstalled = false;
+
+            using (Font fDate = new Font("Segoe UI Semibold", 8.0F, FontStyle.Regular))
+            using (Font fSha = new Font("Consolas", 8.0F, FontStyle.Bold))
+            using (Font fMsg = new Font("Segoe UI", 9.0F, FontStyle.Regular))
+            using (Font fBadge = new Font("Segoe UI", 7.0F, FontStyle.Bold))
+            {
+                for (int i = 0; i < Commits.Count; i++)
+                {
+                    CommitEntry c = Commits[i];
+                    bool isInstalled = !string.IsNullOrEmpty(InstalledCommitSha) &&
+                        string.Equals(c.Sha, InstalledCommitSha, StringComparison.OrdinalIgnoreCase);
+                    bool isNew = !string.IsNullOrEmpty(InstalledCommitSha) && !passedInstalled && !isInstalled;
+                    if (isInstalled) passedInstalled = true;
+
+                    if (y + 52 >= 0 && y < Height)
+                    {
+                        Color dotCol = (i == 0)
+                            ? Color.FromArgb(38, 240, 130)
+                            : (isInstalled ? Color.FromArgb(62, 200, 255) : Color.FromArgb(72, 102, 92));
+
+                        // Nodo del timeline
+                        using (SolidBrush db = new SolidBrush(dotCol))
+                        {
+                            g.FillEllipse(db, 7, y + 6, 9, 9);
+                        }
+
+                        // Fecha + hash + badge (espaciado limpio incluso en DPI 125%-150%)
+                        string dateText = (c.DateLocal != DateTime.MinValue)
+                            ? c.DateLocal.ToString("dd MMM · HH:mm", CultureInfo.GetCultureInfo("es-ES"))
+                            : "Reciente";
+
+                        TextRenderer.DrawText(g, dateText, fDate, new Rectangle(24, y + 2, 132, 18), Color.FromArgb(144, 166, 178), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+
+                        Rectangle shaRect = new Rectangle(160, y + 2, 78, 18);
+                        using (GraphicsPath sp = DrawUtil.RoundedRect(shaRect, 4))
+                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(170, 18, 30, 38)))
+                        {
+                            g.FillPath(sb, sp);
+                        }
+                        TextRenderer.DrawText(g, "#" + c.ShortSha, fSha, shaRect, Color.FromArgb(96, 224, 162), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+                        if (isInstalled)
+                        {
+                            Rectangle bRect = new Rectangle(246, y + 2, 82, 18);
+                            using (GraphicsPath bp = DrawUtil.RoundedRect(bRect, 4))
+                            using (SolidBrush bb = new SolidBrush(Color.FromArgb(185, 16, 62, 86)))
+                            {
+                                g.FillPath(bb, bp);
+                            }
+                            TextRenderer.DrawText(g, "INSTALADO", fBadge, bRect, Color.FromArgb(148, 232, 255), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                        }
+                        else if (isNew || (i == 0 && string.IsNullOrEmpty(InstalledCommitSha)))
+                        {
+                            Rectangle bRect = new Rectangle(246, y + 2, 64, 18);
+                            using (GraphicsPath bp = DrawUtil.RoundedRect(bRect, 4))
+                            using (SolidBrush bb = new SolidBrush(Color.FromArgb(185, 14, 72, 42)))
+                            {
+                                g.FillPath(bb, bp);
+                            }
+                            TextRenderer.DrawText(g, "NUEVO", fBadge, bRect, Color.FromArgb(118, 255, 176), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                        }
+
+                        // Mensaje del cambio
+                        Color msgCol = (i == 0) ? Color.FromArgb(242, 250, 246) : Color.FromArgb(196, 210, 218);
+                        TextRenderer.DrawText(
+                            g,
+                            c.Message,
+                            fMsg,
+                            new Rectangle(24, y + 21, Width - 32, 26),
+                            msgCol,
+                            TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis
+                        );
+
+                        // Separador sutil
+                        if (i < Commits.Count - 1)
+                        {
+                            using (Pen div = new Pen(Color.FromArgb(32, 255, 255, 255), 1.0f))
+                            {
+                                g.DrawLine(div, 24, y + 48, Width - 10, y + 48);
+                            }
+                        }
+                    }
+                    y += 54;
+                }
             }
         }
     }
@@ -223,40 +398,36 @@ namespace TheLastManStandingLauncher
         private const string CONFIG_FILE_NAME = "launcher_config.json";
 
         private string _launcherExePath;
-        private string _launcherDir;
-        private string _gameDir;
-        private string _configPath;
+        private string _gameDir;      // %APPDATA%\TheLastManStanding (Roaming)
+        private string _configPath;   // %APPDATA%\TheLastManStanding\launcher_config.json
+        private string _previewShotPath = "";
 
         private LauncherConfig _config = new LauncherConfig();
         private LocalVersionInfo _localVersion = null;
         private RemoteCheckResult _remoteResult = null;
         private bool _isBusy = false;
-        private bool _inSettingsView = false;
+
+        private Image _backdropImg = null;
+        private Image _logoImg = null;
 
         // UI controls
-        private Panel _titleBar;
-        private Panel _mainPanel;
-        private Panel _settingsPanel;
-        private PictureBox _logoBox;
-        private Label _lblStatusTitle;
-        private Label _lblStatusDetail;
-        private Label _lblCommitInfo;
-        private NeonProgressBar _progressBar;
-        private NeonButton _btnPlay;
-        private NeonButton _btnSettings;
-        private NeonButton _btnRefresh;
+        private Label _lblVersionBadge;
+        private Label _lblLastUpdated;
+        private ChangelogFeedControl _changelogFeed;
+        private GamePillButton _btnRefresh;
 
-        // Settings controls
-        private ComboBox _cmbResolution;
-        private ComboBox _cmbWindowMode;
-        private ComboBox _cmbQuality;
-        private Label _lblGamePath;
-        private NeonButton _btnOpenFolder;
-        private NeonButton _btnCheckUpdates;
-        private NeonButton _btnUninstall;
-        private NeonButton _btnSaveBack;
+        private List<GamePillButton> _resButtons = new List<GamePillButton>();
+        private List<GamePillButton> _modeButtons = new List<GamePillButton>();
+        private List<GamePillButton> _qualityButtons = new List<GamePillButton>();
+        private Label _lblQualityDesc;
 
-        // Drag window support
+        private Label _lblStatusLine;
+        private Label _lblProgressPct;
+        private SlimProgressBar _progressBar;
+        private GamePillButton _btnPlay;
+        private GamePillButton _btnOpenFolder;
+        private GamePillButton _btnUninstall;
+
         [DllImport("user32.dll")]
         private static extern bool ReleaseCapture();
         [DllImport("user32.dll")]
@@ -265,57 +436,61 @@ namespace TheLastManStandingLauncher
         private static readonly string[] RESOLUTIONS = new string[]
         {
             "1280x720",
-            "1366x768",
             "1600x900",
             "1920x1080",
             "2560x1440"
         };
 
-        private static readonly string[] WINDOW_MODE_LABELS = new string[]
-        {
-            "Pantalla Completa",
-            "Ventana sin Bordes",
-            "Modo Ventana"
-        };
-
-        private static readonly string[] WINDOW_MODE_VALUES = new string[]
+        private static readonly string[] MODE_VALUES = new string[]
         {
             "fullscreen",
             "borderless",
             "windowed"
         };
 
-        private static readonly string[] QUALITY_LABELS = new string[]
+        private static readonly string[] MODE_LABELS = new string[]
         {
-            "Rendimiento (Máximos FPS / PC ligero)",
-            "Equilibrado (Balance visual y fluidez)",
-            "Alto (Forward+ Completo: SSR, SSAO, Niebla)"
+            "COMPLETA",
+            "SIN BORDES",
+            "VENTANA"
         };
 
-        public MainForm()
+        private static readonly string[] QUALITY_LABELS = new string[]
         {
-            // TLS 1.2 obligatorio para GitHub API en .NET Framework 4.x
+            "RENDIMIENTO",
+            "EQUILIBRADO",
+            "ALTO"
+        };
+
+        private static readonly string[] QUALITY_DESCS = new string[]
+        {
+            "Prioriza máximos FPS en equipos ligeros o integrados.",
+            "Balance sólido entre iluminación nocturna y fluidez.",
+            "Forward+ completo: reflejos SSR, SSAO, niebla y sombras."
+        };
+
+        public MainForm(string previewShotPath)
+        {
+            _previewShotPath = previewShotPath ?? "";
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
             ServicePointManager.Expect100Continue = false;
 
             _launcherExePath = Assembly.GetExecutingAssembly().Location;
-            _launcherDir = Path.GetDirectoryName(_launcherExePath);
-            if (string.IsNullOrEmpty(_launcherDir))
-            {
-                _launcherDir = AppDomain.CurrentDomain.BaseDirectory;
-            }
 
-            _gameDir = ResolvePortableGameDir(_launcherDir);
-            _configPath = Path.Combine(Path.GetDirectoryName(_gameDir), CONFIG_FILE_NAME);
-            if (!CanWriteToDirectory(Path.GetDirectoryName(_gameDir)))
-            {
-                _configPath = Path.Combine(_gameDir, CONFIG_FILE_NAME);
-            }
+            // Almacenamiento limpio en %APPDATA%\TheLastManStanding (Roaming), nunca junto al launcher
+            string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            _gameDir = Path.Combine(roaming, "TheLastManStanding");
+            _configPath = Path.Combine(_gameDir, CONFIG_FILE_NAME);
+
+            _backdropImg = LoadEmbeddedImage("backdrop.jpg");
+            _logoImg = LoadEmbeddedImage("logo_clean.png");
+            if (_logoImg == null) _logoImg = LoadEmbeddedImage("logo.jpg");
 
             LoadConfig();
             LoadLocalVersion();
             BuildUI();
-            ApplyLocalStateToUI();
+            SyncSettingPills();
+            ApplyInitialStatusUI();
 
             Shown += delegate(object sender, EventArgs e)
             {
@@ -323,366 +498,334 @@ namespace TheLastManStandingLauncher
             };
         }
 
-        private string ResolvePortableGameDir(string baseDir)
-        {
-            string candidate = Path.Combine(baseDir, "TheLastManStanding");
-            if (CanWriteToDirectory(baseDir))
-            {
-                return candidate;
-            }
-            string fallbackRoot = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "TheLastManStandingPortable"
-            );
-            try { Directory.CreateDirectory(fallbackRoot); } catch { }
-            return Path.Combine(fallbackRoot, "TheLastManStanding");
-        }
-
-        private bool CanWriteToDirectory(string dir)
-        {
-            if (string.IsNullOrEmpty(dir)) return false;
-            try
-            {
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                string probe = Path.Combine(dir, ".tlms_write_probe_" + Guid.NewGuid().ToString("N") + ".tmp");
-                File.WriteAllText(probe, "ok");
-                File.Delete(probe);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private Image LoadEmbeddedLogo()
+        private Image LoadEmbeddedImage(string resName)
         {
             try
             {
                 Assembly asm = Assembly.GetExecutingAssembly();
-                Stream stream = asm.GetManifestResourceStream("logo.jpg");
+                Stream stream = asm.GetManifestResourceStream(resName);
                 if (stream != null)
                 {
                     return Image.FromStream(stream);
                 }
             }
             catch { }
-
-            string diskLogo = Path.Combine(_launcherDir, "logo.jpg");
-            if (File.Exists(diskLogo))
-            {
-                try { return Image.FromFile(diskLogo); } catch { }
-            }
             return null;
         }
 
         private void BuildUI()
         {
-            Text = "THE LAST MAN STANDING — Launcher Portable";
+            Text = "THE LAST MAN STANDING";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(680, 520);
-            BackColor = Color.FromArgb(7, 10, 14);
+            ClientSize = new Size(1040, 620);
+            BackColor = Color.FromArgb(6, 9, 13);
             ForeColor = Color.FromArgb(236, 245, 240);
             DoubleBuffered = true;
 
-            try
-            {
-                Icon = Icon.ExtractAssociatedIcon(_launcherExePath);
-            }
-            catch { }
+            try { Icon = Icon.ExtractAssociatedIcon(_launcherExePath); } catch { }
 
-            Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen borderPen = new Pen(Color.FromArgb(26, 198, 102), 1.6f))
-                {
-                    e.Graphics.DrawRectangle(borderPen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
-                }
-            };
+            MouseDown += OnDragMouseDown;
+            Paint += OnCanvasPaint;
 
-            // Barra de título oscura arrastrable
-            _titleBar = new Panel();
-            _titleBar.Bounds = new Rectangle(1, 1, ClientSize.Width - 2, 34);
-            _titleBar.BackColor = Color.FromArgb(10, 14, 19);
-            _titleBar.MouseDown += OnTitleBarMouseDown;
-            Controls.Add(_titleBar);
-
-            Label lblTitle = new Label();
-            lblTitle.Text = "THE LAST MAN STANDING  //  PORTABLE LAUNCHER";
-            lblTitle.Font = new Font("Segoe UI", 8.8F, FontStyle.Bold);
-            lblTitle.ForeColor = Color.FromArgb(146, 178, 162);
-            lblTitle.Bounds = new Rectangle(14, 8, 440, 20);
-            lblTitle.MouseDown += OnTitleBarMouseDown;
-            _titleBar.Controls.Add(lblTitle);
-
-            Button btnMin = CreateCaptionButton("—", ClientSize.Width - 74);
+            // Botones superiores de ventana (minimalistas, integrados al fondo)
+            Button btnMin = CreateCaptionButton("—", ClientSize.Width - 82);
             btnMin.Click += delegate { WindowState = FormWindowState.Minimized; };
-            _titleBar.Controls.Add(btnMin);
+            Controls.Add(btnMin);
 
-            Button btnClose = CreateCaptionButton("✕", ClientSize.Width - 38);
+            Button btnClose = CreateCaptionButton("✕", ClientSize.Width - 42);
             btnClose.Click += delegate { Close(); };
-            btnClose.MouseEnter += delegate { btnClose.BackColor = Color.FromArgb(170, 34, 38); };
-            btnClose.MouseLeave += delegate { btnClose.BackColor = Color.FromArgb(10, 14, 19); };
-            _titleBar.Controls.Add(btnClose);
+            btnClose.MouseEnter += delegate { btnClose.BackColor = Color.FromArgb(185, 36, 44); btnClose.ForeColor = Color.White; };
+            btnClose.MouseLeave += delegate { btnClose.BackColor = Color.FromArgb(140, 12, 18, 24); btnClose.ForeColor = Color.FromArgb(182, 198, 194); };
+            Controls.Add(btnClose);
 
-            // Panel principal (Logo + Estado + Jugar + Configuración)
-            _mainPanel = new Panel();
-            _mainPanel.Bounds = new Rectangle(1, 36, ClientSize.Width - 2, ClientSize.Height - 37);
-            _mainPanel.BackColor = Color.FromArgb(7, 10, 14);
-            Controls.Add(_mainPanel);
+            // =========================================================================
+            // COLUMNA IZQUIERDA: LOGO GRANDE + VERSIÓN + QUÉ HAY DE NUEVO (CHANGELOG)
+            // =========================================================================
 
-            // Contenedor con borde neón para el logo
-            Panel logoFrame = new Panel();
-            logoFrame.Bounds = new Rectangle(24, 12, ClientSize.Width - 50, 232);
-            logoFrame.BackColor = Color.Black;
-            logoFrame.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen p = new Pen(Color.FromArgb(24, 110, 62), 1.4f))
-                {
-                    e.Graphics.DrawRectangle(p, 0, 0, logoFrame.Width - 1, logoFrame.Height - 1);
-                }
-            };
-            _mainPanel.Controls.Add(logoFrame);
+            // Badge de versión instalada + fecha de actualización (debajo del logo grande pintado en OnCanvasPaint)
+            _lblVersionBadge = new Label();
+            _lblVersionBadge.BackColor = Color.Transparent;
+            _lblVersionBadge.Font = new Font("Segoe UI Semibold", 9.0F, FontStyle.Regular);
+            _lblVersionBadge.ForeColor = Color.FromArgb(62, 242, 142);
+            _lblVersionBadge.Bounds = new Rectangle(38, 286, 520, 22);
+            _lblVersionBadge.Text = "Verificando versión en GitHub...";
+            _lblVersionBadge.MouseDown += OnDragMouseDown;
+            Controls.Add(_lblVersionBadge);
 
-            _logoBox = new PictureBox();
-            _logoBox.Bounds = new Rectangle(2, 2, logoFrame.Width - 4, logoFrame.Height - 4);
-            _logoBox.BackColor = Color.Black;
-            _logoBox.SizeMode = PictureBoxSizeMode.Zoom;
-            _logoBox.Image = LoadEmbeddedLogo();
-            logoFrame.Controls.Add(_logoBox);
+            _lblLastUpdated = new Label();
+            _lblLastUpdated.BackColor = Color.Transparent;
+            _lblLastUpdated.Font = new Font("Segoe UI", 8.4F, FontStyle.Regular);
+            _lblLastUpdated.ForeColor = Color.FromArgb(152, 174, 184);
+            _lblLastUpdated.Bounds = new Rectangle(38, 308, 520, 18);
+            _lblLastUpdated.Text = "Almacenado en %APPDATA%\\TheLastManStanding";
+            _lblLastUpdated.MouseDown += OnDragMouseDown;
+            Controls.Add(_lblLastUpdated);
 
-            // Tarjeta de estado de versión y GitHub
-            Panel statusCard = new Panel();
-            statusCard.Bounds = new Rectangle(24, 256, ClientSize.Width - 50, 118);
-            statusCard.BackColor = Color.FromArgb(12, 16, 22);
-            statusCard.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen p = new Pen(Color.FromArgb(30, 44, 52), 1.2f))
-                {
-                    e.Graphics.DrawRectangle(p, 0, 0, statusCard.Width - 1, statusCard.Height - 1);
-                }
-            };
-            _mainPanel.Controls.Add(statusCard);
+            // Botón refrescar changelog
+            _btnRefresh = new GamePillButton();
+            _btnRefresh.Text = "↻ VERIFICAR";
+            _btnRefresh.Font = new Font("Segoe UI Semibold", 7.6F, FontStyle.Regular);
+            _btnRefresh.Bounds = new Rectangle(456, 344, 110, 24);
+            _btnRefresh.CornerRadius = 5;
+            _btnRefresh.Click += delegate { if (!_isBusy) StartGitHubCheckAsync(); };
+            Controls.Add(_btnRefresh);
 
-            _lblStatusTitle = new Label();
-            _lblStatusTitle.Text = "Verificando actualizaciones en GitHub...";
-            _lblStatusTitle.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
-            _lblStatusTitle.ForeColor = Color.FromArgb(46, 236, 132);
-            _lblStatusTitle.Bounds = new Rectangle(14, 10, statusCard.Width - 62, 22);
-            statusCard.Controls.Add(_lblStatusTitle);
+            // Feed de novedades de GitHub (Qué se actualizó y cuándo)
+            _changelogFeed = new ChangelogFeedControl();
+            _changelogFeed.Bounds = new Rectangle(42, 378, 524, 212);
+            Controls.Add(_changelogFeed);
 
-            _btnRefresh = new NeonButton();
-            _btnRefresh.Text = "↻";
-            _btnRefresh.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
-            _btnRefresh.Bounds = new Rectangle(statusCard.Width - 42, 8, 30, 26);
-            _btnRefresh.NormalBg = Color.FromArgb(14, 20, 26);
-            _btnRefresh.HoverBg = Color.FromArgb(20, 36, 30);
-            _btnRefresh.BorderColor = Color.FromArgb(52, 120, 84);
-            _btnRefresh.Click += delegate
-            {
-                if (!_isBusy) StartGitHubCheckAsync();
-            };
-            statusCard.Controls.Add(_btnRefresh);
+            // =========================================================================
+            // COLUMNA DERECHA: CONFIGURACIÓN PREVIA + JUGAR + DESINSTALAR
+            // =========================================================================
+            int rx = 626;
+            int rw = 374;
 
-            _lblStatusDetail = new Label();
-            _lblStatusDetail.Text = "Repositorio: github.com/rontubot/FIGHTGAME (rama main)";
-            _lblStatusDetail.Font = new Font("Segoe UI", 8.8F, FontStyle.Regular);
-            _lblStatusDetail.ForeColor = Color.FromArgb(174, 188, 196);
-            _lblStatusDetail.Bounds = new Rectangle(14, 34, statusCard.Width - 28, 20);
-            statusCard.Controls.Add(_lblStatusDetail);
-
-            _lblCommitInfo = new Label();
-            _lblCommitInfo.Text = "Local: comprobando...  |  GitHub: comprobando...";
-            _lblCommitInfo.Font = new Font("Consolas", 8.5F, FontStyle.Regular);
-            _lblCommitInfo.ForeColor = Color.FromArgb(132, 152, 164);
-            _lblCommitInfo.Bounds = new Rectangle(14, 56, statusCard.Width - 28, 18);
-            statusCard.Controls.Add(_lblCommitInfo);
-
-            _progressBar = new NeonProgressBar();
-            _progressBar.Bounds = new Rectangle(14, 82, statusCard.Width - 28, 24);
-            _progressBar.Value = 0;
-            _progressBar.OverlayText = "Listo";
-            statusCard.Controls.Add(_progressBar);
-
-            // Botones principales inferiores
-            _btnPlay = new NeonButton();
-            _btnPlay.Text = "JUGAR";
-            _btnPlay.Font = new Font("Segoe UI", 13.5F, FontStyle.Bold);
-            _btnPlay.Bounds = new Rectangle(24, 392, 412, 58);
-            _btnPlay.NormalBg = Color.FromArgb(12, 54, 32);
-            _btnPlay.HoverBg = Color.FromArgb(18, 92, 52);
-            _btnPlay.PressedBg = Color.FromArgb(8, 42, 24);
-            _btnPlay.BorderColor = Color.FromArgb(30, 242, 126);
-            _btnPlay.ForeColor = Color.White;
-            _btnPlay.Click += OnPlayButtonClick;
-            _mainPanel.Controls.Add(_btnPlay);
-
-            _btnSettings = new NeonButton();
-            _btnSettings.Text = "CONFIGURACIÓN";
-            _btnSettings.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
-            _btnSettings.Bounds = new Rectangle(450, 392, 204, 58);
-            _btnSettings.NormalBg = Color.FromArgb(16, 20, 26);
-            _btnSettings.HoverBg = Color.FromArgb(24, 32, 40);
-            _btnSettings.PressedBg = Color.FromArgb(12, 16, 22);
-            _btnSettings.BorderColor = Color.FromArgb(92, 122, 110);
-            _btnSettings.ForeColor = Color.FromArgb(224, 236, 230);
-            _btnSettings.Click += delegate { ShowSettingsView(true); };
-            _mainPanel.Controls.Add(_btnSettings);
-
-            Label lblFooter = new Label();
-            lblFooter.Text = "Portable — Sin instalador tradicional. Resolución y calidad aplicables antes de iniciar.";
-            lblFooter.Font = new Font("Segoe UI", 8.0F, FontStyle.Regular);
-            lblFooter.ForeColor = Color.FromArgb(100, 114, 122);
-            lblFooter.TextAlign = ContentAlignment.MiddleCenter;
-            lblFooter.Bounds = new Rectangle(24, 456, ClientSize.Width - 50, 18);
-            _mainPanel.Controls.Add(lblFooter);
-
-            // Panel de Configuración integrado
-            BuildSettingsPanel();
-        }
-
-        private void BuildSettingsPanel()
-        {
-            _settingsPanel = new Panel();
-            _settingsPanel.Bounds = new Rectangle(1, 36, ClientSize.Width - 2, ClientSize.Height - 37);
-            _settingsPanel.BackColor = Color.FromArgb(7, 10, 14);
-            _settingsPanel.Visible = false;
-            Controls.Add(_settingsPanel);
-
-            Label lblHeader = new Label();
-            lblHeader.Text = "CONFIGURACIÓN DEL JUEGO Y LAUNCHER";
-            lblHeader.Font = new Font("Segoe UI", 13.0F, FontStyle.Bold);
-            lblHeader.ForeColor = Color.FromArgb(46, 236, 132);
-            lblHeader.Bounds = new Rectangle(28, 18, 520, 28);
-            _settingsPanel.Controls.Add(lblHeader);
-
-            Label lblSub = new Label();
-            lblSub.Text = "Ajusta resolución, pantalla y calidad gráfica antes de entrar al combate.";
-            lblSub.Font = new Font("Segoe UI", 8.8F, FontStyle.Regular);
-            lblSub.ForeColor = Color.FromArgb(150, 164, 174);
-            lblSub.Bounds = new Rectangle(28, 46, 560, 20);
-            _settingsPanel.Controls.Add(lblSub);
-
-            // Caja de opciones de video
-            Panel videoBox = new Panel();
-            videoBox.Bounds = new Rectangle(28, 76, ClientSize.Width - 58, 184);
-            videoBox.BackColor = Color.FromArgb(12, 16, 22);
-            videoBox.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen p = new Pen(Color.FromArgb(30, 44, 52), 1.2f))
-                {
-                    e.Graphics.DrawRectangle(p, 0, 0, videoBox.Width - 1, videoBox.Height - 1);
-                }
-            };
-            _settingsPanel.Controls.Add(videoBox);
-
-            // 1. Resolución
-            AddSettingLabel(videoBox, "Resolución de Video", 18, 22);
-            _cmbResolution = CreateDarkComboBox(230, 18, 368);
+            // 1. Resolución (grid 2x2 de pills modernas)
+            AddSectionHeader("RESOLUCIÓN DE VIDEO", rx, 98);
+            int resW = (rw - 10) / 2;
             for (int i = 0; i < RESOLUTIONS.Length; i++)
             {
-                _cmbResolution.Items.Add(RESOLUTIONS[i]);
+                int col = i % 2;
+                int row = i / 2;
+                int idx = i;
+                GamePillButton rb = new GamePillButton();
+                rb.Text = RESOLUTIONS[i].Replace("x", " × ");
+                rb.Bounds = new Rectangle(rx + col * (resW + 10), 120 + row * 38, resW, 32);
+                rb.Click += delegate
+                {
+                    if (_isBusy) return;
+                    _config.Resolution = RESOLUTIONS[idx];
+                    SaveConfig();
+                    SyncSettingPills();
+                    UpdateReadyStatusLine();
+                };
+                _resButtons.Add(rb);
+                Controls.Add(rb);
             }
-            videoBox.Controls.Add(_cmbResolution);
 
-            // 2. Modo de pantalla
-            AddSettingLabel(videoBox, "Modo de Pantalla", 18, 76);
-            _cmbWindowMode = CreateDarkComboBox(230, 72, 368);
-            for (int i = 0; i < WINDOW_MODE_LABELS.Length; i++)
+            // 2. Modo de pantalla (3 pills en fila)
+            AddSectionHeader("MODO DE PANTALLA", rx, 208);
+            int modeW = (rw - 16) / 3;
+            for (int i = 0; i < MODE_LABELS.Length; i++)
             {
-                _cmbWindowMode.Items.Add(WINDOW_MODE_LABELS[i]);
+                int idx = i;
+                GamePillButton mb = new GamePillButton();
+                mb.Text = MODE_LABELS[i];
+                mb.Font = new Font("Segoe UI Semibold", 7.6F, FontStyle.Regular);
+                mb.Bounds = new Rectangle(rx + i * (modeW + 8), 230, modeW, 32);
+                mb.Click += delegate
+                {
+                    if (_isBusy) return;
+                    _config.WindowMode = MODE_VALUES[idx];
+                    SaveConfig();
+                    SyncSettingPills();
+                    UpdateReadyStatusLine();
+                };
+                _modeButtons.Add(mb);
+                Controls.Add(mb);
             }
-            videoBox.Controls.Add(_cmbWindowMode);
 
-            // 3. Calidad gráfica
-            AddSettingLabel(videoBox, "Calidad Gráfica", 18, 130);
-            _cmbQuality = CreateDarkComboBox(230, 126, 368);
+            // 3. Calidad Gráfica (3 pills en fila + descripción)
+            AddSectionHeader("CALIDAD GRÁFICA", rx, 278);
+            int qW = (rw - 16) / 3;
             for (int i = 0; i < QUALITY_LABELS.Length; i++)
             {
-                _cmbQuality.Items.Add(QUALITY_LABELS[i]);
-            }
-            videoBox.Controls.Add(_cmbQuality);
-
-            // Caja de almacenamiento portable y mantenimiento
-            Panel storageBox = new Panel();
-            storageBox.Bounds = new Rectangle(28, 274, ClientSize.Width - 58, 118);
-            storageBox.BackColor = Color.FromArgb(12, 16, 22);
-            storageBox.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen p = new Pen(Color.FromArgb(30, 44, 52), 1.2f))
+                int idx = i;
+                GamePillButton qb = new GamePillButton();
+                qb.Text = QUALITY_LABELS[i];
+                qb.Font = new Font("Segoe UI Semibold", 8.0F, FontStyle.Regular);
+                qb.Bounds = new Rectangle(rx + i * (qW + 8), 300, qW, 34);
+                qb.Click += delegate
                 {
-                    e.Graphics.DrawRectangle(p, 0, 0, storageBox.Width - 1, storageBox.Height - 1);
-                }
-            };
-            _settingsPanel.Controls.Add(storageBox);
+                    if (_isBusy) return;
+                    _config.Quality = idx;
+                    SaveConfig();
+                    SyncSettingPills();
+                    UpdateReadyStatusLine();
+                };
+                _qualityButtons.Add(qb);
+                Controls.Add(qb);
+            }
 
-            Label lblDirTitle = new Label();
-            lblDirTitle.Text = "Carpeta Portable del Build en esta PC:";
-            lblDirTitle.Font = new Font("Segoe UI", 9.0F, FontStyle.Bold);
-            lblDirTitle.ForeColor = Color.FromArgb(206, 220, 214);
-            lblDirTitle.Bounds = new Rectangle(18, 12, 400, 20);
-            storageBox.Controls.Add(lblDirTitle);
+            _lblQualityDesc = new Label();
+            _lblQualityDesc.BackColor = Color.Transparent;
+            _lblQualityDesc.Font = new Font("Segoe UI", 8.0F, FontStyle.Regular);
+            _lblQualityDesc.ForeColor = Color.FromArgb(148, 170, 180);
+            _lblQualityDesc.Bounds = new Rectangle(rx, 342, rw, 44);
+            Controls.Add(_lblQualityDesc);
 
-            _lblGamePath = new Label();
-            _lblGamePath.Text = _gameDir;
-            _lblGamePath.Font = new Font("Consolas", 8.5F, FontStyle.Regular);
-            _lblGamePath.ForeColor = Color.FromArgb(126, 152, 142);
-            _lblGamePath.Bounds = new Rectangle(18, 34, storageBox.Width - 36, 20);
-            storageBox.Controls.Add(_lblGamePath);
+            // 4. Barra de progreso + estado de descarga / lanzamiento
+            _lblStatusLine = new Label();
+            _lblStatusLine.BackColor = Color.Transparent;
+            _lblStatusLine.Font = new Font("Segoe UI Semibold", 8.5F, FontStyle.Regular);
+            _lblStatusLine.ForeColor = Color.FromArgb(204, 222, 214);
+            _lblStatusLine.Bounds = new Rectangle(rx, 418, rw - 54, 18);
+            _lblStatusLine.Text = "Comprobando última versión...";
+            Controls.Add(_lblStatusLine);
 
-            _btnOpenFolder = new NeonButton();
-            _btnOpenFolder.Text = "ABRIR CARPETA DEL JUEGO";
-            _btnOpenFolder.Font = new Font("Segoe UI", 9.0F, FontStyle.Bold);
-            _btnOpenFolder.Bounds = new Rectangle(18, 64, 214, 38);
-            _btnOpenFolder.NormalBg = Color.FromArgb(16, 22, 28);
-            _btnOpenFolder.HoverBg = Color.FromArgb(24, 36, 44);
-            _btnOpenFolder.BorderColor = Color.FromArgb(72, 134, 108);
+            _lblProgressPct = new Label();
+            _lblProgressPct.BackColor = Color.Transparent;
+            _lblProgressPct.Font = new Font("Consolas", 8.5F, FontStyle.Bold);
+            _lblProgressPct.ForeColor = Color.FromArgb(62, 242, 142);
+            _lblProgressPct.TextAlign = ContentAlignment.MiddleRight;
+            _lblProgressPct.Bounds = new Rectangle(rx + rw - 52, 418, 52, 18);
+            _lblProgressPct.Text = "";
+            Controls.Add(_lblProgressPct);
+
+            _progressBar = new SlimProgressBar();
+            _progressBar.Bounds = new Rectangle(rx, 442, rw, 9);
+            _progressBar.Value = 0;
+            Controls.Add(_progressBar);
+
+            // 5. Botón HERO principal JUGAR / ACTUALIZAR Y JUGAR
+            _btnPlay = new GamePillButton();
+            _btnPlay.IsPrimary = true;
+            _btnPlay.CornerRadius = 8;
+            _btnPlay.Text = "▶   JUGAR";
+            _btnPlay.Font = new Font("Segoe UI", 13.5F, FontStyle.Bold);
+            _btnPlay.Bounds = new Rectangle(rx, 464, rw, 60);
+            _btnPlay.Click += OnPlayButtonClick;
+            Controls.Add(_btnPlay);
+
+            // 6. Acciones secundarias al pie derecho: Abrir carpeta Roaming + Desinstalar app
+            _btnOpenFolder = new GamePillButton();
+            _btnOpenFolder.Text = "ABRIR CARPETA";
+            _btnOpenFolder.Font = new Font("Segoe UI Semibold", 8.0F, FontStyle.Regular);
+            _btnOpenFolder.CornerRadius = 6;
+            _btnOpenFolder.Bounds = new Rectangle(rx, 540, 180, 32);
             _btnOpenFolder.Click += OnOpenGameFolderClick;
-            storageBox.Controls.Add(_btnOpenFolder);
+            Controls.Add(_btnOpenFolder);
 
-            _btnCheckUpdates = new NeonButton();
-            _btnCheckUpdates.Text = "BUSCAR ACTUALIZACIONES";
-            _btnCheckUpdates.Font = new Font("Segoe UI", 9.0F, FontStyle.Bold);
-            _btnCheckUpdates.Bounds = new Rectangle(244, 64, 198, 38);
-            _btnCheckUpdates.NormalBg = Color.FromArgb(16, 22, 28);
-            _btnCheckUpdates.HoverBg = Color.FromArgb(24, 36, 44);
-            _btnCheckUpdates.BorderColor = Color.FromArgb(72, 134, 108);
-            _btnCheckUpdates.Click += delegate
-            {
-                SaveSettingsFromControls();
-                ShowSettingsView(false);
-                if (!_isBusy) StartGitHubCheckAsync();
-            };
-            storageBox.Controls.Add(_btnCheckUpdates);
-
-            _btnUninstall = new NeonButton();
-            _btnUninstall.Text = "DESINSTALAR";
-            _btnUninstall.Font = new Font("Segoe UI", 9.0F, FontStyle.Bold);
-            _btnUninstall.Bounds = new Rectangle(454, 64, 146, 38);
-            _btnUninstall.NormalBg = Color.FromArgb(52, 14, 18);
-            _btnUninstall.HoverBg = Color.FromArgb(92, 22, 28);
-            _btnUninstall.PressedBg = Color.FromArgb(40, 10, 14);
-            _btnUninstall.BorderColor = Color.FromArgb(228, 66, 76);
-            _btnUninstall.ForeColor = Color.FromArgb(255, 224, 226);
+            _btnUninstall = new GamePillButton();
+            _btnUninstall.IsDanger = true;
+            _btnUninstall.Text = "DESINSTALAR APP";
+            _btnUninstall.Font = new Font("Segoe UI Semibold", 8.0F, FontStyle.Regular);
+            _btnUninstall.CornerRadius = 6;
+            _btnUninstall.Bounds = new Rectangle(rx + 190, 540, 184, 32);
             _btnUninstall.Click += OnUninstallClick;
-            storageBox.Controls.Add(_btnUninstall);
+            Controls.Add(_btnUninstall);
+        }
 
-            // Botón Guardar y Volver
-            _btnSaveBack = new NeonButton();
-            _btnSaveBack.Text = "GUARDAR Y VOLVER";
-            _btnSaveBack.Font = new Font("Segoe UI", 11.0F, FontStyle.Bold);
-            _btnSaveBack.Bounds = new Rectangle(28, 410, ClientSize.Width - 58, 50);
-            _btnSaveBack.NormalBg = Color.FromArgb(12, 54, 32);
-            _btnSaveBack.HoverBg = Color.FromArgb(18, 92, 52);
-            _btnSaveBack.BorderColor = Color.FromArgb(30, 242, 126);
-            _btnSaveBack.Click += delegate
+        private void OnCanvasPaint(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            // 1. Fondo atmosférico del callejón nocturno bajo la luna
+            if (_backdropImg != null)
             {
-                SaveSettingsFromControls();
-                ShowSettingsView(false);
-            };
-            _settingsPanel.Controls.Add(_btnSaveBack);
+                g.DrawImage(_backdropImg, 0, 0, ClientSize.Width, ClientSize.Height);
+            }
+            else
+            {
+                using (LinearGradientBrush bg = new LinearGradientBrush(ClientRectangle, Color.FromArgb(7, 11, 16), Color.FromArgb(4, 7, 10), LinearGradientMode.ForwardDiagonal))
+                {
+                    g.FillRectangle(bg, ClientRectangle);
+                }
+            }
 
-            SyncControlsFromConfig();
+            // Sutil aura verde esmeralda detrás del logo a la izquierda
+            using (GraphicsPath gp = new GraphicsPath())
+            {
+                gp.AddEllipse(-40, 10, 620, 310);
+                using (PathGradientBrush pgb = new PathGradientBrush(gp))
+                {
+                    pgb.CenterColor = Color.FromArgb(44, 24, 212, 106);
+                    pgb.SurroundColors = new Color[] { Color.FromArgb(0, 0, 0, 0) };
+                    g.FillPath(pgb, gp);
+                }
+            }
+
+            // 2. Cabecera superior limpia
+            using (SolidBrush topBar = new SolidBrush(Color.FromArgb(148, 5, 8, 12)))
+            {
+                g.FillRectangle(topBar, 0, 0, ClientSize.Width, 40);
+            }
+            using (SolidBrush dot = new SolidBrush(Color.FromArgb(34, 240, 128)))
+            {
+                g.FillEllipse(dot, 20, 15, 9, 9);
+            }
+            using (Font fTop = new Font("Segoe UI Semibold", 8.8F, FontStyle.Regular))
+            using (Font fTag = new Font("Consolas", 7.5F, FontStyle.Bold))
+            {
+                TextRenderer.DrawText(g, "THE LAST MAN STANDING", fTop, new Rectangle(36, 10, 246, 20), Color.FromArgb(228, 242, 234), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                Rectangle tagRect = new Rectangle(288, 11, 146, 18);
+                using (GraphicsPath tp = DrawUtil.RoundedRect(tagRect, 4))
+                using (SolidBrush tb = new SolidBrush(Color.FromArgb(140, 16, 62, 38)))
+                {
+                    g.FillPath(tb, tp);
+                }
+                TextRenderer.DrawText(g, "LAUNCHER PORTABLE", fTag, tagRect, Color.FromArgb(118, 246, 174), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+
+            // 3. LOGO GRANDE OFICIAL A LA IZQUIERDA (sin recuadro negro, flotando sobre la atmósfera!)
+            if (_logoImg != null)
+            {
+                int maxW = 510;
+                int maxH = 224;
+                float scale = Math.Min((float)maxW / _logoImg.Width, (float)maxH / _logoImg.Height);
+                int dw = (int)(_logoImg.Width * scale);
+                int dh = (int)(_logoImg.Height * scale);
+                int dx = 36 + (maxW - dw) / 2;
+                int dy = 54 + (maxH - dh) / 2;
+                g.DrawImage(_logoImg, dx, dy, dw, dh);
+            }
+
+            // 4. Tarjeta translúcida izquierda: "QUÉ HAY DE NUEVO"
+            Rectangle leftCard = new Rectangle(28, 336, 552, 260);
+            using (GraphicsPath lp = DrawUtil.RoundedRect(leftCard, 10))
+            {
+                using (SolidBrush lb = new SolidBrush(Color.FromArgb(204, 8, 12, 18)))
+                {
+                    g.FillPath(lb, lp);
+                }
+                using (Pen lpen = new Pen(Color.FromArgb(72, 48, 118, 84), 1.2f))
+                {
+                    g.DrawPath(lpen, lp);
+                }
+            }
+            using (Font fSec = new Font("Segoe UI", 9.6F, FontStyle.Bold))
+            {
+                TextRenderer.DrawText(g, "QUÉ HAY DE NUEVO", fSec, new Rectangle(42, 345, 390, 22), Color.FromArgb(234, 246, 240), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            }
+            using (Pen sepL = new Pen(Color.FromArgb(46, 255, 255, 255), 1.0f))
+            {
+                g.DrawLine(sepL, 42, 374, 566, 374);
+            }
+
+            // 5. Tarjeta translúcida derecha: CONFIGURACIÓN + BOTÓN JUGAR
+            Rectangle rightCard = new Rectangle(602, 54, 412, 542);
+            using (GraphicsPath rp = DrawUtil.RoundedRect(rightCard, 12))
+            {
+                using (SolidBrush rb = new SolidBrush(Color.FromArgb(214, 9, 14, 20)))
+                {
+                    g.FillPath(rb, rp);
+                }
+                using (Pen rpen = new Pen(Color.FromArgb(88, 38, 146, 88), 1.3f))
+                {
+                    g.DrawPath(rpen, rp);
+                }
+            }
+
+            using (Font fPanel = new Font("Segoe UI", 10.5F, FontStyle.Bold))
+            {
+                TextRenderer.DrawText(g, "CONFIGURACIÓN", fPanel, new Rectangle(626, 66, 240, 24), Color.FromArgb(238, 250, 244), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            }
+            using (Pen sepR = new Pen(Color.FromArgb(42, 255, 255, 255), 1.0f))
+            {
+                g.DrawLine(sepR, 626, 92, 994, 92);
+                g.DrawLine(sepR, 626, 398, 994, 398);
+            }
+
+            // 6. Borde exterior sutil neón esmeralda
+            using (Pen outer = new Pen(Color.FromArgb(140, 28, 212, 112), 1.5f))
+            {
+                g.DrawRectangle(outer, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+            }
         }
 
         private Button CreateCaptionButton(string symbol, int x)
@@ -691,39 +834,28 @@ namespace TheLastManStandingLauncher
             btn.Text = symbol;
             btn.FlatStyle = FlatStyle.Flat;
             btn.FlatAppearance.BorderSize = 0;
-            btn.BackColor = Color.FromArgb(10, 14, 19);
-            btn.ForeColor = Color.FromArgb(186, 200, 194);
+            btn.BackColor = Color.FromArgb(140, 12, 18, 24);
+            btn.ForeColor = Color.FromArgb(182, 198, 194);
             btn.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
-            btn.Bounds = new Rectangle(x, 0, 36, 34);
+            btn.Bounds = new Rectangle(x, 4, 34, 30);
             btn.Cursor = Cursors.Hand;
-            btn.MouseEnter += delegate { btn.BackColor = Color.FromArgb(26, 36, 44); };
-            btn.MouseLeave += delegate { btn.BackColor = Color.FromArgb(10, 14, 19); };
+            btn.MouseEnter += delegate { btn.BackColor = Color.FromArgb(210, 28, 40, 48); };
+            btn.MouseLeave += delegate { btn.BackColor = Color.FromArgb(140, 12, 18, 24); };
             return btn;
         }
 
-        private void AddSettingLabel(Control parent, string text, int x, int y)
+        private void AddSectionHeader(string title, int x, int y)
         {
             Label lbl = new Label();
-            lbl.Text = text;
-            lbl.Font = new Font("Segoe UI", 10.0F, FontStyle.Bold);
-            lbl.ForeColor = Color.FromArgb(218, 230, 224);
-            lbl.Bounds = new Rectangle(x, y, 200, 24);
-            parent.Controls.Add(lbl);
+            lbl.Text = title;
+            lbl.BackColor = Color.Transparent;
+            lbl.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            lbl.ForeColor = Color.FromArgb(128, 158, 146);
+            lbl.Bounds = new Rectangle(x, y, 360, 18);
+            Controls.Add(lbl);
         }
 
-        private ComboBox CreateDarkComboBox(int x, int y, int width)
-        {
-            ComboBox cb = new ComboBox();
-            cb.DropDownStyle = ComboBoxStyle.DropDownList;
-            cb.FlatStyle = FlatStyle.Flat;
-            cb.BackColor = Color.FromArgb(20, 26, 34);
-            cb.ForeColor = Color.FromArgb(236, 246, 240);
-            cb.Font = new Font("Segoe UI", 9.8F, FontStyle.Regular);
-            cb.Bounds = new Rectangle(x, y, width, 28);
-            return cb;
-        }
-
-        private void OnTitleBarMouseDown(object sender, MouseEventArgs e)
+        private void OnDragMouseDown(object sender, MouseEventArgs e)
         {
             if (e.Button == MouseButtons.Left)
             {
@@ -732,58 +864,29 @@ namespace TheLastManStandingLauncher
             }
         }
 
-        private void ShowSettingsView(bool show)
+        private void SyncSettingPills()
         {
-            if (_isBusy) return;
-            _inSettingsView = show;
-            if (show)
+            for (int i = 0; i < _resButtons.Count; i++)
             {
-                SyncControlsFromConfig();
-                _lblGamePath.Text = Path.Combine(_gameDir, GAME_EXE_NAME);
+                _resButtons[i].Selected = string.Equals(RESOLUTIONS[i], _config.Resolution, StringComparison.OrdinalIgnoreCase);
+                _resButtons[i].Invalidate();
             }
-            _mainPanel.Visible = !show;
-            _settingsPanel.Visible = show;
-        }
-
-        private void SyncControlsFromConfig()
-        {
-            int resIdx = Array.IndexOf(RESOLUTIONS, _config.Resolution);
-            if (resIdx < 0) resIdx = 0;
-            if (_cmbResolution != null && _cmbResolution.Items.Count > resIdx)
+            for (int i = 0; i < _modeButtons.Count; i++)
             {
-                _cmbResolution.SelectedIndex = resIdx;
+                _modeButtons[i].Selected = string.Equals(MODE_VALUES[i], _config.WindowMode, StringComparison.OrdinalIgnoreCase);
+                _modeButtons[i].Invalidate();
             }
-
-            int modeIdx = Array.IndexOf(WINDOW_MODE_VALUES, _config.WindowMode);
-            if (modeIdx < 0) modeIdx = 2;
-            if (_cmbWindowMode != null && _cmbWindowMode.Items.Count > modeIdx)
+            int q = _config.Quality;
+            if (q < 0 || q > 2) q = 2;
+            for (int i = 0; i < _qualityButtons.Count; i++)
             {
-                _cmbWindowMode.SelectedIndex = modeIdx;
+                _qualityButtons[i].Selected = (i == q);
+                _qualityButtons[i].Invalidate();
             }
-
-            int qIdx = _config.Quality;
-            if (qIdx < 0 || qIdx > 2) qIdx = 2;
-            if (_cmbQuality != null && _cmbQuality.Items.Count > qIdx)
+            if (_lblQualityDesc != null)
             {
-                _cmbQuality.SelectedIndex = qIdx;
+                _lblQualityDesc.Text = QUALITY_DESCS[q];
             }
-        }
-
-        private void SaveSettingsFromControls()
-        {
-            if (_cmbResolution != null && _cmbResolution.SelectedIndex >= 0)
-            {
-                _config.Resolution = RESOLUTIONS[_cmbResolution.SelectedIndex];
-            }
-            if (_cmbWindowMode != null && _cmbWindowMode.SelectedIndex >= 0)
-            {
-                _config.WindowMode = WINDOW_MODE_VALUES[_cmbWindowMode.SelectedIndex];
-            }
-            if (_cmbQuality != null && _cmbQuality.SelectedIndex >= 0)
-            {
-                _config.Quality = _cmbQuality.SelectedIndex;
-            }
-            SaveConfig();
         }
 
         private void LoadConfig()
@@ -794,10 +897,7 @@ namespace TheLastManStandingLauncher
                 {
                     JavaScriptSerializer ser = new JavaScriptSerializer();
                     LauncherConfig loaded = ser.Deserialize<LauncherConfig>(File.ReadAllText(_configPath, Encoding.UTF8));
-                    if (loaded != null)
-                    {
-                        _config = loaded;
-                    }
+                    if (loaded != null) _config = loaded;
                 }
             }
             catch { }
@@ -807,11 +907,7 @@ namespace TheLastManStandingLauncher
         {
             try
             {
-                string dir = Path.GetDirectoryName(_configPath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
+                if (!Directory.Exists(_gameDir)) Directory.CreateDirectory(_gameDir);
                 JavaScriptSerializer ser = new JavaScriptSerializer();
                 File.WriteAllText(_configPath, ser.Serialize(_config), Encoding.UTF8);
             }
@@ -828,10 +924,7 @@ namespace TheLastManStandingLauncher
                 JavaScriptSerializer ser = new JavaScriptSerializer();
                 _localVersion = ser.Deserialize<LocalVersionInfo>(File.ReadAllText(vPath, Encoding.UTF8));
             }
-            catch
-            {
-                _localVersion = null;
-            }
+            catch { _localVersion = null; }
         }
 
         private string GetGameExePath()
@@ -872,31 +965,31 @@ namespace TheLastManStandingLauncher
             return !string.Equals(localSha, targetSha, StringComparison.OrdinalIgnoreCase);
         }
 
-        private void ApplyLocalStateToUI()
+        private void ApplyInitialStatusUI()
         {
-            bool installed = IsGameInstalledLocally();
-            _lblCommitInfo.Text = string.Format("Local: {0}  |  GitHub ({1}): verificando...", GetLocalShortCommit(), BRANCH_NAME);
-            _btnPlay.Text = installed ? "JUGAR" : "DESCARGAR Y JUGAR";
+            _btnPlay.Text = IsGameInstalledLocally() ? "▶   JUGAR" : "⬇   DESCARGAR Y JUGAR";
+            _changelogFeed.InstalledCommitSha = (_localVersion != null) ? _localVersion.commit : "";
         }
 
         private void SetBusy(bool busy)
         {
             _isBusy = busy;
             _btnPlay.Enabled = !busy;
-            _btnSettings.Enabled = !busy;
             _btnRefresh.Enabled = !busy;
-            if (_btnUninstall != null) _btnUninstall.Enabled = !busy;
-            if (_btnCheckUpdates != null) _btnCheckUpdates.Enabled = !busy;
+            _btnUninstall.Enabled = !busy;
+            for (int i = 0; i < _resButtons.Count; i++) _resButtons[i].Enabled = !busy;
+            for (int i = 0; i < _modeButtons.Count; i++) _modeButtons[i].Enabled = !busy;
+            for (int i = 0; i < _qualityButtons.Count; i++) _qualityButtons[i].Enabled = !busy;
         }
 
         private void StartGitHubCheckAsync()
         {
             SetBusy(true);
-            _lblStatusTitle.Text = "Verificando último commit en GitHub...";
-            _lblStatusTitle.ForeColor = Color.FromArgb(110, 214, 255);
-            _lblStatusDetail.Text = string.Format("Consultando github.com/{0}/{1} ({2})...", REPO_OWNER, REPO_NAME, BRANCH_NAME);
-            _progressBar.Value = 18;
-            _progressBar.OverlayText = "Conectando con GitHub...";
+            _lblVersionBadge.Text = "Consultando últimas actualizaciones en GitHub...";
+            _lblVersionBadge.ForeColor = Color.FromArgb(108, 214, 255);
+            _lblStatusLine.Text = "Verificando repositorio oficial...";
+            _lblProgressPct.Text = "...";
+            _progressBar.Value = 22;
 
             Thread worker = new Thread(delegate()
             {
@@ -907,10 +1000,37 @@ namespace TheLastManStandingLauncher
                     LoadLocalVersion();
                     SetBusy(false);
                     RenderCheckResult();
+                    TryCapturePreviewShot();
                 });
             });
             worker.IsBackground = true;
             worker.Start();
+        }
+
+        private void TryCapturePreviewShot()
+        {
+            if (string.IsNullOrEmpty(_previewShotPath)) return;
+            string outPath = _previewShotPath;
+            _previewShotPath = "";
+            System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+            t.Interval = 350;
+            t.Tick += delegate
+            {
+                t.Stop();
+                t.Dispose();
+                try
+                {
+                    Refresh();
+                    using (Bitmap bmp = new Bitmap(Width, Height))
+                    {
+                        DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                        bmp.Save(outPath, System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                }
+                catch { }
+                Close();
+            };
+            t.Start();
         }
 
         private RemoteCheckResult FetchRemoteGitHubInfo()
@@ -920,23 +1040,54 @@ namespace TheLastManStandingLauncher
 
             try
             {
-                // 1. Consultar el último commit en rama main
-                string commitUrl = string.Format("https://api.github.com/repos/{0}/{1}/commits/{2}", REPO_OWNER, REPO_NAME, BRANCH_NAME);
-                string commitJson = HttpGetString(commitUrl);
-                Dictionary<string, object> commitDict = ser.DeserializeObject(commitJson) as Dictionary<string, object>;
-                if (commitDict != null && commitDict.ContainsKey("sha"))
+                // 1. Obtener los últimos 8 commits de main para mostrar historial "Qué hay de nuevo"
+                string commitsUrl = string.Format("https://api.github.com/repos/{0}/{1}/commits?sha={2}&per_page=8", REPO_OWNER, REPO_NAME, BRANCH_NAME);
+                string commitsJson = HttpGetString(commitsUrl);
+                object[] list = ser.DeserializeObject(commitsJson) as object[];
+                if (list != null && list.Length > 0)
                 {
-                    res.MainCommitSha = Convert.ToString(commitDict["sha"]);
-                    res.MainCommitShort = res.MainCommitSha.Length >= 7 ? res.MainCommitSha.Substring(0, 7) : res.MainCommitSha;
-                    if (commitDict.ContainsKey("commit"))
+                    for (int i = 0; i < list.Length; i++)
                     {
-                        Dictionary<string, object> inner = commitDict["commit"] as Dictionary<string, object>;
-                        if (inner != null && inner.ContainsKey("message"))
+                        Dictionary<string, object> item = list[i] as Dictionary<string, object>;
+                        if (item == null || !item.ContainsKey("sha")) continue;
+                        CommitEntry ce = new CommitEntry();
+                        ce.Sha = Convert.ToString(item["sha"]);
+                        ce.ShortSha = ce.Sha.Length >= 7 ? ce.Sha.Substring(0, 7) : ce.Sha;
+                        if (item.ContainsKey("commit"))
                         {
-                            string msg = Convert.ToString(inner["message"]);
-                            int nl = msg.IndexOf('\n');
-                            res.MainCommitMessage = nl > 0 ? msg.Substring(0, nl).Trim() : msg.Trim();
+                            Dictionary<string, object> inner = item["commit"] as Dictionary<string, object>;
+                            if (inner != null)
+                            {
+                                if (inner.ContainsKey("message"))
+                                {
+                                    string msg = Convert.ToString(inner["message"]);
+                                    int nl = msg.IndexOf('\n');
+                                    ce.Message = nl > 0 ? msg.Substring(0, nl).Trim() : msg.Trim();
+                                }
+                                if (inner.ContainsKey("committer"))
+                                {
+                                    Dictionary<string, object> committer = inner["committer"] as Dictionary<string, object>;
+                                    if (committer != null && committer.ContainsKey("date"))
+                                    {
+                                        DateTime dt;
+                                        if (DateTime.TryParse(Convert.ToString(committer["date"]), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out dt))
+                                        {
+                                            ce.DateLocal = dt.ToLocalTime();
+                                        }
+                                    }
+                                }
+                            }
                         }
+                        res.RecentCommits.Add(ce);
+                    }
+
+                    if (res.RecentCommits.Count > 0)
+                    {
+                        CommitEntry head = res.RecentCommits[0];
+                        res.MainCommitSha = head.Sha;
+                        res.MainCommitShort = head.ShortSha;
+                        res.MainCommitMessage = head.Message;
+                        res.MainCommitDate = head.DateLocal;
                     }
                 }
                 res.OnlineOk = true;
@@ -948,7 +1099,7 @@ namespace TheLastManStandingLauncher
                 return res;
             }
 
-            // 2. Consultar el Release `latest` con el build Windows compilado automáticamente
+            // 2. Consultar Release `latest` con el paquete Windows
             try
             {
                 string relUrl = string.Format("https://api.github.com/repos/{0}/{1}/releases/tags/{2}", REPO_OWNER, REPO_NAME, RELEASE_TAG);
@@ -1035,7 +1186,7 @@ namespace TheLastManStandingLauncher
         {
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "GET";
-            req.UserAgent = "TheLastManStanding-Launcher/1.0";
+            req.UserAgent = "TheLastManStanding-Launcher/2.0";
             req.Accept = "application/vnd.github+json";
             req.Timeout = 15000;
             req.ReadWriteTimeout = 15000;
@@ -1052,110 +1203,100 @@ namespace TheLastManStandingLauncher
             bool installed = IsGameInstalledLocally();
             string localShort = GetLocalShortCommit();
 
+            _changelogFeed.InstalledCommitSha = (_localVersion != null) ? _localVersion.commit : "";
+            if (_remoteResult != null && _remoteResult.RecentCommits != null && _remoteResult.RecentCommits.Count > 0)
+            {
+                _changelogFeed.Commits = _remoteResult.RecentCommits;
+            }
+            else
+            {
+                _changelogFeed.Commits = new List<CommitEntry>();
+                _changelogFeed.EmptyMessage = "Sin conexión a GitHub. Presiona ↻ cuando tengas internet para ver las novedades.";
+            }
+            _changelogFeed.Invalidate();
+
             if (_remoteResult == null || !_remoteResult.OnlineOk)
             {
                 if (installed)
                 {
-                    _lblStatusTitle.Text = "Modo sin conexión — Build local lista";
-                    _lblStatusTitle.ForeColor = Color.FromArgb(245, 198, 72);
-                    _lblStatusDetail.Text = "No se pudo contactar con GitHub, pero puedes jugar la versión descargada.";
-                    _lblCommitInfo.Text = string.Format("Local: {0}  |  GitHub: sin conexión", localShort);
+                    _lblVersionBadge.Text = string.Format("●  MODO SIN CONEXIÓN  ·  Build local #{0}", localShort);
+                    _lblVersionBadge.ForeColor = Color.FromArgb(245, 198, 76);
+                    _lblLastUpdated.Text = "Guardado en %APPDATA%\\TheLastManStanding";
                     _progressBar.Value = 100;
-                    _progressBar.OverlayText = "Listo (Offline)";
-                    _btnPlay.Text = "JUGAR (SIN CONEXIÓN)";
-                    _btnPlay.Enabled = true;
+                    _lblProgressPct.Text = "OFFLINE";
+                    _btnPlay.Text = "▶   JUGAR (SIN CONEXIÓN)";
                 }
                 else
                 {
-                    _lblStatusTitle.Text = "Sin conexión a GitHub";
-                    _lblStatusTitle.ForeColor = Color.FromArgb(238, 86, 92);
-                    _lblStatusDetail.Text = "Conéctate a internet y presiona ↻ para descargar la última versión del juego.";
-                    _lblCommitInfo.Text = string.Format("Local: {0}  |  Error: {1}", localShort, _remoteResult != null ? _remoteResult.ErrorText : "red");
+                    _lblVersionBadge.Text = "●  SIN CONEXIÓN A GITHUB";
+                    _lblVersionBadge.ForeColor = Color.FromArgb(242, 92, 98);
+                    _lblLastUpdated.Text = "Conéctate a internet para descargar la última versión.";
                     _progressBar.Value = 0;
-                    _progressBar.OverlayText = "Sin conexión";
-                    _btnPlay.Text = "REINTENTAR CONEXIÓN";
-                    _btnPlay.Enabled = true;
+                    _lblProgressPct.Text = "ERROR";
+                    _btnPlay.Text = "↻   REINTENTAR CONEXIÓN";
                 }
+                UpdateReadyStatusLine();
                 return;
             }
 
-            string msgClean = string.IsNullOrEmpty(_remoteResult.MainCommitMessage) ? "Último cambio en main" : _remoteResult.MainCommitMessage;
-            if (msgClean.Length > 68) msgClean = msgClean.Substring(0, 65) + "...";
+            string lastDateStr = (_remoteResult.MainCommitDate != DateTime.MinValue)
+                ? _remoteResult.MainCommitDate.ToString("dd MMM yyyy · HH:mm", CultureInfo.GetCultureInfo("es-ES"))
+                : "reciente";
 
             if (!_remoteResult.HasReleaseAsset)
             {
-                if (installed)
-                {
-                    _lblStatusTitle.Text = "Compilando nueva versión en GitHub...";
-                    _lblStatusTitle.ForeColor = Color.FromArgb(245, 198, 72);
-                    _lblStatusDetail.Text = string.Format("Último commit ({0}): {1}", _remoteResult.MainCommitShort, msgClean);
-                    _lblCommitInfo.Text = string.Format("Local: {0}  |  GitHub main: {1} (build en proceso)", localShort, _remoteResult.MainCommitShort);
-                    _progressBar.Value = 100;
-                    _progressBar.OverlayText = "Puedes jugar la versión local";
-                    _btnPlay.Text = "JUGAR VERSIÓN LOCAL";
-                }
-                else
-                {
-                    _lblStatusTitle.Text = "Esperando compilación en GitHub Actions...";
-                    _lblStatusTitle.ForeColor = Color.FromArgb(245, 198, 72);
-                    _lblStatusDetail.Text = "GitHub está generando el paquete Windows de este commit. Reintenta en ~1-2 min (↻).";
-                    _lblCommitInfo.Text = string.Format("Local: no instalado  |  GitHub main: {0}", _remoteResult.MainCommitShort);
-                    _progressBar.Value = 0;
-                    _progressBar.OverlayText = "Build en progreso en GitHub";
-                    _btnPlay.Text = "RECOMPROBAR GITHUB";
-                }
+                _lblVersionBadge.Text = installed
+                    ? string.Format("●  INSTALADO (#{0})  ·  Nueva compilación en curso", localShort)
+                    : string.Format("●  COMPILANDO EN GITHUB (#{0})...", _remoteResult.MainCommitShort);
+                _lblVersionBadge.ForeColor = Color.FromArgb(245, 198, 76);
+                _lblLastUpdated.Text = string.Format("Último commit: {0}  ·  Reintenta en ~1-2 min", lastDateStr);
+                _progressBar.Value = installed ? 100 : 0;
+                _lblProgressPct.Text = installed ? "LISTO" : "CI...";
+                _btnPlay.Text = installed ? "▶   JUGAR VERSIÓN LOCAL" : "↻   COMPROBAR DE NUEVO";
+                UpdateReadyStatusLine();
                 return;
             }
 
-            bool buildBehindMain = !string.IsNullOrEmpty(_remoteResult.MainCommitSha)
-                && !string.IsNullOrEmpty(_remoteResult.ReleaseCommitSha)
-                && !string.Equals(_remoteResult.MainCommitSha, _remoteResult.ReleaseCommitSha, StringComparison.OrdinalIgnoreCase);
-
+            double mb = _remoteResult.ZipSizeBytes / (1024.0 * 1024.0);
             if (!installed)
             {
-                double mb = _remoteResult.ZipSizeBytes / (1024.0 * 1024.0);
-                _lblStatusTitle.Text = "Listo para descargar THE LAST MAN STANDING";
-                _lblStatusTitle.ForeColor = Color.FromArgb(46, 236, 132);
-                _lblStatusDetail.Text = string.Format("Último commit: {0}", msgClean);
-                _lblCommitInfo.Text = string.Format("Local: no instalado  |  Build GitHub: {0} ({1:0.0} MB)", _remoteResult.ReleaseCommitShort, mb);
+                _lblVersionBadge.Text = string.Format("●  LISTO PARA DESCARGAR  ·  Build #{0} ({1:0.0} MB)", _remoteResult.ReleaseCommitShort, mb);
+                _lblVersionBadge.ForeColor = Color.FromArgb(62, 242, 142);
+                _lblLastUpdated.Text = string.Format("Última actualización en GitHub: {0}", lastDateStr);
                 _progressBar.Value = 0;
-                _progressBar.OverlayText = "Listo para descargar";
-                _btnPlay.Text = "DESCARGAR Y JUGAR";
+                _lblProgressPct.Text = "0%";
+                _btnPlay.Text = "⬇   DESCARGAR Y JUGAR";
             }
             else if (NeedsUpdateOrDownload())
             {
-                double mb = _remoteResult.ZipSizeBytes / (1024.0 * 1024.0);
-                _lblStatusTitle.Text = "Actualización disponible en GitHub";
-                _lblStatusTitle.ForeColor = Color.FromArgb(62, 224, 255);
-                _lblStatusDetail.Text = string.Format("Novedad: {0}", msgClean);
-                _lblCommitInfo.Text = string.Format("Local: {0}  ->  Nueva versión: {1} ({2:0.0} MB)", localShort, _remoteResult.ReleaseCommitShort, mb);
+                _lblVersionBadge.Text = string.Format("●  ACTUALIZACIÓN DISPONIBLE  ·  #{0}  →  #{1}", localShort, _remoteResult.ReleaseCommitShort);
+                _lblVersionBadge.ForeColor = Color.FromArgb(72, 224, 255);
+                _lblLastUpdated.Text = string.Format("Actualizado el {0}  ·  Paquete: {1:0.0} MB", lastDateStr, mb);
                 _progressBar.Value = 0;
-                _progressBar.OverlayText = "Actualización pendiente";
-                _btnPlay.Text = "ACTUALIZAR Y JUGAR";
+                _lblProgressPct.Text = "NUEVO";
+                _btnPlay.Text = "⬇   ACTUALIZAR Y JUGAR";
             }
             else
             {
-                _lblStatusTitle.Text = buildBehindMain
-                    ? "Instalado (commit más reciente compilándose en GitHub)"
-                    : "Actualizado al último commit de GitHub";
-                _lblStatusTitle.ForeColor = buildBehindMain ? Color.FromArgb(245, 198, 72) : Color.FromArgb(46, 236, 132);
-                _lblStatusDetail.Text = string.Format("Commit activo: {0}", msgClean);
-                _lblCommitInfo.Text = string.Format("Local: {0}  |  GitHub: {1}  |  {2} ({3})",
-                    localShort,
-                    _remoteResult.ReleaseCommitShort,
-                    _config.Resolution,
-                    GetQualityShortName(_config.Quality));
+                bool behindMain = !string.Equals(_remoteResult.MainCommitSha, _remoteResult.ReleaseCommitSha, StringComparison.OrdinalIgnoreCase);
+                _lblVersionBadge.Text = behindMain
+                    ? string.Format("●  INSTALADO (#{0})  ·  Commit #{1} compilándose", localShort, _remoteResult.MainCommitShort)
+                    : string.Format("●  ACTUALIZADO AL DÍA  ·  Build #{0}", localShort);
+                _lblVersionBadge.ForeColor = behindMain ? Color.FromArgb(245, 198, 76) : Color.FromArgb(62, 242, 142);
+                _lblLastUpdated.Text = string.Format("Última actualización: {0}  ·  %APPDATA%\\TheLastManStanding", lastDateStr);
                 _progressBar.Value = 100;
-                _progressBar.OverlayText = "Actualizado — Listo para jugar";
-                _btnPlay.Text = "JUGAR";
+                _lblProgressPct.Text = "100%";
+                _btnPlay.Text = "▶   JUGAR";
             }
+            UpdateReadyStatusLine();
         }
 
-        private string GetQualityShortName(int q)
+        private void UpdateReadyStatusLine()
         {
-            if (q == 0) return "Rendimiento";
-            if (q == 1) return "Equilibrado";
-            return "Alto";
+            if (_isBusy) return;
+            string qName = (_config.Quality == 0) ? "Rendimiento" : (_config.Quality == 1 ? "Equilibrado" : "Alto");
+            string mName = (_config.WindowMode == "fullscreen") ? "Completa" : (_config.WindowMode == "borderless" ? "Sin Bordes" : "Ventana");
+            _lblStatusLine.Text = string.Format("{0}  ·  {1}  ·  {2}", _config.Resolution.Replace("x", "×"), mName, qName);
         }
 
         private void OnPlayButtonClick(object sender, EventArgs e)
@@ -1167,7 +1308,6 @@ namespace TheLastManStandingLauncher
                 StartGitHubCheckAsync();
                 return;
             }
-
             if (!_remoteResult.HasReleaseAsset && !IsGameInstalledLocally())
             {
                 StartGitHubCheckAsync();
@@ -1180,7 +1320,7 @@ namespace TheLastManStandingLauncher
             }
             else
             {
-                LaunchInstalledGame();
+                LaunchInstalledGameAndWait();
             }
         }
 
@@ -1188,16 +1328,13 @@ namespace TheLastManStandingLauncher
         {
             SetBusy(true);
             bool isUpdate = IsGameInstalledLocally();
-            _lblStatusTitle.Text = isUpdate ? "Descargando actualización desde GitHub..." : "Descargando juego desde GitHub...";
-            _lblStatusTitle.ForeColor = Color.FromArgb(62, 224, 255);
+            _lblStatusLine.Text = isUpdate ? "Descargando actualización..." : "Descargando THE LAST MAN STANDING...";
+            _lblProgressPct.Text = "0%";
             _progressBar.Value = 2;
-            _progressBar.OverlayText = "Iniciando descarga...";
 
             string zipUrl = _remoteResult.ZipDownloadUrl;
             long expectedBytes = _remoteResult.ZipSizeBytes;
-            string commitSha = !string.IsNullOrEmpty(_remoteResult.ReleaseCommitSha)
-                ? _remoteResult.ReleaseCommitSha
-                : _remoteResult.MainCommitSha;
+            string commitSha = !string.IsNullOrEmpty(_remoteResult.ReleaseCommitSha) ? _remoteResult.ReleaseCommitSha : _remoteResult.MainCommitSha;
             string commitShort = commitSha.Length >= 7 ? commitSha.Substring(0, 7) : commitSha;
             string commitMsg = _remoteResult.MainCommitMessage;
 
@@ -1208,14 +1345,11 @@ namespace TheLastManStandingLauncher
 
                 try
                 {
-                    // Cerrar cualquier proceso previo del juego antes de actualizar
                     KillRunningGameProcesses();
-
                     Directory.CreateDirectory(_gameDir);
 
-                    // 1. Descarga por streaming con progreso real
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(zipUrl);
-                    req.UserAgent = "TheLastManStanding-Launcher/1.0";
+                    req.UserAgent = "TheLastManStanding-Launcher/2.0";
                     req.AllowAutoRedirect = true;
                     req.Timeout = 30000;
                     req.ReadWriteTimeout = 60000;
@@ -1248,43 +1382,33 @@ namespace TheLastManStandingLauncher
                                         float pct = (float)(cur * 82.0 / tot);
                                         double totMb = tot / (1024.0 * 1024.0);
                                         _progressBar.Value = pct;
-                                        _progressBar.OverlayText = string.Format("Descargando {0:0.0} / {1:0.0} MB ({2:0}%)", curMb, totMb, (cur * 100.0 / tot));
+                                        _lblStatusLine.Text = string.Format("Descargando {0:0.0} / {1:0.0} MB...", curMb, totMb);
+                                        _lblProgressPct.Text = string.Format("{0:0}%", cur * 100.0 / tot);
                                     }
                                     else
                                     {
                                         _progressBar.Value = 45;
-                                        _progressBar.OverlayText = string.Format("Descargando {0:0.0} MB...", curMb);
+                                        _lblStatusLine.Text = string.Format("Descargando {0:0.0} MB...", curMb);
+                                        _lblProgressPct.Text = "...";
                                     }
                                 });
                             }
                         }
                     }
 
-                    // 2. Extracción limpia en carpeta temporal
                     BeginInvoke((MethodInvoker)delegate()
                     {
-                        _lblStatusTitle.Text = "Instalando actualización portable...";
-                        _progressBar.Value = 86;
-                        _progressBar.OverlayText = "Extrayendo archivos del juego...";
+                        _lblStatusLine.Text = "Extrayendo archivos en Roaming...";
+                        _lblProgressPct.Text = "88%";
+                        _progressBar.Value = 88;
                     });
 
-                    if (Directory.Exists(stageDir))
-                    {
-                        Directory.Delete(stageDir, true);
-                    }
+                    if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true);
                     Directory.CreateDirectory(stageDir);
                     ZipFile.ExtractToDirectory(zipTempPath, stageDir);
 
-                    // Copiar archivos extraídos a la carpeta portable final
-                    BeginInvoke((MethodInvoker)delegate()
-                    {
-                        _progressBar.Value = 94;
-                        _progressBar.OverlayText = "Actualizando ejecutable...";
-                    });
-
                     CopyDirectoryOverwrite(stageDir, _gameDir);
 
-                    // Guardar version.json sincronizado con el commit exacto descargado
                     LocalVersionInfo newVer = new LocalVersionInfo();
                     newVer.commit = commitSha;
                     newVer.short_commit = commitShort;
@@ -1302,10 +1426,10 @@ namespace TheLastManStandingLauncher
                     {
                         LoadLocalVersion();
                         _progressBar.Value = 100;
-                        _progressBar.OverlayText = "Actualización completada — Iniciando juego...";
+                        _lblProgressPct.Text = "100%";
                         SetBusy(false);
                         RenderCheckResult();
-                        LaunchInstalledGame();
+                        LaunchInstalledGameAndWait();
                     });
                 }
                 catch (Exception ex)
@@ -1316,14 +1440,12 @@ namespace TheLastManStandingLauncher
                     BeginInvoke((MethodInvoker)delegate()
                     {
                         SetBusy(false);
-                        _lblStatusTitle.Text = "Error al descargar o instalar actualización";
-                        _lblStatusTitle.ForeColor = Color.FromArgb(238, 86, 92);
-                        _lblStatusDetail.Text = ex.Message;
+                        _lblStatusLine.Text = "Error en descarga: " + ex.Message;
+                        _lblProgressPct.Text = "ERR";
                         _progressBar.Value = 0;
-                        _progressBar.OverlayText = "Error de descarga";
                         MessageBox.Show(
                             "No se pudo completar la descarga/actualización:\n\n" + ex.Message,
-                            "THE LAST MAN STANDING — Launcher",
+                            "THE LAST MAN STANDING",
                             MessageBoxButtons.OK,
                             MessageBoxIcon.Error
                         );
@@ -1340,9 +1462,7 @@ namespace TheLastManStandingLauncher
             string[] files = Directory.GetFiles(sourceDir);
             for (int i = 0; i < files.Length; i++)
             {
-                string fileName = Path.GetFileName(files[i]);
-                string destFile = Path.Combine(destDir, fileName);
-                File.Copy(files[i], destFile, true);
+                File.Copy(files[i], Path.Combine(destDir, Path.GetFileName(files[i])), true);
             }
             string[] subDirs = Directory.GetDirectories(sourceDir);
             for (int i = 0; i < subDirs.Length; i++)
@@ -1353,13 +1473,17 @@ namespace TheLastManStandingLauncher
             }
         }
 
-        private void LaunchInstalledGame()
+        /// <summary>
+        /// Ejecuta el juego desde %APPDATA%\TheLastManStanding, oculta/cierra visualmente el launcher
+        /// mientras el juego está activo y vuelve a abrir el launcher automáticamente al cerrar el juego.
+        /// </summary>
+        private void LaunchInstalledGameAndWait()
         {
             string exePath = GetGameExePath();
             if (!File.Exists(exePath))
             {
                 MessageBox.Show(
-                    "No se encontró el ejecutable del juego en:\n" + exePath + "\n\nVuelve a buscar actualizaciones para descargarlo.",
+                    "No se encontró el ejecutable del juego en:\n" + exePath,
                     "THE LAST MAN STANDING",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning
@@ -1367,17 +1491,10 @@ namespace TheLastManStandingLauncher
                 return;
             }
 
-            // Construir argumentos de resolución, modo ventana y calidad gráfica para Godot + SettingsManager.gd
             StringBuilder args = new StringBuilder();
             if (_config.WindowMode == "fullscreen")
             {
                 args.Append("--fullscreen ");
-            }
-            else if (_config.WindowMode == "borderless")
-            {
-                args.Append("--windowed --resolution ");
-                args.Append(_config.Resolution);
-                args.Append(" ");
             }
             else
             {
@@ -1398,16 +1515,51 @@ namespace TheLastManStandingLauncher
                 psi.FileName = exePath;
                 psi.WorkingDirectory = Path.GetDirectoryName(exePath);
                 psi.Arguments = args.ToString();
-                psi.UseShellExecute = true;
-                Process.Start(psi);
+                psi.UseShellExecute = false;
 
-                _lblStatusTitle.Text = "Ejecutando THE LAST MAN STANDING...";
-                _lblStatusTitle.ForeColor = Color.FromArgb(46, 236, 132);
-                _lblStatusDetail.Text = string.Format("Iniciado en {0} | Calidad: {1}", _config.Resolution, GetQualityShortName(_config.Quality));
-                WindowState = FormWindowState.Minimized;
+                Process gameProc = Process.Start(psi);
+                if (gameProc == null) return;
+
+                // Cerrar/ocultar completamente el launcher mientras el juego corre
+                ShowInTaskbar = false;
+                Hide();
+
+                Thread waitThread = new Thread(delegate()
+                {
+                    try
+                    {
+                        gameProc.WaitForExit();
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { gameProc.Dispose(); } catch { }
+                    }
+
+                    // Cuando el juego se cierra, reabrir automáticamente el launcher y refrescar estado
+                    if (!IsDisposed)
+                    {
+                        try
+                        {
+                            BeginInvoke((MethodInvoker)delegate()
+                            {
+                                ShowInTaskbar = true;
+                                Show();
+                                WindowState = FormWindowState.Normal;
+                                Activate();
+                                StartGitHubCheckAsync();
+                            });
+                        }
+                        catch { }
+                    }
+                });
+                waitThread.IsBackground = true;
+                waitThread.Start();
             }
             catch (Exception ex)
             {
+                ShowInTaskbar = true;
+                Show();
                 MessageBox.Show(
                     "No se pudo iniciar el juego:\n\n" + ex.Message,
                     "Error al ejecutar",
@@ -1421,10 +1573,7 @@ namespace TheLastManStandingLauncher
         {
             try
             {
-                if (!Directory.Exists(_gameDir))
-                {
-                    Directory.CreateDirectory(_gameDir);
-                }
+                if (!Directory.Exists(_gameDir)) Directory.CreateDirectory(_gameDir);
                 Process.Start("explorer.exe", _gameDir);
             }
             catch (Exception ex)
@@ -1457,10 +1606,10 @@ namespace TheLastManStandingLauncher
             DialogResult confirm = MessageBox.Show(
                 "¿Seguro que deseas DESINSTALAR por completo THE LAST MAN STANDING?\n\n" +
                 "Se eliminarán de tu PC:\n" +
-                "• Carpeta del juego y ejecutable: " + _gameDir + "\n" +
-                "• Configuración del launcher y ajustes guardados del juego\n" +
+                "• Carpeta del juego en Roaming: " + _gameDir + "\n" +
+                "• Ajustes y datos guardados del juego\n" +
                 "• Este ejecutable del Launcher (" + Path.GetFileName(_launcherExePath) + ")\n\n" +
-                "Esta acción eliminará toda la aplicación sin dejar rastros.",
+                "No quedará ningún archivo residual.",
                 "Desinstalar THE LAST MAN STANDING",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning
@@ -1473,24 +1622,16 @@ namespace TheLastManStandingLauncher
             {
                 KillRunningGameProcesses();
 
-                // 1. Eliminar carpeta del build descargado del juego
                 if (Directory.Exists(_gameDir))
                 {
                     Directory.Delete(_gameDir, true);
                 }
 
-                // 2. Eliminar configuración del launcher
-                if (File.Exists(_configPath))
-                {
-                    File.Delete(_configPath);
-                }
-
-                // 3. Eliminar ajustes guardados de Godot en %APPDATA%\Godot\app_userdata
                 string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 string[] userDataNames = new string[]
                 {
-                    "Project Alleyway - Modular 3D Brawler",
-                    "THE LAST MAN STANDING"
+                    "THE LAST MAN STANDING",
+                    "Project Alleyway - Modular 3D Brawler"
                 };
                 for (int i = 0; i < userDataNames.Length; i++)
                 {
@@ -1501,31 +1642,26 @@ namespace TheLastManStandingLauncher
                     }
                 }
 
-                // 4. Programar autolimpieza silenciosa del propio launcher .exe al cerrar
-                string selfBat = string.Format(
-                    "/C ping 127.0.0.1 -n 3 > nul & del /f /q \"{0}\"",
-                    _launcherExePath
-                );
-                ProcessStartInfo delPsi = new ProcessStartInfo("cmd.exe", selfBat);
+                string selfDel = string.Format("/C ping 127.0.0.1 -n 3 > nul & del /f /q \"{0}\"", _launcherExePath);
+                ProcessStartInfo delPsi = new ProcessStartInfo("cmd.exe", selfDel);
                 delPsi.CreateNoWindow = true;
                 delPsi.UseShellExecute = false;
                 delPsi.WindowStyle = ProcessWindowStyle.Hidden;
                 Process.Start(delPsi);
 
                 MessageBox.Show(
-                    "THE LAST MAN STANDING y su launcher han sido desinstalados completamente de tu PC.",
+                    "THE LAST MAN STANDING y su launcher han sido desinstalados por completo.",
                     "Desinstalación completada",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information
                 );
-
                 Application.Exit();
             }
             catch (Exception ex)
             {
                 SetBusy(false);
                 MessageBox.Show(
-                    "Ocurrió un error al desinstalar algunos archivos:\n\n" + ex.Message,
+                    "Ocurrió un error al desinstalar:\n\n" + ex.Message,
                     "Error al desinstalar",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
@@ -1540,12 +1676,17 @@ namespace TheLastManStandingLauncher
         private static extern bool SetProcessDPIAware();
 
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
+            string previewPath = "";
+            if (args != null && args.Length >= 2 && string.Equals(args[0], "--preview-shot", StringComparison.OrdinalIgnoreCase))
+            {
+                previewPath = args[1];
+            }
             try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            Application.Run(new MainForm(previewPath));
         }
     }
 }

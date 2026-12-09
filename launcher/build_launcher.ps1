@@ -7,7 +7,9 @@ if (-not (Test-Path $csc)) {
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src = Join-Path $scriptDir "Launcher.cs"
 $outExe = Join-Path $scriptDir "TheLastManStanding_Launcher.exe"
-$logo = Join-Path $scriptDir "logo.jpg"
+$logoClean = Join-Path $scriptDir "logo_clean.png"
+$logoFallback = Join-Path $scriptDir "logo.jpg"
+$backdrop = Join-Path $scriptDir "backdrop.jpg"
 $ico = Join-Path $scriptDir "app_icon.ico"
 
 $argsList = @(
@@ -25,8 +27,14 @@ $argsList = @(
     "/r:System.IO.Compression.FileSystem.dll"
 )
 
-if (Test-Path $logo) {
-    $argsList += "/resource:$logo,logo.jpg"
+if (Test-Path $logoClean) {
+    $argsList += "/resource:$logoClean,logo_clean.png"
+}
+if (Test-Path $logoFallback) {
+    $argsList += "/resource:$logoFallback,logo.jpg"
+}
+if (Test-Path $backdrop) {
+    $argsList += "/resource:$backdrop,backdrop.jpg"
 }
 if (Test-Path $ico) {
     $argsList += "/win32icon:$ico"

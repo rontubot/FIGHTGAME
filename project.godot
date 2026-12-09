@@ -14,10 +14,17 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 [application]
 
-config/name="Project Alleyway - Modular 3D Brawler"
-config/description="Data-Driven, UGC-Ready 3D Third-Person Beat 'em Up / Brawler Architecture in Godot 4."
-run/main_scene="res://scenes/ui/MainMenu.tscn"
+config/name="THE LAST MAN STANDING"
+config/description="THE LAST MAN STANDING - 3D Tactical Brawler."
+run/main_scene="res://scenes/ui/BootLoadingScreen.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
+boot_splash/bg_color=Color(0.012, 0.016, 0.022, 1)
+boot_splash/show_image=true
+boot_splash/image="res://assets/ui/boot_splash.png"
+boot_splash/fullsize=true
+boot_splash/use_filter=true
+boot_splash/minimum_display_time=350
+config/icon="res://assets/ui/app_icon.png"
 
 [autoload]
 
