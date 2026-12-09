@@ -88,6 +88,7 @@ func _open_pause() -> void:
 	_refresh_stats_line()
 	_refresh_character_dossier()
 	_resume_btn.visible = true
+	_settings_btn.visible = true
 	_next_stage_btn.visible = false
 	_retry_btn.text = "REINICIAR STAGE"
 	_esc_hint_label.visible = true
@@ -127,6 +128,7 @@ func _on_stage_completed(_stage_id: StringName, next_scene: String) -> void:
 		_refresh_stats_line()
 		_refresh_character_dossier()
 		_resume_btn.visible = false
+		_settings_btn.visible = false
 		_next_stage_btn.visible = (not _next_stage_scene.is_empty() and ResourceLoader.exists(_next_stage_scene))
 		_retry_btn.text = "REPETIR STAGE"
 		_esc_hint_label.visible = false
@@ -151,6 +153,7 @@ func _on_player_died(_victim: Node3D) -> void:
 		_refresh_stats_line()
 		_refresh_character_dossier()
 		_resume_btn.visible = false
+		_settings_btn.visible = false
 		_next_stage_btn.visible = false
 		_retry_btn.text = "REINTENTAR STAGE"
 		_esc_hint_label.visible = false
