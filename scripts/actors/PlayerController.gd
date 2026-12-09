@@ -325,55 +325,77 @@ func _physics_process(delta: float) -> void:
 
 			if combat_component.can_move() and not env_component.is_vaulting:
 				var move_dir: Vector3 = _get_camera_relative_input()
-				var look_fwd: Vector3 = _get_mouse_look_forward()
-				var in_combat_stance: bool = _shift_started_in_combat or is_in_combat_posture()
-				var shift_held_for_sprint: bool = (
-					Input.is_action_pressed(&"sprint")
-					and (not in_combat_stance or _shift_hold_time >= shift_sprint_hold_threshold)
-				)
-				var wants_sprint: bool = (
-					shift_held_for_sprint
-					and move_dir.length_squared() > 0.01
-					and combat_component.current_state != CombatEnums.CombatState.GUARDING
-					and combat_component.has_stamina(5.0 if not is_sprinting else 0.5)
-				)
-				if wants_sprint:
-					if is_stealthing:
-						_exit_stealth()
-					is_sprinting = true
-					combat_component.drain_stamina(sprint_stamina_cost_per_sec * lerpf(1.0, 1.36, _injury_intensity) * delta)
-				else:
+				if combat_component.is_slip_approaching():
 					is_sprinting = false
+					if stickman_animator != null:
+						stickman_animator.set_sprinting(false)
+					var sa_target: Node3D = combat_component.get_slip_approach_target()
+					var cancelled_by_back: bool = false
+					if sa_target != null and is_instance_valid(sa_target):
+						var to_sa: Vector3 = sa_target.global_position - global_position
+						to_sa.y = 0.0
+						if to_sa.length_squared() > 0.01:
+							var dir_sa: Vector3 = to_sa.normalized()
+							if move_dir.length_squared() > 0.04 and move_dir.dot(dir_sa) < -0.55:
+								combat_component.cancel_slip_approach()
+								cancelled_by_back = true
+							else:
+								rotate_visual_toward(dir_sa, delta * 1.45)
+					if not cancelled_by_back:
+						update_door_push_interaction(velocity, delta)
+						move_and_slide()
+						_handle_dynamic_object_collisions(velocity, false)
+						update_locomotion_animation(velocity)
+				if not combat_component.is_slip_approaching():
+					var look_fwd: Vector3 = _get_mouse_look_forward()
+					var in_combat_stance: bool = _shift_started_in_combat or is_in_combat_posture()
+					var shift_held_for_sprint: bool = (
+						Input.is_action_pressed(&"sprint")
+						and (not in_combat_stance or _shift_hold_time >= shift_sprint_hold_threshold)
+					)
+					var wants_sprint: bool = (
+						shift_held_for_sprint
+						and move_dir.length_squared() > 0.01
+						and combat_component.current_state != CombatEnums.CombatState.GUARDING
+						and combat_component.has_stamina(5.0 if not is_sprinting else 0.5)
+					)
+					if wants_sprint:
+						if is_stealthing:
+							_exit_stealth()
+						is_sprinting = true
+						combat_component.drain_stamina(sprint_stamina_cost_per_sec * lerpf(1.0, 1.36, _injury_intensity) * delta)
+					else:
+						is_sprinting = false
 
-				if stickman_animator != null:
-					stickman_animator.set_sprinting(is_sprinting)
+					if stickman_animator != null:
+						stickman_animator.set_sprinting(is_sprinting)
 
-				var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
-				var stam_fat: float = combat_component.get_stamina_fatigue_factor() if combat_component != null else 0.0
-				var stam_mv: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
-				var target_speed: float = (sprint_speed * lerpf(0.62, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0)) * lerpf(1.0, 0.72, stam_fat)) if is_sprinting else _get_active_move_speed()
+					var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
+					var stam_fat: float = combat_component.get_stamina_fatigue_factor() if combat_component != null else 0.0
+					var stam_mv: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
+					var target_speed: float = (sprint_speed * lerpf(0.62, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0)) * lerpf(1.0, 0.72, stam_fat)) if is_sprinting else _get_active_move_speed()
 
-				# Juego de pies realista: retroceder es más pausado y controlado que avanzar (salvo al correr libre)
-				if not is_sprinting and move_dir.length_squared() > 0.01 and move_dir.dot(look_fwd) < -0.35:
-					target_speed *= 0.76
-				elif is_sprinting and move_dir.length_squared() > 0.01:
-					# Al esprintar, el cuerpo gira orgánicamente hacia la dirección de carrera
-					rotate_visual_toward(move_dir, delta * 0.9 * stam_mv)
+					# Juego de pies realista: retroceder es más pausado y controlado que avanzar (salvo al correr libre)
+					if not is_sprinting and move_dir.length_squared() > 0.01 and move_dir.dot(look_fwd) < -0.35:
+						target_speed *= 0.76
+					elif is_sprinting and move_dir.length_squared() > 0.01:
+						# Al esprintar, el cuerpo gira orgánicamente hacia la dirección de carrera
+						rotate_visual_toward(move_dir, delta * 0.9 * stam_mv)
 
-				if combat_component.current_state == CombatEnums.CombatState.GUARDING:
-					target_speed *= 0.45
+					if combat_component.current_state == CombatEnums.CombatState.GUARDING:
+						target_speed *= 0.45
 
-				var desired_vel: Vector3 = move_dir * target_speed
-				update_door_push_interaction(desired_vel, delta)
-				# Al bajar la estamina, arrancar y frenar se sienten físicamente más pesados (inercia corporal real)
-				var heaviness_accel: float = lerpf(1.0, 0.50, stam_fat)
-				var blend: float = (acceleration * heaviness_accel) if move_dir.length_squared() > 0.01 else (friction * lerpf(1.0, 0.64, stam_fat))
-				velocity.x = move_toward(velocity.x, desired_vel.x, blend * delta)
-				velocity.z = move_toward(velocity.z, desired_vel.z, blend * delta)
+					var desired_vel: Vector3 = move_dir * target_speed
+					update_door_push_interaction(desired_vel, delta)
+					# Al bajar la estamina, arrancar y frenar se sienten físicamente más pesados (inercia corporal real)
+					var heaviness_accel: float = lerpf(1.0, 0.50, stam_fat)
+					var blend: float = (acceleration * heaviness_accel) if move_dir.length_squared() > 0.01 else (friction * lerpf(1.0, 0.64, stam_fat))
+					velocity.x = move_toward(velocity.x, desired_vel.x, blend * delta)
+					velocity.z = move_toward(velocity.z, desired_vel.z, blend * delta)
 
-				move_and_slide()
-				_handle_dynamic_object_collisions(desired_vel, false)
-				update_locomotion_animation(velocity)
+					move_and_slide()
+					_handle_dynamic_object_collisions(desired_vel, false)
+					update_locomotion_animation(velocity)
 			elif combat_component.can_stagger_move() and not combat_component.has_active_knockback_or_rebound():
 				is_sprinting = false
 				if stickman_animator != null:

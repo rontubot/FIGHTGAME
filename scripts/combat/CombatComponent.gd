@@ -35,9 +35,9 @@ signal moveset_changed(new_moveset: MovesetResource)
 
 @export_group("Combat Tuning")
 @export var soft_lock_cone_degrees: float = 115.0
-## Alcance real de boxeo con paso físico explosivo hacia el blanco (siempre pegado al piso/escaleras).
-@export var magnetic_lunge_speed: float = 13.5
-@export var max_lunge_step: float = 2.05
+## Paso corto y realista de boxeo en corta distancia (sin efecto teletransporte; a media/larga distancia entra con slips).
+@export var magnetic_lunge_speed: float = 5.6
+@export var max_lunge_step: float = 0.78
 @export var takedown_range: float = 2.5
 @export var takedown_duration: float = 0.55
 @export var knockdown_duration: float = 2.65
@@ -125,6 +125,16 @@ var _lunge_velocity: Vector3 = Vector3.ZERO
 var _lunge_timer: float = 0.0
 var _lunge_target: Node3D = null
 var _lunge_stop_dist: float = 0.86
+## Entrada táctica de acercamiento con slips (Peek-a-Boo) al atacar a un objetivo a media/larga distancia
+var _slip_approach_active: bool = false
+var _slip_approach_target: Node3D = null
+var _slip_approach_is_heavy: bool = false
+var _slip_approach_aimed_height: int = -1
+var _slip_approach_input_dir: Vector3 = Vector3.ZERO
+var _slip_approach_timer: float = 0.0
+var _slip_approach_phase: float = 0.0
+var _slip_approach_side_sign: float = 1.0
+var _slip_approach_whoosh_half: int = -1
 var _active_strike_aim_world_pos: Vector3 = Vector3.ZERO
 var _active_strike_aim_pitch_deg: float = 0.0
 ## Resistencia localizada por zona anatómica del modelo 3D (Cara, Torso, Espalda, Brazos, Piernas)
@@ -335,6 +345,10 @@ func _physics_process(delta: float) -> void:
 			_last_attack_id = &""
 			_last_anim_state = &""
 			_last_strike_hand = 0
+
+	# Procesar entrada táctica con slips hacia objetivo a media/larga distancia (sin teletransporte)
+	if _slip_approach_active:
+		_process_slip_approach(delta)
 
 	# Paso físico de ataque (reemplaza el antiguo tween de global_position que hacía flotar en escaleras):
 	# aplica velocidad horizontal controlada para que CharacterBody3D + gravedad + floor_snap bajen/suban escalones pegados al suelo.
@@ -1031,6 +1045,7 @@ func set_guarding(active: bool, is_fresh_press: bool = false) -> void:
 			return
 		if not can_cancel_into_defense():
 			return
+		cancel_slip_approach()
 		_cancel_active_attack()
 		_guard_pressed_at_msec = Time.get_ticks_msec()
 		_critical_parry_guard_timer = 0.0
@@ -1090,6 +1105,27 @@ func request_light_attack(input_dir_world: Vector3, aimed_height: int = -1, pref
 			_buffered_attack_timer = 0.25
 		return false
 
+	# Si ya está entrando haciendo slips hacia el rival, actualizar el golpe encolado sin reiniciar
+	if _slip_approach_active:
+		_slip_approach_is_heavy = false
+		_slip_approach_aimed_height = aimed_height
+		_slip_approach_input_dir = input_dir_world
+		return true
+
+	var base_atk: AttackData = current_moveset.get_light_attack(_combo_step_light)
+	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 5.2)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
+
+	# Adaptación real por distancia (jugador): si el rival apuntado está lejos (> 2.20m), acercarse con slips rítmicos
+	# y guardia cerrada a velocidad humana en lugar de teletransportarse; si está cerca, soltar golpe rápido de inmediato.
+	if target_group == &"enemies" and target_preview != null and is_instance_valid(target_preview) and owner_body != null:
+		var is_wep_l: bool = current_moveset != null and current_moveset.is_weapon_moveset
+		var close_thresh_l: float = 2.45 if is_wep_l else 2.20
+		var flat_d_l: float = Vector2(target_preview.global_position.x - owner_body.global_position.x, target_preview.global_position.z - owner_body.global_position.z).length()
+		var dy_l: float = absf(target_preview.global_position.y - owner_body.global_position.y)
+		if flat_d_l > close_thresh_l and flat_d_l <= 5.4 and dy_l <= 2.2:
+			_begin_slip_approach(target_preview, false, aimed_height, input_dir_world)
+			return true
+
 	# Los golpes ligeros SIEMPRE salen incluso con poca estamina (solo salen más cansados/débiles)
 	var wound_cost_mult: float = lerpf(1.0, 1.28, get_wound_difficulty_factor())
 	var light_cost: float = light_attack_stamina_cost * wound_cost_mult
@@ -1098,8 +1134,6 @@ func request_light_attack(input_dir_world: Vector3, aimed_height: int = -1, pref
 	else:
 		drain_stamina(current_stamina)
 
-	var base_atk: AttackData = current_moveset.get_light_attack(_combo_step_light)
-	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 4.4)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
 	var final_atk: AttackData = _resolve_situational_attack(false, target_preview, base_atk, aimed_height)
 	_combo_step_light += 1
 	_combo_light_heights.append(int(final_atk.attack_height))
@@ -1123,8 +1157,24 @@ func request_heavy_attack(input_dir_world: Vector3, aimed_height: int = -1, pref
 			_buffered_attack_timer = 0.28
 		return false
 
+	if _slip_approach_active:
+		_slip_approach_is_heavy = true
+		_slip_approach_aimed_height = aimed_height
+		_slip_approach_input_dir = input_dir_world
+		return true
+
 	var base_atk: AttackData = current_moveset.get_heavy_attack(_combo_step_heavy)
-	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 4.4)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
+	var target_preview: Node3D = preferred_target if (preferred_target != null and is_instance_valid(preferred_target) and owner_body != null and owner_body.global_position.distance_to(preferred_target.global_position) <= maxf(base_atk.magnet_range, 5.2)) else find_soft_lock_target(input_dir_world, base_atk.magnet_range)
+
+	if target_group == &"enemies" and target_preview != null and is_instance_valid(target_preview) and owner_body != null:
+		var is_wep_h: bool = current_moveset != null and current_moveset.is_weapon_moveset
+		var close_thresh_h: float = 2.45 if is_wep_h else 2.20
+		var flat_d_h: float = Vector2(target_preview.global_position.x - owner_body.global_position.x, target_preview.global_position.z - owner_body.global_position.z).length()
+		var dy_h: float = absf(target_preview.global_position.y - owner_body.global_position.y)
+		if flat_d_h > close_thresh_h and flat_d_h <= 5.4 and dy_h <= 2.2:
+			_begin_slip_approach(target_preview, true, aimed_height, input_dir_world)
+			return true
+
 	var final_atk: AttackData = _build_situational_knockout_attack(base_atk, target_preview, aimed_height)
 	var was_combo_ko: bool = bool(final_atk.get_meta(&"is_combo_ko", false))
 
@@ -1169,6 +1219,7 @@ func request_dodge(input_dir_world: Vector3) -> CombatEnums.DodgeManeuver:
 		return CombatEnums.DodgeManeuver.NONE
 	if not can_cancel_into_defense():
 		return CombatEnums.DodgeManeuver.NONE
+	cancel_slip_approach()
 	_cancel_active_attack()
 	return dodge_component.request_dodge(input_dir_world)
 
@@ -1178,6 +1229,7 @@ func request_duck() -> CombatEnums.DodgeManeuver:
 		return CombatEnums.DodgeManeuver.NONE
 	if not can_cancel_into_defense():
 		return CombatEnums.DodgeManeuver.NONE
+	cancel_slip_approach()
 	_cancel_active_attack()
 	return dodge_component.request_duck()
 
@@ -3148,6 +3200,7 @@ func receive_hit(
 	_knockback_velocity = world_stumble_dir * kb_force
 	_wall_rebound_velocity = Vector3.ZERO
 	_wall_slam_checked = false
+	cancel_slip_approach()
 
 	var is_ko_strike: bool = bool(attack_data.get_meta(&"is_ko_strike", false))
 	var is_combo_ko: bool = bool(attack_data.get_meta(&"is_combo_ko", false))
@@ -3391,10 +3444,10 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 			_face_direction_smoothly(free_dir, 0.075)
 		else:
 			free_dir = _get_forward_dir()
-		# Paso atlético físico real hacia adelante incluso al golpear al aire (rectos largos y hooks con empuje de pies)
-		var free_step: float = 0.64 if is_straight_strike else (0.54 if is_hook_strike else 0.42)
+		# Paso corto y natural hacia adelante al golpear al aire (sin impulso exagerado)
+		var free_step: float = 0.36 if is_straight_strike else (0.30 if is_hook_strike else 0.24)
 		if is_stationary_ko:
-			free_step = 0.36
+			free_step = 0.20
 		_perform_free_strike_step(free_dir, free_step, lunge_dur)
 
 	_set_state(CombatEnums.CombatState.STARTUP)
@@ -4171,8 +4224,8 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 	var step_dist_real: float = Vector2(dest.x - owner_body.global_position.x, dest.z - owner_body.global_position.z).length()
 	if step_dist_real < 0.03:
 		return
-	var lunge_time: float = maxf(0.10, duration)
-	_lunge_velocity = step_dir * clampf(step_dist_real / lunge_time, 1.2, 13.5)
+	var lunge_time: float = maxf(0.11, duration)
+	_lunge_velocity = step_dir * clampf(step_dist_real / lunge_time, 1.0, 5.6)
 	_lunge_timer = lunge_time
 	_lunge_target = target
 	_lunge_stop_dist = safe_dist
@@ -4207,13 +4260,119 @@ func _perform_free_strike_step(step_dir_world: Vector3, step_dist: float, durati
 		return
 	if _magnet_tween != null and _magnet_tween.is_valid():
 		_magnet_tween.kill()
-	var lunge_time: float = maxf(0.10, duration)
-	_lunge_velocity = dir * clampf(real_dist / lunge_time, 1.0, 9.5)
+	var lunge_time: float = maxf(0.11, duration)
+	_lunge_velocity = dir * clampf(real_dist / lunge_time, 0.8, 4.2)
 	_lunge_timer = lunge_time
 	_lunge_target = null
 	_lunge_stop_dist = 0.0
 	owner_body.velocity.x = _lunge_velocity.x
 	owner_body.velocity.z = _lunge_velocity.z
+
+
+func is_slip_approaching() -> bool:
+	return _slip_approach_active
+
+
+func get_slip_approach_target() -> Node3D:
+	return _slip_approach_target
+
+
+func _begin_slip_approach(target: Node3D, is_heavy: bool, aimed_height: int, input_dir: Vector3) -> void:
+	_slip_approach_active = true
+	_slip_approach_target = target
+	_slip_approach_is_heavy = is_heavy
+	_slip_approach_aimed_height = aimed_height
+	_slip_approach_input_dir = input_dir
+	_slip_approach_timer = 0.95
+	_slip_approach_phase = 0.0
+	_slip_approach_side_sign = -_slip_approach_side_sign
+	_slip_approach_whoosh_half = -1
+	_set_slip_approach_anim(true, 0.0)
+
+
+func cancel_slip_approach() -> void:
+	if not _slip_approach_active:
+		return
+	_slip_approach_active = false
+	_slip_approach_target = null
+	_slip_approach_timer = 0.0
+	_set_slip_approach_anim(false, 0.0)
+
+
+func _set_slip_approach_anim(active: bool, slip_wave: float) -> void:
+	if visual_root == null:
+		return
+	var anim: ProceduralStickmanAnimator = visual_root.get_node_or_null("StickmanAnimator") as ProceduralStickmanAnimator
+	if anim != null:
+		anim.set_slip_approach_state(active, slip_wave)
+
+
+func _process_slip_approach(delta: float) -> void:
+	if not _slip_approach_active or owner_body == null:
+		cancel_slip_approach()
+		return
+	if not is_alive() or not can_move() or _slip_approach_target == null or not is_instance_valid(_slip_approach_target):
+		cancel_slip_approach()
+		return
+	var target_c: CombatComponent = _get_combat_component(_slip_approach_target)
+	if target_c != null and not target_c.is_alive():
+		cancel_slip_approach()
+		return
+
+	_slip_approach_timer -= delta
+	var to_t: Vector3 = _slip_approach_target.global_position - owner_body.global_position
+	var dy_t: float = absf(to_t.y)
+	to_t.y = 0.0
+	var dist_t: float = to_t.length()
+	if _slip_approach_timer <= 0.0 or dist_t > 6.2 or dy_t > 2.6:
+		cancel_slip_approach()
+		return
+
+	var is_wep: bool = current_moveset != null and current_moveset.is_weapon_moveset
+	var strike_arrival_dist: float = 1.98 if is_wep else 1.72
+	if dist_t <= strike_arrival_dist:
+		var fin_target: Node3D = _slip_approach_target
+		var fin_heavy: bool = _slip_approach_is_heavy
+		var fin_h: int = _slip_approach_aimed_height
+		var fin_dir: Vector3 = to_t.normalized() if dist_t > 0.01 else _slip_approach_input_dir
+		cancel_slip_approach()
+		if fin_heavy:
+			request_heavy_attack(fin_dir, fin_h, fin_target)
+		else:
+			request_light_attack(fin_dir, fin_h, fin_target)
+		return
+
+	var dir_t: Vector3 = to_t / maxf(0.001, dist_t)
+	var right_t: Vector3 = Vector3(-dir_t.z, 0.0, dir_t.x)
+
+	# Verificar si una pared sólida corta el paso directo al rival
+	var world_sa: World3D = owner_body.get_world_3d()
+	if world_sa != null and world_sa.direct_space_state != null:
+		var q_sa: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+			owner_body.global_position + Vector3(0.0, 1.05, 0.0),
+			owner_body.global_position + Vector3(0.0, 1.05, 0.0) + dir_t * minf(0.95, dist_t),
+			1
+		)
+		q_sa.exclude = [owner_body.get_rid()]
+		if not world_sa.direct_space_state.intersect_ray(q_sa).is_empty():
+			cancel_slip_approach()
+			return
+
+	# Ritmo orgánico de slips izquierda <-> derecha mientras acorta distancia a velocidad humana realista (sin teletransporte)
+	_slip_approach_phase += delta * 11.2
+	var slip_wave: float = sin(_slip_approach_phase) * _slip_approach_side_sign
+	var half_idx: int = int(floor(_slip_approach_phase / PI))
+	if half_idx != _slip_approach_whoosh_half:
+		_slip_approach_whoosh_half = half_idx
+		SoundManager.play_sfx_3d(&"whoosh_light", owner_body.global_position + Vector3(0.0, 1.42, 0.0), -8.5, randf_range(0.92, 1.12), 140)
+
+	var leg_m: float = get_leg_speed_multiplier()
+	var stam_m: float = get_stamina_move_multiplier()
+	var close_speed: float = clampf(4.95 * leg_m * stam_m, 2.8, 5.25)
+	var weave_vel: Vector3 = dir_t * close_speed + right_t * (slip_wave * 0.92)
+	owner_body.velocity.x = move_toward(owner_body.velocity.x, weave_vel.x, 22.0 * delta)
+	owner_body.velocity.z = move_toward(owner_body.velocity.z, weave_vel.z, 22.0 * delta)
+	_set_slip_approach_anim(true, slip_wave)
 
 
 func has_active_lunge() -> bool:
@@ -4293,6 +4452,7 @@ func _cancel_active_attack() -> void:
 
 
 func _handle_death() -> void:
+	cancel_slip_approach()
 	_cancel_active_attack()
 	_knockback_velocity = Vector3.ZERO
 	_wall_rebound_velocity = Vector3.ZERO

@@ -188,6 +188,10 @@ var _dodge_duration: float = 0.34
 var _combat_dash_active: bool = false
 var _combat_dash_local_dir: Vector2 = Vector2.ZERO
 var _combat_dash_progress: float = 0.0
+## Entrada rítmica haciendo slips (Peek-a-Boo) al acortar distancia hacia un rival lejano
+var _slip_approach_active: bool = false
+var _slip_approach_wave: float = 0.0
+var _slip_approach_weight: float = 0.0
 var _parry_snap_timer: float = 0.0
 var _parry_snap_side: float = 1.0
 var _strike_connected_this_swing: bool = false
@@ -379,6 +383,11 @@ func set_combat_dash_pose(active: bool, local_dir_2d: Vector2, progress: float) 
 
 func is_combat_dash_active() -> bool:
 	return _combat_dash_active
+
+
+func set_slip_approach_state(active: bool, slip_wave: float) -> void:
+	_slip_approach_active = active
+	_slip_approach_wave = clampf(slip_wave, -1.0, 1.0)
 
 
 func set_look_at_angles(yaw_deg: float, pitch_deg: float = 0.0) -> void:
@@ -1185,6 +1194,7 @@ func _process(delta: float) -> void:
 		if _standup_recompose_elapsed >= _standup_recompose_duration:
 			_standup_recompose_duration = 0.0
 	_door_push_weight = lerpf(_door_push_weight, _door_push_target_weight, clampf(dt * 11.5, 0.0, 1.0))
+	_slip_approach_weight = lerpf(_slip_approach_weight, 1.0 if _slip_approach_active else 0.0, clampf(dt * 14.0, 0.0, 1.0))
 	if _env_action_type != &"":
 		_env_action_elapsed += dt
 		if _env_action_elapsed >= _env_action_duration:
@@ -1201,6 +1211,8 @@ func _process(delta: float) -> void:
 	if is_upright_grounded() and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING]:
 		_apply_expressive_kinetic_overlay(target_pose, move_ratio)
 		_apply_gta6_environment_motion_overlay(target_pose, move_ratio)
+		if _slip_approach_weight > 0.015:
+			_apply_slip_approach_overlay(target_pose)
 		if _combat_state != CombatEnums.CombatState.GUARDING and _standup_recompose_duration > 0.01 and _standup_recompose_elapsed < _standup_recompose_duration:
 			_apply_standup_recompose_overlay(target_pose)
 	if is_upright_grounded() and _combat_state in [
@@ -5176,6 +5188,27 @@ func _pose_getup_standing_arrival(side: float) -> Dictionary:
 ## Overlay visible de reincorporación tras levantarse del suelo (~0.6-1.2s):
 ## respira hondo, sacude levemente la cabeza para despejar el aturdimiento, asienta el peso en los pies
 ## y vuelve a subir los puños en arco deliberado hacia la guardia de combate.
+## Overlay de entrada táctica haciendo slips (Peek-a-Boo): cabeza y hombros esquivan izquierda/derecha
+## con guardia alta cerrada mientras las piernas caminan/avanzan de forma realista y plantada en el suelo.
+func _apply_slip_approach_overlay(p: Dictionary) -> void:
+	var w: float = clampf(_slip_approach_weight, 0.0, 1.0)
+	var sw: float = _slip_approach_wave
+	var bob: float = absf(sw)
+	p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(sw * 0.075 * w, (-0.048 - bob * 0.024) * w, -0.028 * w)
+	p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(-5.0 * w, -sw * 12.0 * w, -sw * 7.5 * w)
+	p["waist"] = (p["waist"] as Vector3) + Vector3((-12.0 - bob * 6.0) * w, sw * 14.0 * w, -sw * 18.0 * w)
+	p["chest"] = (p["chest"] as Vector3) + Vector3((-10.0 - bob * 5.0) * w, sw * 16.0 * w, -sw * 20.0 * w)
+	p["neck"] = (p["neck"] as Vector3) + Vector3(10.0 * w, -sw * 14.0 * w, sw * 14.0 * w)
+	p["head"] = (p["head"] as Vector3) + Vector3(8.0 * w, -sw * 14.0 * w, sw * 14.0 * w)
+	# Guardia alta cerrada tipo Peek-a-Boo pegada a los pómulos durante el acercamiento con slips
+	p["clavicle_l"] = (p["clavicle_l"] as Vector3).lerp(Vector3(3.0, -6.0, -6.0), w * 0.85)
+	p["shoulder_l"] = (p["shoulder_l"] as Vector3).lerp(Vector3(70.0 + bob * 4.0, -8.0, -5.0), w * 0.88)
+	p["elbow_l"] = (p["elbow_l"] as Vector3).lerp(Vector3(122.0, 0.0, 0.0), w * 0.88)
+	p["clavicle_r"] = (p["clavicle_r"] as Vector3).lerp(Vector3(3.0, 6.0, 6.0), w * 0.85)
+	p["shoulder_r"] = (p["shoulder_r"] as Vector3).lerp(Vector3(70.0 + bob * 4.0, 8.0, 5.0), w * 0.88)
+	p["elbow_r"] = (p["elbow_r"] as Vector3).lerp(Vector3(124.0, 0.0, 0.0), w * 0.88)
+
+
 func _apply_standup_recompose_overlay(p: Dictionary) -> void:
 	var u: float = clampf(_standup_recompose_elapsed / maxf(0.15, _standup_recompose_duration), 0.0, 1.0)
 	var fade_out: float = 1.0 - smoothstep(0.0, 1.0, u)
