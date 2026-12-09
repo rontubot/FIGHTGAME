@@ -224,6 +224,16 @@ func _build_walkable_stairwell(
 	stair_root.name = stair_name
 	parent.add_child(stair_root)
 
+	# Enlace de navegación multi-piso para que los NPCs suban y bajen escaleras sin quedarse trabados
+	var stair_link: Node3D = Node3D.new()
+	stair_link.name = stair_name + "_NavLink"
+	var z_step_dir: float = signf(z_end - z_start)
+	stair_link.set_meta(&"stair_bottom_local", Vector3(0.0, y_start, z_start - z_step_dir * 1.0))
+	stair_link.set_meta(&"stair_mid_local", Vector3(0.0, (y_start + y_end) * 0.5, (z_start + z_end) * 0.5))
+	stair_link.set_meta(&"stair_top_local", Vector3(0.0, y_end, z_end + z_step_dir * 1.0))
+	stair_link.add_to_group(&"env_stair_flight")
+	stair_root.add_child(stair_link)
+
 	var run: float = absf(z_end - z_start)
 	var rise: float = y_end - y_start
 	var angle: float = atan2(rise, run)

@@ -76,6 +76,12 @@ var _crossing_timer: float = 0.0
 var _door_ignore_cooldowns: Dictionary = {}
 var _entry_route: Array[Vector3] = []
 var _entry_route_timer: float = 0.0
+var _stair_waypoints: Array[Vector3] = []
+var _stair_nav_timer: float = 0.0
+var _stair_nav_refresh_cd: float = 0.0
+var _osc_anchor_pos: Vector3 = Vector3.ZERO
+var _osc_timer: float = 0.0
+var _osc_moving_time: float = 0.0
 ## Memoria persistente del jugador y tácticas coordinadas (rodeo sorpresa, distracción, armas y parkour)
 var _last_known_player_pos: Vector3 = Vector3.ZERO
 var _has_known_player_pos: bool = false
@@ -481,6 +487,8 @@ func _physics_process(delta: float) -> void:
 		_wall_slide_lock_timer = maxf(0.0, _wall_slide_lock_timer - delta)
 	if _door_nav_refresh_timer > 0.0:
 		_door_nav_refresh_timer = maxf(0.0, _door_nav_refresh_timer - delta)
+	if _stair_nav_refresh_cd > 0.0:
+		_stair_nav_refresh_cd = maxf(0.0, _stair_nav_refresh_cd - delta)
 	if _surprise_ambush_cooldown > 0.0:
 		_surprise_ambush_cooldown = maxf(0.0, _surprise_ambush_cooldown - delta)
 	if _distract_action_cooldown > 0.0:
@@ -496,17 +504,42 @@ func _physics_process(delta: float) -> void:
 	if _ally_share_timer > 0.0:
 		_ally_share_timer = maxf(0.0, _ally_share_timer - delta)
 	_stuck_check_timer += delta
-	if _stuck_check_timer >= 0.48:
+	if _stuck_check_timer >= 0.85:
 		_stuck_check_timer = 0.0
 		var moved_sq: float = Vector2(global_position.x - _stuck_last_pos.x, global_position.z - _stuck_last_pos.z).length_squared()
-		if moved_sq < 0.035 and Vector2(velocity.x, velocity.z).length_squared() > 0.25:
+		if moved_sq < 0.08 and Vector2(velocity.x, velocity.z).length_squared() > 0.25:
 			_wall_slide_sign = -_wall_slide_sign
-			_wall_slide_lock_timer = 0.95
+			_wall_slide_lock_timer = 1.75
 			_door_nav_refresh_timer = 0.0
+			_stair_nav_refresh_cd = 0.0
 			# Si quedó trabado contra una puerta, empujarla con fuerza para liberar el paso de inmediato
 			if _crossing_door != null and is_instance_valid(_crossing_door):
 				_crossing_door.npc_open_through(global_position, _crossing_exit_pos, true)
 		_stuck_last_pos = global_position
+
+	# Detector anti-oscilación: evita que un NPC camine de un lado a otro sin avanzar frente a barandillas o esquinas
+	if Vector2(velocity.x, velocity.z).length_squared() > 0.35:
+		_osc_moving_time += delta
+	_osc_timer += delta
+	if _osc_timer >= 1.45:
+		var net_disp_sq: float = Vector2(global_position.x - _osc_anchor_pos.x, global_position.z - _osc_anchor_pos.z).length_squared()
+		if _osc_moving_time >= 0.95 and net_disp_sq < 1.10 and combat_component.can_move() and current_role != CombatEnums.EnemyTacticalRole.TAUNT_INTIMIDATE:
+			var p_ref: FighterBase = CombatDirector.player_target
+			if p_ref != null and is_instance_valid(p_ref):
+				var p_dist_flat: float = Vector2(p_ref.global_position.x - global_position.x, p_ref.global_position.z - global_position.z).length()
+				if p_dist_flat > 2.35 or absf(p_ref.global_position.y - global_position.y) > 1.15:
+					_last_known_player_pos = p_ref.global_position
+					_has_known_player_pos = true
+					_player_memory_timer = 14.0
+					_stair_waypoints.clear()
+					_stair_nav_refresh_cd = 0.0
+					_door_nav_refresh_timer = 0.0
+					_wall_slide_sign = -_wall_slide_sign
+					_wall_slide_lock_timer = 2.05
+					_orbit_dir = -_orbit_dir
+		_osc_anchor_pos = global_position
+		_osc_timer = 0.0
+		_osc_moving_time = 0.0
 	_personality_timer -= delta
 	if _personality_timer <= 0.0:
 		_personality_timer = randf_range(2.2, 4.4)
@@ -529,7 +562,7 @@ func _physics_process(delta: float) -> void:
 	var dist_to_player: float = to_player.length()
 	var dir_to_player: Vector3 = to_player / dist_to_player if dist_to_player > 0.01 else Vector3.FORWARD
 
-	# Memoria táctica persistente: nunca pierde rastro del jugador al cruzar una puerta o esquina
+	# Memoria táctica persistente: nunca pierde rastro del jugador al cruzar una puerta, esquina o escalera
 	# y comparte avistamientos con aliados cercanos para emboscadas coordinadas.
 	if absf(player.global_position.y - global_position.y) <= 2.4 and _has_clear_line_to_point(player.global_position):
 		_last_known_player_pos = player.global_position
@@ -538,10 +571,16 @@ func _physics_process(delta: float) -> void:
 		if _ally_share_timer <= 0.0:
 			_ally_share_timer = 0.65
 			_share_player_sighting_with_allies(player.global_position)
-	elif not _has_known_player_pos:
+	elif not _has_known_player_pos or _player_memory_timer <= 0.0 or absf(player.global_position.y - global_position.y) > 1.35:
 		_last_known_player_pos = player.global_position
 		_has_known_player_pos = true
-		_player_memory_timer = 10.0
+		_player_memory_timer = 12.0
+	else:
+		var dist_to_mem: float = Vector2(_last_known_player_pos.x - global_position.x, _last_known_player_pos.z - global_position.z).length()
+		if dist_to_mem <= 1.25:
+			# Llegó al último punto visto pero el jugador se movió: escucha pasos y actualiza rastro real
+			_last_known_player_pos = player.global_position
+			_player_memory_timer = 12.0
 
 	# Lenguaje corporal real: sube agresividad visible cuando tiene Token de ataque;
 	# si acaba de levantarse del suelo, sube la guardia gradualmente mientras se recompone.
@@ -1389,6 +1428,11 @@ func _process_circle_strafe_role(delta: float, dir_to_player: Vector3) -> void:
 
 
 func _process_taunt_role(delta: float, dir_to_player: Vector3) -> void:
+	var player: FighterBase = CombatDirector.player_target
+	if player != null and is_instance_valid(player):
+		if absf(player.global_position.y - global_position.y) > 1.55 or not _has_clear_line_to_point(player.global_position):
+			_process_circle_strafe_role(delta, dir_to_player)
+			return
 	rotate_visual_toward(dir_to_player, delta)
 	velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
 	velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
@@ -1880,6 +1924,48 @@ func _compute_wall_aware_move_dir(goal_pos: Vector3, delta: float) -> Vector3:
 					return st_dir
 				return _steer_around_walls(st_dir, delta)
 
+	# 1B. NAVEGACIÓN MULTI-PISO POR ESCALERAS (`env_stair_flight`):
+	# Si el objetivo está en otro piso, comprometer el tramo de escalera real en vez de caminar contra el muro/barandilla.
+	var goal_dy: float = goal_pos.y - global_position.y
+	if absf(goal_dy) <= 1.15:
+		_stair_waypoints.clear()
+		_stair_nav_timer = 0.0
+	else:
+		if not _stair_waypoints.is_empty():
+			_stair_nav_timer = maxf(0.0, _stair_nav_timer - delta)
+			if _stair_nav_timer <= 0.0:
+				_stair_waypoints.clear()
+			else:
+				while not _stair_waypoints.is_empty():
+					var swp: Vector3 = _stair_waypoints[0]
+					var sd_xz: float = Vector2(swp.x - global_position.x, swp.z - global_position.z).length()
+					var sd_y: float = absf(swp.y - global_position.y)
+					if sd_xz <= 0.85 and sd_y <= 1.65:
+						_stair_waypoints.remove_at(0)
+					else:
+						break
+		if _stair_waypoints.is_empty() and _stair_nav_refresh_cd <= 0.0:
+			_stair_nav_refresh_cd = 0.45
+			_plan_stair_flight_route(goal_pos)
+		if not _stair_waypoints.is_empty():
+			var stair_t: Vector3 = _stair_waypoints[0]
+			var to_stair: Vector3 = stair_t - global_position
+			to_stair.y = 0.0
+			var stair_dir: Vector3 = to_stair.normalized() if to_stair.length_squared() > 0.001 else Vector3.FORWARD
+			# Si ya entró al tramo central o salida de la escalera, seguir recto por el eje sin rebotar con barandillas
+			if _stair_waypoints.size() <= 2:
+				return stair_dir
+			# Si necesita cruzar una puerta para llegar a la entrada de la escalera, priorizarla
+			if not _has_clear_line_to_point(stair_t) and _door_nav_refresh_timer <= 0.0:
+				_door_nav_refresh_timer = 0.42
+				_refresh_doorway_waypoint(stair_t)
+				if _crossing_door != null and is_instance_valid(_crossing_door):
+					var dt_pt: Vector3 = _crossing_entry_pos if _crossing_stage == 1 else _crossing_exit_pos
+					var to_dt: Vector3 = dt_pt - global_position
+					to_dt.y = 0.0
+					return _steer_around_walls(to_dt.normalized() if to_dt.length_squared() > 0.001 else stair_dir, delta)
+			return _steer_around_walls(stair_dir, delta)
+
 	# 2. CAMINO DIRECTO LIBRE (ignorando puertas abiertas/cercanas)
 	var direct_clear: bool = absf(goal_pos.y - global_position.y) <= 1.65 and _has_clear_line_to_point(goal_pos)
 	if direct_clear:
@@ -1905,6 +1991,60 @@ func _compute_wall_aware_move_dir(goal_pos: Vector3, delta: float) -> Vector3:
 	to_t.y = 0.0
 	var desired: Vector3 = to_t.normalized() if to_t.length_squared() > 0.001 else Vector3.FORWARD
 	return _steer_around_walls(desired, delta)
+
+
+## Planifica el mejor tramo de escalera (`env_stair_flight`) para subir o bajar hacia el piso de `goal_pos`.
+func _plan_stair_flight_route(goal_pos: Vector3) -> void:
+	_stair_waypoints.clear()
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	var need_up: bool = (goal_pos.y > global_position.y)
+	var best_score: float = -99999.0
+	var best_entry: Vector3 = Vector3.ZERO
+	var best_mid: Vector3 = Vector3.ZERO
+	var best_exit: Vector3 = Vector3.ZERO
+	var found: bool = false
+
+	for node: Node in tree.get_nodes_in_group(&"env_stair_flight"):
+		if not (node is Node3D):
+			continue
+		var link: Node3D = node as Node3D
+		if not link.has_meta(&"stair_bottom_local") or not link.has_meta(&"stair_top_local"):
+			continue
+		var bot_w: Vector3 = link.to_global(link.get_meta(&"stair_bottom_local") as Vector3)
+		var top_w: Vector3 = link.to_global(link.get_meta(&"stair_top_local") as Vector3)
+		var mid_w: Vector3 = link.to_global(link.get_meta(&"stair_mid_local") as Vector3) if link.has_meta(&"stair_mid_local") else bot_w.lerp(top_w, 0.5)
+
+		var entry_w: Vector3 = bot_w if need_up else top_w
+		var exit_w: Vector3 = top_w if need_up else bot_w
+		var dy_to_entry: float = absf(entry_w.y - global_position.y)
+		if dy_to_entry > 2.05:
+			continue
+
+		# Verificar que este tramo realmente nos acerque en altura al objetivo
+		var cur_gap: float = absf(goal_pos.y - global_position.y)
+		var exit_gap: float = absf(goal_pos.y - exit_w.y)
+		if exit_gap >= cur_gap - 0.35:
+			continue
+
+		var dist_entry: float = Vector2(entry_w.x - global_position.x, entry_w.z - global_position.z).length()
+		var clear_entry: bool = _has_clear_line_to_point(entry_w)
+		var score: float = (18.0 if clear_entry else 4.0) - dist_entry * 0.9 - dy_to_entry * 2.5 - exit_gap * 1.4
+		if score > best_score:
+			best_score = score
+			best_entry = entry_w
+			best_mid = mid_w
+			best_exit = exit_w
+			found = true
+
+	if found:
+		var d_ent: float = Vector2(best_entry.x - global_position.x, best_entry.z - global_position.z).length()
+		if d_ent > 0.75:
+			_stair_waypoints.append(best_entry)
+		_stair_waypoints.append(best_mid)
+		_stair_waypoints.append(best_exit)
+		_stair_nav_timer = 7.5
 
 
 func _refresh_doorway_waypoint(goal_pos: Vector3) -> void:

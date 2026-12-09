@@ -433,6 +433,16 @@ func _build_smooth_ramp_with_steps(
 	root.name = ramp_name
 	parent.add_child(root)
 
+	# Enlace de navegación multi-nivel para que los NPCs suban/bajen escaleras del muelle y barco sin trabarse
+	var stair_link: Node3D = Node3D.new()
+	stair_link.name = ramp_name + "_NavLink"
+	var z_step_dir: float = signf(z_end - z_start)
+	stair_link.set_meta(&"stair_bottom_local", Vector3(0.0, y_start, z_start - z_step_dir * 1.0))
+	stair_link.set_meta(&"stair_mid_local", Vector3(0.0, (y_start + y_end) * 0.5, (z_start + z_end) * 0.5))
+	stair_link.set_meta(&"stair_top_local", Vector3(0.0, y_end, z_end + z_step_dir * 1.0))
+	stair_link.add_to_group(&"env_stair_flight")
+	root.add_child(stair_link)
+
 	var run: float = absf(z_end - z_start)
 	var rise: float = y_end - y_start
 	var angle: float = atan2(rise, run)

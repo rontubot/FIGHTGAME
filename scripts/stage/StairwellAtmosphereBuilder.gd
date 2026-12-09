@@ -369,6 +369,16 @@ func _build_zigzag_flight(
 	root.name = flight_name
 	parent.add_child(root)
 
+	# Enlace de navegación multi-piso para que los NPCs sepan exactamente por dónde subir/bajar cada tramo de escalera
+	var stair_link: Node3D = Node3D.new()
+	stair_link.name = flight_name + "_NavLink"
+	var nav_dir_z: float = -1.0 if z_bot < z_top else 1.0
+	stair_link.set_meta(&"stair_bottom_local", Vector3(center_x, y_bot, z_bot + nav_dir_z * 1.05))
+	stair_link.set_meta(&"stair_mid_local", Vector3(center_x, (y_top + y_bot) * 0.5, (z_top + z_bot) * 0.5))
+	stair_link.set_meta(&"stair_top_local", Vector3(center_x, y_top, z_top - nav_dir_z * 1.05))
+	stair_link.add_to_group(&"env_stair_flight")
+	root.add_child(stair_link)
+
 	var run: float = absf(z_bot - z_top)
 	var drop: float = y_top - y_bot
 	var angle: float = atan2(drop, run)
