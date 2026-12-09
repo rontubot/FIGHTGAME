@@ -47,9 +47,9 @@ var _ragdoll_nudge_cooldown: float = 0.0
 ## Sombra de contacto suave bajo pies / cuerpo ragdoll (elimina sensación de flotación en todos los Stages y en WebGL2)
 var _contact_shadow_mesh: MeshInstance3D = null
 var _contact_shadow_mat: ShaderMaterial = null
-## Sistema procedural de sangre, cortes y moretones anclados a huesos reales (`character_wound_overlay.gdshader`)
+## Sistema PBR unificado de sangre, cortes, moretones y ropa empapada anclados en pose de reposo (`character_pbr_wounds.gdshader`)
 var _wound_target_surfaces: Array[Dictionary] = []
-var _wound_overlay_mat: ShaderMaterial = null
+var _wound_shader_mats: Array[ShaderMaterial] = []
 var _wound_overlay_attached: bool = false
 var _wound_marks: Array[Dictionary] = []
 var _wound_mark_cursor: int = 0
@@ -57,14 +57,14 @@ var _wound_zone_head: float = 0.0
 var _wound_zone_torso: float = 0.0
 var _wound_zone_larm: float = 0.0
 var _wound_zone_rarm: float = 0.0
+var _wound_zone_legs: float = 0.0
 var _wound_knuckle_l: float = 0.0
 var _wound_knuckle_r: float = 0.0
-var _wound_bone_head: int = -1
-var _wound_bone_torso: int = -1
-var _wound_bone_larm: int = -1
-var _wound_bone_rarm: int = -1
-var _wound_bone_lhand: int = -1
-var _wound_bone_rhand: int = -1
+var _wound_rest_bounds_min: Vector3 = Vector3(-0.95, -0.05, -0.30)
+var _wound_rest_bounds_size: Vector3 = Vector3(1.90, 1.90, 0.60)
+var _wound_rest_centers: Dictionary = {}
+var _wound_bone_ibm_inv: Dictionary = {}
+var _wound_skin_ref: Skin = null
 
 ## Mapeo jerárquico padre -> hijo: cada entrada enlaza un hueso del Skeleton3D con un joint del rig procedural
 var _bone_links: Array[Dictionary] = []
@@ -625,7 +625,6 @@ func _process(delta: float) -> void:
 		if not _ragdoll_frozen:
 			_sync_ragdoll_to_skeleton()
 			_update_contact_shadow()
-			_update_wound_overlay_uniforms()
 		return
 
 	# Respaldo de seguridad: si el luchador murió sin activar ragdoll aún, activarlo de inmediato
@@ -750,8 +749,6 @@ func _process(delta: float) -> void:
 	_apply_exact_foot_grounding(dt, base_hips_pose_pos)
 	_apply_exact_hand_surface_ik(dt)
 	_update_contact_shadow()
-	if _wound_overlay_attached:
-		_update_wound_overlay_uniforms()
 
 
 func _compute_local_basis_to_visual(node: Node3D) -> Basis:
@@ -2176,33 +2173,35 @@ func _update_contact_shadow() -> void:
 	_contact_shadow_mat.set_shader_parameter(&"opacity", 0.64 * height_fade)
 
 
-## Registra un impacto limpio (moretón, raspadura y corte sangrante) anclado exactamente al hueso real impactado.
+## Registra un impacto limpio (moretón en piel o tela empapada de sangre en mangas/torso/pantalón)
+## anclado en coordenadas inmutables de pose de reposo del hueso real impactado (cero deslizamiento o lag).
 func record_wound_impact(part: CombatEnums.BodyPart, world_impact_pos: Vector3, severity: float = 0.65) -> void:
 	if skeleton == null or _wound_target_surfaces.is_empty():
 		return
 	_ensure_wound_overlay_attached()
-	if _wound_overlay_mat == null:
+	if _wound_shader_mats.is_empty():
 		return
 
-	var sev: float = clampf(severity, 0.28, 1.0)
-	var bone_suffix: String = "Spine2"
+	var sev: float = clampf(severity, 0.30, 1.0)
+	var candidate_bones: Array[String] = []
 	match part:
 		CombatEnums.BodyPart.HEAD:
-			bone_suffix = "Head"
-			_wound_zone_head = clampf(_wound_zone_head + sev * 0.42, 0.0, 1.0)
+			candidate_bones = ["Head", "Neck"]
+			_wound_zone_head = clampf(_wound_zone_head + sev * 0.44, 0.0, 1.0)
 		CombatEnums.BodyPart.LEFT_ARM:
-			bone_suffix = "LeftForeArm"
-			_wound_zone_larm = clampf(_wound_zone_larm + sev * 0.40, 0.0, 1.0)
+			candidate_bones = ["LeftForeArm", "LeftArm"]
+			_wound_zone_larm = clampf(_wound_zone_larm + sev * 0.46, 0.0, 1.0)
 		CombatEnums.BodyPart.RIGHT_ARM:
-			bone_suffix = "RightForeArm"
-			_wound_zone_rarm = clampf(_wound_zone_rarm + sev * 0.40, 0.0, 1.0)
+			candidate_bones = ["RightForeArm", "RightArm"]
+			_wound_zone_rarm = clampf(_wound_zone_rarm + sev * 0.46, 0.0, 1.0)
 		CombatEnums.BodyPart.LEGS:
-			bone_suffix = "LeftUpLeg" if randf() < 0.5 else "RightUpLeg"
+			candidate_bones = ["LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"]
+			_wound_zone_legs = clampf(_wound_zone_legs + sev * 0.42, 0.0, 1.0)
 		_:
-			bone_suffix = "Spine2"
-			_wound_zone_torso = clampf(_wound_zone_torso + sev * 0.36, 0.0, 1.0)
+			candidate_bones = ["Spine2", "Spine1", "Spine"]
+			_wound_zone_torso = clampf(_wound_zone_torso + sev * 0.42, 0.0, 1.0)
 
-	var bi: int = _find_bone_by_suffix(bone_suffix)
+	var bi: int = _pick_closest_bone(candidate_bones, world_impact_pos)
 	if bi < 0:
 		bi = _find_bone_by_suffix("Spine2")
 	if bi < 0:
@@ -2211,33 +2210,35 @@ func record_wound_impact(part: CombatEnums.BodyPart, world_impact_pos: Vector3, 
 	var bone_world_xf: Transform3D = skeleton.global_transform * skeleton.get_bone_global_pose(bi)
 	var bone_center: Vector3 = bone_world_xf.origin
 	var use_pos: Vector3 = world_impact_pos
-	if use_pos.length_squared() < 0.001 or use_pos.distance_to(bone_center) > 0.32:
-		var dir_off: Vector3 = (world_impact_pos - bone_center) if world_impact_pos.length_squared() > 0.001 else Vector3(randf_range(-0.06, 0.06), randf_range(-0.04, 0.05), 0.08)
-		var max_r: float = 0.095 if part == CombatEnums.BodyPart.HEAD else 0.16
+	if use_pos.length_squared() < 0.001 or use_pos.distance_to(bone_center) > 0.36:
+		var dir_off: Vector3 = (world_impact_pos - bone_center) if world_impact_pos.length_squared() > 0.001 else Vector3(randf_range(-0.07, 0.07), randf_range(-0.05, 0.06), 0.10)
+		var max_r: float = 0.095 if part == CombatEnums.BodyPart.HEAD else 0.18
 		if dir_off.length() > max_r:
 			dir_off = dir_off.normalized() * max_r
 		use_pos = bone_center + dir_off
 
-	var local_pos: Vector3 = bone_world_xf.affine_inverse() * use_pos
+	var ibm_inv: Transform3D = _get_bone_ibm_inverse(bi)
+	var local_in_bone: Vector3 = bone_world_xf.affine_inverse() * use_pos
+	var rest_hit: Vector3 = ibm_inv * local_in_bone
+
 	var entry: Dictionary = {
-		"bone_idx": bi,
-		"local_pos": local_pos,
+		"rest_pos": rest_hit,
 		"severity": sev,
 	}
-	if _wound_marks.size() < 6:
+	if _wound_marks.size() < 8:
 		_wound_marks.append(entry)
 	else:
-		_wound_marks[_wound_mark_cursor % 6] = entry
-		_wound_mark_cursor = (_wound_mark_cursor + 1) % 6
-	_update_wound_overlay_uniforms()
+		_wound_marks[_wound_mark_cursor % 8] = entry
+		_wound_mark_cursor = (_wound_mark_cursor + 1) % 8
+	_push_wound_uniforms()
 
 
-## Sincroniza el nivel de desgaste/moretones general de una parte corporal según su integridad real.
+## Sincroniza el nivel de desgaste/empapado general de una parte corporal según su integridad real.
 func set_body_part_wound_ratio(part: CombatEnums.BodyPart, damage_ratio: float) -> void:
 	var dmg: float = clampf(damage_ratio, 0.0, 1.0)
-	if dmg < 0.12 and not _wound_overlay_attached:
+	if dmg < 0.10 and not _wound_overlay_attached:
 		return
-	if dmg >= 0.12:
+	if dmg >= 0.10:
 		_ensure_wound_overlay_attached()
 	match part:
 		CombatEnums.BodyPart.HEAD:
@@ -2248,11 +2249,13 @@ func set_body_part_wound_ratio(part: CombatEnums.BodyPart, damage_ratio: float) 
 			_wound_zone_larm = maxf(_wound_zone_larm, dmg)
 		CombatEnums.BodyPart.RIGHT_ARM:
 			_wound_zone_rarm = maxf(_wound_zone_rarm, dmg)
+		CombatEnums.BodyPart.LEGS:
+			_wound_zone_legs = maxf(_wound_zone_legs, dmg)
 	if _wound_overlay_attached:
-		_update_wound_overlay_uniforms()
+		_push_wound_uniforms()
 
 
-## Ensangrenta progresivamente los nudillos del luchador tras conectar golpes limpios a puño limpio.
+## Ensangrenta progresivamente los nudillos y empapa los puños de las mangas largas tras golpes a puño limpio.
 func record_knuckle_blood(is_right_hand: bool, amount: float = 0.24) -> void:
 	if skeleton == null or _wound_target_surfaces.is_empty():
 		return
@@ -2261,78 +2264,254 @@ func record_knuckle_blood(is_right_hand: bool, amount: float = 0.24) -> void:
 		_wound_knuckle_r = clampf(_wound_knuckle_r + amount, 0.0, 1.0)
 	else:
 		_wound_knuckle_l = clampf(_wound_knuckle_l + amount, 0.0, 1.0)
-	_update_wound_overlay_uniforms()
+	_push_wound_uniforms()
+
+
+func _pick_closest_bone(suffixes: Array[String], world_pos: Vector3) -> int:
+	var best_bi: int = -1
+	var best_d2: float = 1e18
+	var skel_xf: Transform3D = skeleton.global_transform
+	for suf: String in suffixes:
+		var bi: int = _find_bone_by_suffix(suf)
+		if bi < 0:
+			continue
+		if world_pos.length_squared() < 0.001:
+			return bi
+		var wp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(bi)).origin
+		var d2: float = wp.distance_squared_to(world_pos)
+		if d2 < best_d2:
+			best_d2 = d2
+			best_bi = bi
+	return best_bi
+
+
+func _get_bone_ibm_inverse(bone_idx: int) -> Transform3D:
+	if _wound_bone_ibm_inv.has(bone_idx):
+		return _wound_bone_ibm_inv[bone_idx] as Transform3D
+	if _wound_skin_ref != null and skeleton != null:
+		var bname: String = skeleton.get_bone_name(bone_idx)
+		for si: int in range(_wound_skin_ref.get_bind_count()):
+			if _wound_skin_ref.get_bind_name(si) == bname or _wound_skin_ref.get_bind_bone(si) == bone_idx:
+				var inv_ibm: Transform3D = _wound_skin_ref.get_bind_pose(si).affine_inverse()
+				_wound_bone_ibm_inv[bone_idx] = inv_ibm
+				return inv_ibm
+	return Transform3D.IDENTITY
 
 
 func _ensure_wound_overlay_attached() -> void:
 	if _wound_overlay_attached:
 		return
 	_wound_overlay_attached = true
-	var sh: Shader = load("res://shaders/character_wound_overlay.gdshader") as Shader
-	if sh == null:
+	var sh: Shader = load("res://shaders/character_pbr_wounds.gdshader") as Shader
+	if sh == null or _wound_target_surfaces.is_empty():
 		return
 
-	_wound_bone_head = _find_bone_by_suffix("Head")
-	_wound_bone_torso = _find_bone_by_suffix("Spine2")
-	_wound_bone_larm = _find_bone_by_suffix("LeftForeArm")
-	_wound_bone_rarm = _find_bone_by_suffix("RightForeArm")
-	_wound_bone_lhand = _find_bone_by_suffix("LeftHand")
-	_wound_bone_rhand = _find_bone_by_suffix("RightHand")
+	# 1. Localizar Skin de referencia y calcular/recuperar la caja de pose de reposo del modelo (cacheada por modelo)
+	var model_key: String = model_scene.resource_path if model_scene != null else "model"
+	var cache: Dictionary = SettingsManager.runtime_material_cache if SettingsManager != null else {}
+	var bounds_key: String = "restbounds|%s" % model_key
 
-	var mat: ShaderMaterial = ShaderMaterial.new()
-	mat.shader = sh
-	var push_scale: float = 1.0
-	if not _wound_target_surfaces.is_empty():
-		var first_mi: MeshInstance3D = (_wound_target_surfaces[0] as Dictionary).get("mesh", null) as MeshInstance3D
-		if first_mi != null and is_instance_valid(first_mi):
-			push_scale = maxf(0.008, first_mi.global_transform.basis.get_scale().x)
-	mat.set_shader_parameter(&"normal_push", clampf(0.0016 / push_scale, 0.0008, 0.22))
-	_wound_overlay_mat = mat
+	for surf_entry: Dictionary in _wound_target_surfaces:
+		var mi_ref: MeshInstance3D = surf_entry.get("mesh", null) as MeshInstance3D
+		if mi_ref != null and is_instance_valid(mi_ref) and mi_ref.skin != null:
+			_wound_skin_ref = mi_ref.skin
+			break
 
-	# Duplicar solo los materiales del luchador herido para que sus cortes/moretones sean 100% individuales
+	if cache.has(bounds_key):
+		var b_arr: Array = cache[bounds_key] as Array
+		_wound_rest_bounds_min = b_arr[0] as Vector3
+		_wound_rest_bounds_size = b_arr[1] as Vector3
+	else:
+		var mn: Vector3 = Vector3(1e9, 1e9, 1e9)
+		var mx: Vector3 = Vector3(-1e9, -1e9, -1e9)
+		var found_v: bool = false
+		for surf_entry: Dictionary in _wound_target_surfaces:
+			var mi_b: MeshInstance3D = surf_entry.get("mesh", null) as MeshInstance3D
+			var surf_b: int = int(surf_entry.get("surf", 0))
+			if mi_b == null or not is_instance_valid(mi_b) or mi_b.mesh == null:
+				continue
+			var arr_b: Array = mi_b.mesh.surface_get_arrays(surf_b)
+			if arr_b.size() > Mesh.ARRAY_VERTEX and arr_b[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+				var verts_b: PackedVector3Array = arr_b[Mesh.ARRAY_VERTEX] as PackedVector3Array
+				for v: Vector3 in verts_b:
+					mn = mn.min(v)
+					mx = mx.max(v)
+					found_v = true
+		if found_v:
+			_wound_rest_bounds_min = mn - Vector3(0.02, 0.02, 0.02)
+			var sz: Vector3 = (mx - mn) + Vector3(0.04, 0.04, 0.04)
+			_wound_rest_bounds_size = Vector3(maxf(sz.x, 0.1), maxf(sz.y, 0.1), maxf(sz.z, 0.1))
+			if SettingsManager != null:
+				SettingsManager.runtime_material_cache[bounds_key] = [_wound_rest_bounds_min, _wound_rest_bounds_size]
+
+	# 2. Calcular centros exactos en pose de reposo para cada zona corporal (una sola vez, cero actualizaciones por frame)
+	for suf: String in ["Head", "Spine2", "LeftForeArm", "RightForeArm", "LeftHand", "RightHand", "Hips"]:
+		var bi: int = _find_bone_by_suffix(suf)
+		if bi >= 0:
+			_wound_rest_centers[suf] = _get_bone_ibm_inverse(bi).origin
+
+	# 3. Hornear coordenadas inmutables de pose de reposo + máscara piel/ropa en COLOR (cacheado por modelo+malla)
+	var processed_meshes: Dictionary = {}
+	var is_indoor_stage: bool = _detect_indoor_stage()
+	var rain_w: float = 1.0 if (apply_wet_rain_sheen and not is_indoor_stage and not _is_low_perf) else 0.0
+	var shader_by_source_mat: Dictionary = {}
+	_wound_shader_mats.clear()
+
 	for surf_entry: Dictionary in _wound_target_surfaces:
 		var mi: MeshInstance3D = surf_entry.get("mesh", null) as MeshInstance3D
 		var surf_i: int = int(surf_entry.get("surf", 0))
-		if mi == null or not is_instance_valid(mi):
+		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
 			continue
+
+		if not processed_meshes.has(mi):
+			processed_meshes[mi] = true
+			var baked_mesh: Mesh = _get_or_bake_rest_pose_mesh(mi, model_key)
+			if baked_mesh != null:
+				mi.mesh = baked_mesh
+
 		var cur_m: Material = mi.get_active_material(surf_i)
-		if cur_m != null:
-			var unique_m: Material = cur_m.duplicate() as Material
-			unique_m.next_pass = _wound_overlay_mat
-			mi.set_surface_override_material(surf_i, unique_m)
+		if cur_m is StandardMaterial3D:
+			var std_m: StandardMaterial3D = cur_m as StandardMaterial3D
+			var mat_id: int = std_m.get_instance_id()
+			var sm: ShaderMaterial = shader_by_source_mat.get(mat_id, null) as ShaderMaterial
+			if sm == null:
+				sm = _create_unified_wound_shader_mat(sh, std_m, rain_w)
+				shader_by_source_mat[mat_id] = sm
+				_wound_shader_mats.append(sm)
+			mi.set_surface_override_material(surf_i, sm)
 
 
-func _update_wound_overlay_uniforms() -> void:
-	if _wound_overlay_mat == null or skeleton == null:
+func _get_or_bake_rest_pose_mesh(mi: MeshInstance3D, model_key: String) -> Mesh:
+	if mi == null or not (mi.mesh is ArrayMesh):
+		return mi.mesh
+	var mesh_key: String = "restmesh|%s|%s" % [model_key, mi.name]
+	if SettingsManager != null and SettingsManager.runtime_material_cache.has(mesh_key):
+		var cached_m: Mesh = SettingsManager.runtime_material_cache[mesh_key] as Mesh
+		if cached_m != null:
+			return cached_m
+
+	var src_am: ArrayMesh = mi.mesh as ArrayMesh
+	var baked: ArrayMesh = ArrayMesh.new()
+	var ln: String = mi.name.to_lower()
+	var mesh_cloth_mode: int = 0 # 0 = auto por vértice (malla única), 1 = ropa 100%, 2 = piel 100%, 3 = calzado
+	if ln.contains("hoody") or ln.contains("hoodie") or ln.contains("shirt") or ln.contains("jacket") or ln.contains("coat") or ln.contains("sweater") or ln.contains("sleeve") or ln.contains("pants") or ln.contains("trouser") or ln.contains("jeans") or ln.contains("cloth") or ln.contains("vest") or ln.contains("suit") or ln.contains("top"):
+		mesh_cloth_mode = 1
+	elif ln.contains("sneaker") or ln.contains("shoe") or ln.contains("boot"):
+		mesh_cloth_mode = 3
+	elif ln.contains("body") or ln.contains("skin") or ln.contains("head") or ln.contains("face"):
+		mesh_cloth_mode = 2
+
+	var b_min: Vector3 = _wound_rest_bounds_min
+	var b_sz: Vector3 = _wound_rest_bounds_size
+
+	for s_i: int in range(src_am.get_surface_count()):
+		var arrays: Array = src_am.surface_get_arrays(s_i)
+		if arrays.size() <= Mesh.ARRAY_VERTEX or not (arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+			continue
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+		var colors: PackedColorArray = PackedColorArray()
+		colors.resize(verts.size())
+		for vi: int in range(verts.size()):
+			var v: Vector3 = verts[vi]
+			var nx: float = clampf((v.x - b_min.x) / b_sz.x, 0.0, 1.0)
+			var ny: float = clampf((v.y - b_min.y) / b_sz.y, 0.0, 1.0)
+			var nz: float = clampf((v.z - b_min.z) / b_sz.z, 0.0, 1.0)
+			var cloth_a: float = 0.0
+			if mesh_cloth_mode == 1:
+				cloth_a = 1.0
+			elif mesh_cloth_mode == 3:
+				cloth_a = 0.85
+			elif mesh_cloth_mode == 2:
+				cloth_a = 0.0
+			else:
+				# Modelo de malla única (p.ej. ninja.glb con manga larga): torso, mangas y pantalón = tela; rostro/manos = piel
+				cloth_a = 1.0 if (v.y < 1.48 and absf(v.x) < 0.65) else 0.15
+			colors[vi] = Color(nx, ny, nz, cloth_a)
+		arrays[Mesh.ARRAY_COLOR] = colors
+
+		var orig_fmt: int = src_am.surface_get_format(s_i)
+		var prim: Mesh.PrimitiveType = src_am.surface_get_primitive_type(s_i)
+		var flags: int = orig_fmt & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
+		baked.add_surface_from_arrays(prim, arrays, [], {}, flags)
+		var orig_mat: Material = src_am.surface_get_material(s_i)
+		if orig_mat != null:
+			baked.surface_set_material(s_i, orig_mat)
+
+	if SettingsManager != null:
+		SettingsManager.runtime_material_cache[mesh_key] = baked
+	return baked
+
+
+func _channel_to_mask(ch: BaseMaterial3D.TextureChannel) -> Vector4:
+	match ch:
+		BaseMaterial3D.TEXTURE_CHANNEL_RED:
+			return Vector4(1.0, 0.0, 0.0, 0.0)
+		BaseMaterial3D.TEXTURE_CHANNEL_GREEN:
+			return Vector4(0.0, 1.0, 0.0, 0.0)
+		BaseMaterial3D.TEXTURE_CHANNEL_BLUE:
+			return Vector4(0.0, 0.0, 1.0, 0.0)
+		BaseMaterial3D.TEXTURE_CHANNEL_ALPHA:
+			return Vector4(0.0, 0.0, 0.0, 1.0)
+		_:
+			return Vector4(0.0, 1.0, 0.0, 0.0)
+
+
+func _create_unified_wound_shader_mat(sh: Shader, src: StandardMaterial3D, rain_w: float) -> ShaderMaterial:
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter(&"albedo_color", src.albedo_color)
+	sm.set_shader_parameter(&"use_albedo_tex", src.albedo_texture != null)
+	if src.albedo_texture != null:
+		sm.set_shader_parameter(&"albedo_tex", src.albedo_texture)
+	sm.set_shader_parameter(&"use_normal_tex", src.normal_enabled and src.normal_texture != null)
+	if src.normal_texture != null:
+		sm.set_shader_parameter(&"normal_tex", src.normal_texture)
+	sm.set_shader_parameter(&"normal_scale", src.normal_scale)
+	sm.set_shader_parameter(&"use_roughness_tex", src.roughness_texture != null)
+	if src.roughness_texture != null:
+		sm.set_shader_parameter(&"roughness_tex", src.roughness_texture)
+	sm.set_shader_parameter(&"roughness_channel_mask", _channel_to_mask(src.roughness_texture_channel))
+	sm.set_shader_parameter(&"use_metallic_tex", src.metallic_texture != null)
+	if src.metallic_texture != null:
+		sm.set_shader_parameter(&"metallic_tex", src.metallic_texture)
+	sm.set_shader_parameter(&"metallic_channel_mask", _channel_to_mask(src.metallic_texture_channel))
+	sm.set_shader_parameter(&"base_roughness", src.roughness)
+	sm.set_shader_parameter(&"base_metallic", src.metallic)
+	sm.set_shader_parameter(&"base_specular", src.metallic_specular)
+	sm.set_shader_parameter(&"rain_wetness", rain_w)
+	sm.set_shader_parameter(&"rest_bounds_min", _wound_rest_bounds_min)
+	sm.set_shader_parameter(&"rest_bounds_size", _wound_rest_bounds_size)
+	return sm
+
+
+func _push_wound_uniforms() -> void:
+	if _wound_shader_mats.is_empty():
 		return
-	var skel_xf: Transform3D = skeleton.global_transform
-	if _wound_bone_head >= 0:
-		var hp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_head)).origin
-		_wound_overlay_mat.set_shader_parameter(&"zone_head", Vector4(hp.x, hp.y, hp.z, _wound_zone_head))
-	if _wound_bone_torso >= 0:
-		var tp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_torso)).origin
-		_wound_overlay_mat.set_shader_parameter(&"zone_torso", Vector4(tp.x, tp.y, tp.z, _wound_zone_torso))
-	if _wound_bone_larm >= 0:
-		var lap: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_larm)).origin
-		_wound_overlay_mat.set_shader_parameter(&"zone_larm", Vector4(lap.x, lap.y, lap.z, _wound_zone_larm))
-	if _wound_bone_rarm >= 0:
-		var rap: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_rarm)).origin
-		_wound_overlay_mat.set_shader_parameter(&"zone_rarm", Vector4(rap.x, rap.y, rap.z, _wound_zone_rarm))
-	if _wound_bone_lhand >= 0:
-		var lhp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_lhand)).origin
-		_wound_overlay_mat.set_shader_parameter(&"zone_lhand", Vector4(lhp.x, lhp.y, lhp.z, _wound_knuckle_l))
-	if _wound_bone_rhand >= 0:
-		var rhp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(_wound_bone_rhand)).origin
-		_wound_overlay_mat.set_shader_parameter(&"zone_rhand", Vector4(rhp.x, rhp.y, rhp.z, _wound_knuckle_r))
+	var hp: Vector3 = _wound_rest_centers.get("Head", Vector3(0.0, 1.54, 0.0)) as Vector3
+	var tp: Vector3 = _wound_rest_centers.get("Spine2", Vector3(0.0, 1.31, 0.0)) as Vector3
+	var lap: Vector3 = _wound_rest_centers.get("LeftForeArm", Vector3(0.45, 1.40, 0.0)) as Vector3
+	var rap: Vector3 = _wound_rest_centers.get("RightForeArm", Vector3(-0.45, 1.40, 0.0)) as Vector3
+	var lhp: Vector3 = _wound_rest_centers.get("LeftHand", Vector3(0.68, 1.41, 0.0)) as Vector3
+	var rhp: Vector3 = _wound_rest_centers.get("RightHand", Vector3(-0.68, 1.41, 0.0)) as Vector3
+	var legp: Vector3 = (_wound_rest_centers.get("Hips", Vector3(0.0, 0.94, 0.0)) as Vector3) - Vector3(0.0, 0.24, 0.0)
 
-	for i: int in range(6):
-		var pname: StringName = StringName("mark_%d" % i)
-		if i < _wound_marks.size():
-			var m: Dictionary = _wound_marks[i]
-			var bi: int = int(m["bone_idx"])
-			var lp: Vector3 = m["local_pos"] as Vector3
-			var sev: float = float(m["severity"])
-			var wp: Vector3 = (skel_xf * skeleton.get_bone_global_pose(bi)) * lp
-			_wound_overlay_mat.set_shader_parameter(pname, Vector4(wp.x, wp.y, wp.z, sev))
-		else:
-			_wound_overlay_mat.set_shader_parameter(pname, Vector4.ZERO)
+	for sm: ShaderMaterial in _wound_shader_mats:
+		if sm == null:
+			continue
+		sm.set_shader_parameter(&"zone_head", Vector4(hp.x, hp.y, hp.z, _wound_zone_head))
+		sm.set_shader_parameter(&"zone_torso", Vector4(tp.x, tp.y, tp.z, _wound_zone_torso))
+		sm.set_shader_parameter(&"zone_larm", Vector4(lap.x, lap.y, lap.z, _wound_zone_larm))
+		sm.set_shader_parameter(&"zone_rarm", Vector4(rap.x, rap.y, rap.z, _wound_zone_rarm))
+		sm.set_shader_parameter(&"zone_lhand", Vector4(lhp.x, lhp.y, lhp.z, _wound_knuckle_l))
+		sm.set_shader_parameter(&"zone_rhand", Vector4(rhp.x, rhp.y, rhp.z, _wound_knuckle_r))
+		sm.set_shader_parameter(&"zone_legs", Vector4(legp.x, legp.y, legp.z, _wound_zone_legs))
+
+		for i: int in range(8):
+			var pname: StringName = StringName("mark_%d" % i)
+			if i < _wound_marks.size():
+				var m: Dictionary = _wound_marks[i]
+				var rp: Vector3 = m["rest_pos"] as Vector3
+				var sev: float = float(m["severity"])
+				sm.set_shader_parameter(pname, Vector4(rp.x, rp.y, rp.z, sev))
+			else:
+				sm.set_shader_parameter(pname, Vector4.ZERO)
