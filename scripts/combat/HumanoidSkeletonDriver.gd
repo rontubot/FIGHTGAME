@@ -824,8 +824,8 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 	var hr_fk: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_upleg_bone_r).origin
 	var kr_fk: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(_leg_bone_r).origin
 
-	var max_reach_l: float = (hl_fk.distance_to(kl_fk) + kl_fk.distance_to(fl_fk)) * 0.978
-	var max_reach_r: float = (hr_fk.distance_to(kr_fk) + kr_fk.distance_to(fr_fk)) * 0.978
+	var max_reach_l: float = (hl_fk.distance_to(kl_fk) + kl_fk.distance_to(fl_fk)) * 0.992
+	var max_reach_r: float = (hr_fk.distance_to(kr_fk) + kr_fk.distance_to(fr_fk)) * 0.992
 
 	var needed_drop: float = 0.0
 	if plant_l > 0.35:
@@ -881,13 +881,13 @@ func _compute_grounded_foot_target(
 	if pin_active:
 		var pin_char: Vector3 = _visual_root.to_local(pin_world)
 		var off_xz: Vector2 = Vector2(pin_char.x - fk_foot_char.x, pin_char.z - fk_foot_char.z)
-		var max_pin_stretch: float = 0.30
+		var max_pin_stretch: float = 0.13
 		if off_xz.length() > max_pin_stretch:
 			off_xz = off_xz.normalized() * max_pin_stretch
 			pin_char.x = fk_foot_char.x + off_xz.x
 			pin_char.z = fk_foot_char.z + off_xz.y
 			pin_world = _visual_root.to_global(Vector3(pin_char.x, ground_y, pin_char.z))
-		var pin_w: float = smoothstep(0.42, 0.78, plant) * 0.86
+		var pin_w: float = smoothstep(0.45, 0.80, plant) * 0.52
 		target.x = lerpf(fk_foot_char.x, pin_char.x, pin_w)
 		target.z = lerpf(fk_foot_char.z, pin_char.z, pin_w)
 
@@ -950,14 +950,14 @@ func _solve_two_bone_leg_ik(
 	var u_ht: Vector3 = v_ht / raw_d
 	var clamped_t: Vector3 = h_pos + u_ht * d
 
-	# Vector polo anatómico de la rodilla (siempre apunta hacia adelante y levemente hacia afuera, nunca dobla hacia atrás)
-	var default_pole: Vector3 = Vector3(-0.18 if is_left else 0.18, 0.0, -1.0).normalized()
+	# Vector polo anatómico de la rodilla: apunta limpio al frente (evita piernas arqueadas hacia los costados)
+	var default_pole: Vector3 = Vector3(-0.04 if is_left else 0.04, 0.0, -1.0).normalized()
 	var v_hf: Vector3 = f_pos - h_pos
 	var u_hf: Vector3 = v_hf.normalized() if v_hf.length_squared() > 0.0001 else Vector3.DOWN
 	var fk_pole: Vector3 = v_hk - u_hf * v_hk.dot(u_hf)
 	var pole: Vector3 = default_pole
-	if fk_pole.length() > 0.035 and fk_pole.dot(default_pole) > -0.10:
-		pole = fk_pole.normalized().lerp(default_pole, 0.28).normalized()
+	if fk_pole.length() > 0.035 and fk_pole.dot(default_pole) > 0.15:
+		pole = fk_pole.normalized().lerp(default_pole, 0.55).normalized()
 
 	var pole_perp: Vector3 = pole - u_ht * pole.dot(u_ht)
 	if pole_perp.length_squared() < 0.0004:
