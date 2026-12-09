@@ -1765,10 +1765,14 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 		var anim_s: String = String(cand.animation_state).to_lower()
 		var cand_hand: int = _get_attack_hand_sign(cand)
 
-		# 0. PRIORIDAD MÁXIMA DE MIRA DEL MOUSE (Cabeza = HIGH, Cuerpo = MID) manteniendo alternancia fluida de combo
+		# 0. PRIORIDAD DE MIRA DEL MOUSE (Cabeza = HIGH, Cuerpo = MID) sin bloquear jamás el 1-2 (Jab -> Cross rectos)
+		var is_straight_12: bool = anim_s.contains("jab") or anim_s.contains("cross")
 		if aimed_height >= 0:
 			if int(cand.attack_height) == aimed_height:
 				score += 9.5
+			elif not is_heavy and aimed_height == int(CombatEnums.AttackHeight.MID) and is_straight_12:
+				# Los rectos 1-2 (Jab y Cross) también se lanzan al cuerpo/pecho (no forzar solo hooks al apuntar al torso)
+				score += 8.8
 			else:
 				score -= 7.5
 
@@ -1778,8 +1782,8 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 		elif cand.animation_state == _last_anim_state:
 			score -= 5.8
 
-		# 2. FLUJO CINÉTICO ALTERNANDO AMBOS BRAZOS (Izq <-> Der) + APERTURAS REALES 1-2 (JAB -> CROSS -> CRUZADOS)
-		var is_high_or_neutral: bool = (aimed_height < 0 or aimed_height == int(CombatEnums.AttackHeight.HIGH))
+		# 2. FLUJO CINÉTICO ALTERNANDO AMBOS BRAZOS (Izq <-> Der) + COMBINACIÓN CLÁSICA 1-2 (JAB -> CROSS -> HOOKS)
+		var is_high_or_body: bool = (aimed_height < 0 or aimed_height == int(CombatEnums.AttackHeight.HIGH) or aimed_height == int(CombatEnums.AttackHeight.MID))
 		var cycle_step: int = _combo_step_light % 4
 		var left_arm_severely_hurt: bool = get_limb_pain_ratio(&"hand_l") > 0.55
 		if _last_strike_hand != 0:
@@ -1787,22 +1791,20 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 				score += 2.65
 			else:
 				score -= 1.35
-			# Bonos de encadenamiento orgánico de boxeo profesional:
-			# 1 (Jab) -> 2 (Cross recto) -> 3 (Cruzado Izq / Gancho) -> 4 (Cruzado Der / Recto / Uppercut) -> vuelve a 1-2
+			# Cadencia real de boxeo profesional:
+			# 1 (Jab recto) -> 2 (Cross recto) -> 3 (Hook izq) -> 4 (Hook der / Uppercut) -> vuelve a 1-2
 			var last_s: String = String(_last_anim_state).to_lower()
-			if not is_heavy and not is_crouched and is_high_or_neutral:
+			if not is_heavy and not is_crouched and is_high_or_body:
 				if cycle_step == 0 and anim_s.contains("jab") and not left_arm_severely_hurt:
+					score += 7.5
+				elif (last_s.contains("jab") or cycle_step == 1) and anim_s.contains("cross"):
+					score += 8.5
+				elif last_s.contains("cross") and (anim_s.contains("hook_l") or anim_s.contains("body_hook_l")):
 					score += 4.2
-				elif last_s.contains("jab") and anim_s.contains("cross"):
-					score += 4.8
-				elif last_s.contains("cross") and anim_s.contains("hook_l"):
-					score += 2.3
-				elif last_s.contains("cross") and anim_s.contains("jab"):
-					score += 1.4
-				elif (last_s.contains("hook_l") or last_s.contains("body_hook_l")) and (anim_s.contains("cross") or anim_s.contains("hook_r") or anim_s.contains("uppercut_r")):
-					score += 1.85
+				elif (last_s.contains("hook_l") or last_s.contains("body_hook_l")) and (anim_s.contains("hook_r") or anim_s.contains("body_hook_r") or anim_s.contains("uppercut_r")):
+					score += 3.6
 				elif (last_s.contains("hook_r") or last_s.contains("uppercut") or last_s.contains("body_hook_r")) and anim_s.contains("jab"):
-					score += 2.4
+					score += 6.2
 			else:
 				if last_s.contains("jab") and (anim_s.contains("cross") or anim_s.contains("hook_r") or anim_s.contains("body_hook_r") or anim_s.contains("overhand")):
 					score += 1.60
@@ -1813,17 +1815,17 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 				elif (last_s.contains("uppercut") or last_s.contains("body_hook_r")) and (anim_s.contains("hook_l") or anim_s.contains("jab") or anim_s.contains("cross")):
 					score += 1.15
 		else:
-			# Apertura natural desde guardia: 1-2 (Jab izquierdo como apertura principal de combinaciones)
+			# Apertura natural desde guardia: 1-2 (Jab izquierdo recto como primer golpe del combo)
 			if not is_crouched:
-				if not is_heavy and is_high_or_neutral:
+				if not is_heavy and is_high_or_body:
 					if anim_s.contains("jab") and not left_arm_severely_hurt:
-						score += 4.6
+						score += 8.0
 					elif anim_s.contains("cross"):
-						score += 2.2 if left_arm_severely_hurt else 1.2
+						score += 4.2 if left_arm_severely_hurt else 1.4
 					elif anim_s.contains("hook_l") or anim_s.contains("hook_r"):
-						score += 0.4
+						score += 0.2
 					elif anim_s.contains("uppercut"):
-						score -= 1.0
+						score -= 1.2
 				elif range_band != CombatEnums.CombatRangeBand.INFIGHTING:
 					if anim_s.contains("jab") or anim_s.contains("cross") or anim_s.contains("hook_l") or anim_s.contains("hook_r") or anim_s.contains("overhand"):
 						score += 1.05
@@ -1900,6 +1902,13 @@ func _resolve_situational_attack(is_heavy: bool, target: Node3D, base_attack: At
 	if is_crouched and dodge_component != null:
 		dodge_component.set_stance(CombatEnums.Stance.STANDING)
 
+	if best_atk != null and not is_heavy and aimed_height == int(CombatEnums.AttackHeight.MID):
+		var best_s: String = String(best_atk.animation_state).to_lower()
+		if (best_s.contains("jab") or best_s.contains("cross")) and best_atk.attack_height != CombatEnums.AttackHeight.MID:
+			var body_straight: AttackData = best_atk.duplicate() as AttackData
+			body_straight.attack_height = CombatEnums.AttackHeight.MID
+			body_straight.display_name = "Jab al Cuerpo" if best_s.contains("jab") else "Recto al Cuerpo (1-2)"
+			return body_straight
 	return best_atk
 
 

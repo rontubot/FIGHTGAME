@@ -4319,25 +4319,26 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_r"] = Vector3(62.0, 8.0, 6.0)
 				p["elbow_r"] = Vector3(118.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.035, 0.825, -0.15)
-				p["pelvis"] = Vector3(0.0, -34.0, -2.0)
-				p["waist"] = Vector3(-11.0, -18.0, -4.0)
-				p["chest"] = Vector3(-12.0, -24.0, -5.0)
-				p["neck"] = Vector3(4.0, 34.0, 4.0)
-				p["head"] = Vector3(2.0, 38.0, 4.0) # Mentón clavado detrás del hombro izquierdo
-				p["clavicle_l"] = Vector3(3.0, -18.0, -6.0)
-				p["shoulder_l"] = Vector3(92.0, -4.0, 0.0)
+				# 1 — JAB RECTO: torso perfilado (-32°), brazo izquierdo compensa (+38°) para salir 100% recto al frente (-Z)
+				p["pelvis_pos"] = Vector3(-0.03, 0.825, -0.15)
+				p["pelvis"] = Vector3(0.0, -18.0, -2.0)
+				p["waist"] = Vector3(-9.0, -6.0, -3.0)
+				p["chest"] = Vector3(-10.0, -8.0, -3.0)
+				p["neck"] = Vector3(4.0, 16.0, 2.0)
+				p["head"] = Vector3(2.0, 16.0, 2.0) # Mirada recta al objetivo
+				p["clavicle_l"] = Vector3(3.0, -8.0, -5.0)
+				p["shoulder_l"] = Vector3(90.0, 38.0, 0.0) # Suma acumulada ~0°: puño sale recto como pistón al frente
 				p["elbow_l"] = Vector3(6.0, 0.0, 0.0)
-				p["wrist_l"] = Vector3(4.0, -82.0, 0.0) # Pronación en sacacorchos al impacto
+				p["wrist_l"] = Vector3(4.0, -78.0, 0.0) # Pronación en sacacorchos al impacto
 				p["clavicle_r"] = Vector3(2.0, 6.0, 5.0)
-				p["shoulder_r"] = Vector3(64.0, 9.0, 6.0) # Mano derecha en la mandíbula (sin cruzar)
+				p["shoulder_r"] = Vector3(64.0, 9.0, 6.0) # Mano derecha protegiendo la mandíbula
 				p["elbow_r"] = Vector3(120.0, 0.0, 0.0)
 				p["hip_l"] = Vector3(34.0, 8.0, -6.0)
 				p["knee_l"] = Vector3(-40.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(6.0, 0.0, 0.0)
-				p["hip_r"] = Vector3(-22.0, -6.0, 8.0)
-				p["knee_r"] = Vector3(-18.0, 0.0, 0.0)
-				p["ankle_r"] = Vector3(42.0, 0.0, 0.0)
+				p["hip_r"] = Vector3(-20.0, -6.0, 8.0)
+				p["knee_r"] = Vector3(-20.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(40.0, 0.0, 0.0)
 			return p
 
 		&"boxing_cross_r", &"boxing_counter_pull_cross_r", &"boxing_counter_step_in_cross_r", &"light_cross_r":
@@ -4357,25 +4358,26 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_l"] = Vector3(64.0, -6.0, -6.0)
 				p["elbow_l"] = Vector3(112.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.065, 0.805, -0.17)
-				p["pelvis"] = Vector3(0.0, 36.0, 4.0)
-				p["waist"] = Vector3(-13.0, 26.0, 10.0)
-				p["chest"] = Vector3(-14.0, 30.0, 11.0)
-				p["neck"] = Vector3(6.0, -40.0, -6.0)
-				p["head"] = Vector3(2.0, -44.0, -6.0) # Mirada fija al blanco con mentón cubierto
-				p["clavicle_r"] = Vector3(3.0, 20.0, 7.0)
-				p["shoulder_r"] = Vector3(92.0, 4.0, 0.0)
+				# 2 — CROSS DERECHO (RECTO): cadera/pecho giran (+32°), brazo derecho compensa (-38°) para disparar recto al frente (-Z)
+				p["pelvis_pos"] = Vector3(-0.055, 0.805, -0.17)
+				p["pelvis"] = Vector3(0.0, 14.0, 3.0)
+				p["waist"] = Vector3(-11.0, 8.0, 6.0)
+				p["chest"] = Vector3(-11.0, 10.0, 7.0)
+				p["neck"] = Vector3(5.0, -16.0, -4.0)
+				p["head"] = Vector3(2.0, -16.0, -4.0) # Mirada fija al blanco con mentón cubierto
+				p["clavicle_r"] = Vector3(3.0, 8.0, 6.0)
+				p["shoulder_r"] = Vector3(90.0, -38.0, 0.0) # Suma acumulada ~0°: puño derecho dispara recto al frente
 				p["elbow_r"] = Vector3(6.0, 0.0, 0.0)
-				p["wrist_r"] = Vector3(4.0, 84.0, 0.0) # Pronación total en impacto
-				p["clavicle_l"] = Vector3(0.0, 12.0, -5.0) # Hombro izq. tira atrás creando torque real
+				p["wrist_r"] = Vector3(4.0, 80.0, 0.0) # Pronación total en impacto
+				p["clavicle_l"] = Vector3(0.0, 10.0, -5.0)
 				p["shoulder_l"] = Vector3(62.0, -8.0, -6.0) # Puño izq. limpio en la mandíbula
 				p["elbow_l"] = Vector3(120.0, 0.0, 0.0)
 				p["hip_l"] = Vector3(38.0, 6.0, -6.0)
 				p["knee_l"] = Vector3(-44.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(6.0, 0.0, 0.0)
-				p["hip_r"] = Vector3(-26.0, 26.0, 8.0) # Pivote interno real de pierna trasera
+				p["hip_r"] = Vector3(-24.0, 22.0, 8.0) # Pivote interno real de pierna trasera
 				p["knee_r"] = Vector3(-22.0, 0.0, 0.0)
-				p["ankle_r"] = Vector3(46.0, 0.0, 0.0) # Talón trasero elevado sobre la bola del pie
+				p["ankle_r"] = Vector3(44.0, 0.0, 0.0)
 			return p
 
 		&"boxing_hook_l", &"boxing_counter_check_hook_l", &"counter_hook_l":
@@ -4393,20 +4395,20 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_r"] = Vector3(64.0, 9.0, 6.0)
 				p["elbow_r"] = Vector3(120.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(0.065, 0.815, -0.14)
-				p["pelvis"] = Vector3(0.0, -38.0, -4.0)
-				p["waist"] = Vector3(-12.0, -26.0, -10.0)
-				p["chest"] = Vector3(-12.0, -28.0, -10.0)
-				p["neck"] = Vector3(4.0, 38.0, 6.0)
-				p["head"] = Vector3(3.0, 42.0, 6.0)
-				p["clavicle_l"] = Vector3(3.0, -18.0, -6.0)
-				p["shoulder_l"] = Vector3(90.0, -22.0, -16.0) # Cruzado extendido hacia el frente sin romper el hombro
-				p["elbow_l"] = Vector3(42.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(0.055, 0.815, -0.14)
+				p["pelvis"] = Vector3(0.0, -24.0, -3.0)
+				p["waist"] = Vector3(-10.0, -12.0, -8.0)
+				p["chest"] = Vector3(-10.0, -14.0, -8.0)
+				p["neck"] = Vector3(4.0, 24.0, 5.0)
+				p["head"] = Vector3(3.0, 26.0, 5.0)
+				p["clavicle_l"] = Vector3(3.0, -10.0, -6.0)
+				p["shoulder_l"] = Vector3(88.0, 22.0, -14.0) # Cruzado en arco claro distinto del Jab recto
+				p["elbow_l"] = Vector3(58.0, 0.0, 0.0)
 				p["wrist_l"] = Vector3(4.0, -42.0, 0.0)
 				p["clavicle_r"] = Vector3(2.0, 6.0, 6.0)
 				p["shoulder_r"] = Vector3(64.0, 9.0, 6.0) # Guardia derecha limpia en la mejilla
 				p["elbow_r"] = Vector3(120.0, 0.0, 0.0)
-				p["hip_l"] = Vector3(32.0, -24.0, -8.0) # Pivote explosivo de pie delantero
+				p["hip_l"] = Vector3(32.0, -20.0, -8.0) # Pivote explosivo de pie delantero
 				p["knee_l"] = Vector3(-40.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(16.0, 0.0, 0.0)
 				p["hip_r"] = Vector3(-18.0, -10.0, 10.0)
@@ -4428,15 +4430,15 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["shoulder_l"] = Vector3(64.0, -8.0, -6.0)
 				p["elbow_l"] = Vector3(120.0, 0.0, 0.0)
 			else:
-				p["pelvis_pos"] = Vector3(-0.065, 0.810, -0.15)
-				p["pelvis"] = Vector3(0.0, 38.0, 4.0)
-				p["waist"] = Vector3(-12.0, 26.0, 10.0)
-				p["chest"] = Vector3(-12.0, 28.0, 10.0)
-				p["neck"] = Vector3(4.0, -38.0, -6.0)
-				p["head"] = Vector3(3.0, -42.0, -6.0)
-				p["clavicle_r"] = Vector3(3.0, 18.0, 6.0)
-				p["shoulder_r"] = Vector3(90.0, 22.0, 16.0)
-				p["elbow_r"] = Vector3(42.0, 0.0, 0.0)
+				p["pelvis_pos"] = Vector3(-0.055, 0.810, -0.15)
+				p["pelvis"] = Vector3(0.0, 24.0, 3.0)
+				p["waist"] = Vector3(-10.0, 12.0, 8.0)
+				p["chest"] = Vector3(-10.0, 14.0, 8.0)
+				p["neck"] = Vector3(4.0, -24.0, -5.0)
+				p["head"] = Vector3(3.0, -26.0, -5.0)
+				p["clavicle_r"] = Vector3(3.0, 10.0, 6.0)
+				p["shoulder_r"] = Vector3(88.0, -22.0, 14.0)
+				p["elbow_r"] = Vector3(58.0, 0.0, 0.0)
 				p["wrist_r"] = Vector3(4.0, 42.0, 0.0)
 				p["clavicle_l"] = Vector3(2.0, -6.0, -6.0)
 				p["shoulder_l"] = Vector3(64.0, -8.0, -6.0)
@@ -4444,9 +4446,9 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 				p["hip_l"] = Vector3(36.0, 8.0, -6.0)
 				p["knee_l"] = Vector3(-44.0, 0.0, 0.0)
 				p["ankle_l"] = Vector3(8.0, 0.0, 0.0)
-				p["hip_r"] = Vector3(-24.0, 26.0, 8.0)
+				p["hip_r"] = Vector3(-22.0, 22.0, 8.0)
 				p["knee_r"] = Vector3(-22.0, 0.0, 0.0)
-				p["ankle_r"] = Vector3(46.0, 0.0, 0.0)
+				p["ankle_r"] = Vector3(44.0, 0.0, 0.0)
 			return p
 
 		&"boxing_body_hook_r":
