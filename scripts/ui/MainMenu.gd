@@ -108,7 +108,10 @@ func _check_lobby_capture_arg() -> void:
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--capture-lobby="):
 			var out_path: String = arg.substr("--capture-lobby=".length())
-			# Ocultar botones del menú para capturar solo la escena 3D limpia del callejón + personaje + neón
+			# Ocultar UI del menú y corchetes para capturar solo la escena 3D limpia del callejón + personaje + neón
+			if _brackets != null:
+				_brackets.queue_free()
+				_brackets = null
 			for ch: Node in get_children():
 				if ch is Control:
 					(ch as Control).visible = false
