@@ -14,6 +14,9 @@ var is_picked_up: bool = false
 var is_reserved: bool = false
 var _visual_mesh: MeshInstance3D = null
 var _pipe_main_mat: StandardMaterial3D = null
+var _label_3d: Label3D = null
+var _fall_vel_y: float = 0.0
+var _is_grounded_settled: bool = false
 
 
 func reserve_pickup() -> bool:
@@ -40,9 +43,72 @@ func _ready() -> void:
 		if child is MeshInstance3D:
 			_visual_mesh = child as MeshInstance3D
 		elif child is Label3D:
-			var lbl: Label3D = child as Label3D
-			lbl.modulate = Color(0.90, 0.72, 0.34, 0.92)
+			_label_3d = child as Label3D
+			_label_3d.modulate = Color(0.90, 0.72, 0.34, 0.92)
+			_label_3d.position = Vector3(0.0, 0.42, 0.0)
+			if durability < 6:
+				_label_3d.text = "[E] %s (%d)" % [weapon_name, durability]
+			else:
+				_label_3d.text = "[E] %s" % weapon_name
 	_build_detailed_pipe_visual()
+	call_deferred("_snap_initial_ground")
+
+
+func _snap_initial_ground() -> void:
+	if not is_inside_tree():
+		return
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	if space == null:
+		return
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		global_position + Vector3(0.0, 0.35, 0.0),
+		global_position - Vector3(0.0, 4.0, 0.0),
+		1
+	)
+	var hit: Dictionary = space.intersect_ray(q)
+	if not hit.is_empty():
+		var gy: float = (hit["position"] as Vector3).y
+		# Si está a menos de 0.35m del suelo/mesa, apoyar al ras exacto; si está más alto, dejarlo caer con gravedad real
+		if global_position.y - gy <= 0.35:
+			global_position.y = gy
+			_fall_vel_y = 0.0
+			_is_grounded_settled = true
+
+
+func _physics_process(delta: float) -> void:
+	if is_picked_up or not is_inside_tree():
+		return
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	if space == null:
+		return
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		global_position + Vector3(0.0, 0.25, 0.0),
+		global_position - Vector3(0.0, 6.0, 0.0),
+		1
+	)
+	var hit: Dictionary = space.intersect_ray(q)
+	if hit.is_empty():
+		return
+	var gy: float = (hit["position"] as Vector3).y
+	var gap: float = global_position.y - gy
+	if gap > 0.008 or _fall_vel_y > 0.05:
+		_is_grounded_settled = false
+		_fall_vel_y -= 13.8 * delta
+		global_position.y += _fall_vel_y * delta
+		if global_position.y <= gy:
+			global_position.y = gy
+			if _fall_vel_y < -2.2:
+				# Pequeño rebote metálico realista al tocar el suelo
+				_fall_vel_y = -_fall_vel_y * 0.24
+				if SoundManager != null:
+					SoundManager.play_sfx_3d(&"block_impact", global_position, -4.5, randf_range(1.12, 1.28), 70)
+			else:
+				_fall_vel_y = 0.0
+				_is_grounded_settled = true
+	elif not _is_grounded_settled:
+		global_position.y = gy
+		_fall_vel_y = 0.0
+		_is_grounded_settled = true
 
 
 func _build_detailed_pipe_visual() -> void:
@@ -51,7 +117,8 @@ func _build_detailed_pipe_visual() -> void:
 
 	var root: Node3D = Node3D.new()
 	root.name = "DetailedPipeVisual"
-	root.position = Vector3(0.0, 0.08, 0.0)
+	# Radio real del tubo = 0.028m -> apoyado exactamente al ras del suelo (sin flotar)
+	root.position = Vector3(0.0, 0.028, 0.0)
 	root.rotation_degrees = Vector3(0.0, 12.0, 0.0)
 	add_child(root)
 

@@ -29,7 +29,9 @@ var _rethrow_cooldown: float = 0.0
 var _needs_ground_settle: bool = false
 var _ground_settle_timer: float = 0.0
 var _weapon_reconvert_timer: float = 0.0
+var _weapon_settled_hold: float = 0.0
 var _weapon_reconverted: bool = false
+var _clatter_sfx_cooldown: float = 0.0
 var _is_broken: bool = false
 var _visual_mesh: MeshInstance3D = null
 var _visual_root_node: Node3D = null
@@ -45,8 +47,13 @@ func _ready() -> void:
 	# Colisión sólida SOLO contra Mundo (1) y otros Props (8): JAMÁS bloquea ni dispara al jugador/enemigos al pisarlo
 	collision_layer = 8
 	collision_mask = 9
-	linear_damp = 0.65
-	angular_damp = 1.4
+	gravity_scale = 1.28
+	linear_damp = 0.16 if is_thrown_weapon else 0.28
+	angular_damp = 0.35 if is_thrown_weapon else 0.65
+	var pmat: PhysicsMaterial = PhysicsMaterial.new()
+	pmat.bounce = 0.34 if is_thrown_weapon else 0.20
+	pmat.friction = 0.56 if is_thrown_weapon else 0.68
+	physics_material_override = pmat
 	contact_monitor = true
 	max_contacts_reported = 6
 	body_entered.connect(_on_body_entered)
@@ -86,6 +93,8 @@ func _physics_process(delta: float) -> void:
 		_rethrow_cooldown = maxf(0.0, _rethrow_cooldown - delta)
 	if _foot_kick_cooldown > 0.0:
 		_foot_kick_cooldown = maxf(0.0, _foot_kick_cooldown - delta)
+	if _clatter_sfx_cooldown > 0.0:
+		_clatter_sfx_cooldown = maxf(0.0, _clatter_sfx_cooldown - delta)
 
 	if is_thrown:
 		_armed_timer -= delta
@@ -94,15 +103,22 @@ func _physics_process(delta: float) -> void:
 				if b != thrower and not _evaded_by.has(b) and b.has_method(&"receive_hit"):
 					_on_body_entered(b)
 					break
-		if is_thrown and (_armed_timer <= 0.0 or (_launch_grace_timer <= 0.0 and linear_velocity.length() < 2.2)):
+		if is_thrown and (_armed_timer <= 0.0 or (_launch_grace_timer <= 0.0 and linear_velocity.length() < 1.8)):
 			_end_flight(true)
 			if is_thrown_weapon and remaining_uses > 0:
-				_weapon_reconvert_timer = 0.45
+				_weapon_reconvert_timer = 3.2
+				_weapon_settled_hold = 0.0
 	else:
 		if is_thrown_weapon and not _weapon_reconverted and remaining_uses > 0:
 			_weapon_reconvert_timer -= delta
-			var slow_settled: bool = linear_velocity.length() < 1.15 and _is_resting_on_ground()
-			if _weapon_reconvert_timer <= 0.0 or slow_settled:
+			var on_ground: bool = _is_resting_on_ground()
+			var nearly_still: bool = linear_velocity.length() < 0.32 and angular_velocity.length() < 0.95
+			if on_ground and nearly_still:
+				_weapon_settled_hold += delta
+			else:
+				_weapon_settled_hold = 0.0
+			# Solo convertir en WeaponProp recogible cuando el tubo realmente terminó de rebotar/rodar y apoya en el suelo
+			if _weapon_settled_hold >= 0.24 or (_weapon_reconvert_timer <= 0.0 and on_ground):
 				_convert_back_to_weapon_pickup()
 				return
 		# Si un luchador camina encima del vaso/objeto en el suelo, el objeto rueda suavemente sin afectar al personaje
@@ -214,21 +230,26 @@ func launch_toward(target_world_pos: Vector3, source_actor: Node3D, speed_multip
 	var to_target: Vector3 = (target_world_pos + Vector3(0.0, target_h, 0.0)) - origin
 	var dist: float = to_target.length()
 	var dir: Vector3 = to_target.normalized() if dist > 0.05 else (-source_actor.global_transform.basis.z if source_actor != null else Vector3.FORWARD)
-	# Compensación balística real de gravedad (g * t / (2 * v)) para que el objeto siga exactamente hacia donde se mandó
+	# Compensación balística real de gravedad (0.5 * g * gravity_scale * t / v) para que siga exactamente hacia donde se mandó
 	var launch_spd: float = throw_speed * speed_multiplier
 	var flight_t: float = clampf(dist / maxf(6.0, launch_spd), 0.04, 1.25)
-	var grav_comp: float = clampf(4.9 * flight_t / maxf(6.0, launch_spd), 0.02, 0.30)
+	var grav_comp: float = clampf(4.9 * gravity_scale * flight_t / maxf(6.0, launch_spd), 0.02, 0.34)
 	var arc_lift: float = clampf(dist * 0.055, 0.10, 0.30) if is_kick_launch else grav_comp
 	var launch_dir: Vector3 = (dir + Vector3(0.0, arc_lift, 0.0)).normalized()
 
 	freeze = false
 	sleeping = false
 	continuous_cd = true
-	linear_damp = 0.10
-	angular_damp = 0.25
+	linear_damp = 0.03
+	angular_damp = 0.06
 	linear_velocity = launch_dir * launch_spd
 	if is_kick_launch:
 		angular_velocity = Vector3(randf_range(9.0, 15.0), randf_range(-5.0, 5.0), randf_range(-10.0, 10.0))
+	elif is_thrown_weapon:
+		# Giro realista punta-sobre-punta alrededor del eje lateral del tiro (como un tubo de acero real lanzado)
+		var right_axis: Vector3 = launch_dir.cross(Vector3.UP)
+		right_axis = right_axis.normalized() if right_axis.length_squared() > 0.01 else Vector3.RIGHT
+		angular_velocity = right_axis * -15.5 + Vector3(0.0, 2.2, 0.0)
 	else:
 		angular_velocity = Vector3(randf_range(-8.0, 8.0), randf_range(-8.0, 8.0), randf_range(-8.0, 8.0))
 
@@ -493,7 +514,14 @@ func _clear_evaded_exceptions() -> void:
 
 
 func _on_body_entered(body: Node) -> void:
-	if not is_thrown or _is_broken:
+	if _is_broken:
+		return
+	if not is_thrown:
+		# Sonido metálico sutil cuando el tubo rebota y rueda por el suelo tras caer
+		if is_thrown_weapon and _clatter_sfx_cooldown <= 0.0 and linear_velocity.length() > 1.15:
+			_clatter_sfx_cooldown = 0.14
+			var vol: float = clampf(-7.0 + linear_velocity.length() * 1.1, -9.0, 0.5)
+			SoundManager.play_sfx_3d(&"block_impact", global_position, vol, randf_range(1.08, 1.32), 70)
 		return
 	if body == thrower or _evaded_by.has(body):
 		return
@@ -530,9 +558,12 @@ func _on_body_entered(body: Node) -> void:
 				_shatter_prop()
 			else:
 				_end_flight(true)
-				linear_velocity = (-hit_dir * 2.2 + Vector3(0.0, 2.3, 0.0))
-				angular_velocity = Vector3(8.5, 4.0, 9.5)
-				_weapon_reconvert_timer = 0.65
+				var side_deflect: Vector3 = hit_dir.cross(Vector3.UP)
+				side_deflect = side_deflect.normalized() if side_deflect.length_squared() > 0.01 else Vector3.RIGHT
+				linear_velocity = (-hit_dir * 2.6 + side_deflect * randf_range(-1.1, 1.1) + Vector3(0.0, 2.6, 0.0))
+				angular_velocity = side_deflect * 10.5 + Vector3(0.0, randf_range(-4.0, 4.0), 0.0)
+				_weapon_reconvert_timer = 3.2
+				_weapon_settled_hold = 0.0
 				_apply_wear_visual()
 		else:
 			# Al impactar contra una persona el objeto pequeño se rompe de inmediato (jamás vuelve a lanzarse/patearse)
@@ -607,9 +638,9 @@ func _nudge_prop_from_footstep(mover: CharacterBody3D) -> void:
 func _end_flight(require_settle: bool = true) -> void:
 	is_thrown = false
 	is_claimed = false
-	continuous_cd = false
-	linear_damp = 0.65
-	angular_damp = 1.4
+	continuous_cd = is_thrown_weapon
+	linear_damp = 0.18 if is_thrown_weapon else 0.34
+	angular_damp = 0.42 if is_thrown_weapon else 0.85
 	if require_settle:
 		_needs_ground_settle = true
 		_ground_settle_timer = 0.0
@@ -639,11 +670,12 @@ func _finish_weapon_surface_impact(consume_charge: bool) -> void:
 	if remaining_uses <= 0:
 		_shatter_prop()
 	else:
-		_weapon_reconvert_timer = 0.55
+		_weapon_reconvert_timer = 3.2
+		_weapon_settled_hold = 0.0
 		_apply_wear_visual()
 
 
-## Cuando un tubo/arma arrojado aún conserva cargas y cae al suelo, vuelve a ser un WeaponProp recogible con esas cargas.
+## Cuando un tubo/arma arrojado aún conserva cargas y terminó de rodar/caer en el suelo, vuelve a ser un WeaponProp recogible al ras del piso.
 func _convert_back_to_weapon_pickup() -> void:
 	if _weapon_reconverted or _is_broken or remaining_uses <= 0:
 		return
@@ -670,15 +702,20 @@ func _convert_back_to_weapon_pickup() -> void:
 		if space != null:
 			var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
 				global_position + Vector3(0.0, 0.45, 0.0),
-				global_position - Vector3(0.0, 2.5, 0.0),
+				global_position - Vector3(0.0, 3.0, 0.0),
 				1
 			)
 			q.exclude = [get_rid()]
 			var gh: Dictionary = space.intersect_ray(q)
 			if not gh.is_empty():
-				drop_pos = (gh["position"] as Vector3) + Vector3(0.0, 0.06, 0.0)
+				# Apoyar exactamente al ras del suelo (WeaponProp ya tiene el centro del tubo en y=+0.028m)
+				drop_pos = gh["position"] as Vector3
 		wp.global_position = drop_pos
-		wp.rotation = Vector3(0.0, rotation.y, 0.0)
+		# Alinear la orientación horizontal del WeaponProp con la dirección exacta en la que quedó acostado el tubo
+		var pipe_axis: Vector3 = global_transform.basis.y
+		pipe_axis.y = 0.0
+		var rest_yaw: float = atan2(pipe_axis.x, pipe_axis.z) if pipe_axis.length_squared() > 0.001 else rotation.y
+		wp.rotation = Vector3(0.0, rest_yaw, 0.0)
 	queue_free()
 
 

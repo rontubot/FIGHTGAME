@@ -705,6 +705,7 @@ func is_parkour_airborne() -> bool:
 		&"parkour_side_slide_l",
 		&"parkour_side_slide_r",
 		&"parkour_back_vault",
+		&"parkour_step_up",
 		&"parkour_mantle_low",
 		&"parkour_mantle_high",
 	]
@@ -2027,6 +2028,30 @@ func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: fl
 			p["hip_r"] = Vector3(lerpf(28.0, 98.0, tuck_w), -8.0, 10.0)
 			p["knee_r"] = Vector3(lerpf(-40.0, -114.0, tuck_w), 0.0, 0.0)
 			p["ankle_r"] = Vector3(-12.0 * tuck_w + 14.0 * land_w, 0.0, 0.0)
+			return p
+
+		&"parkour_step_up":
+			# Paso natural con los pies subiendo un escalón o plataforma baja (0.14m .. 0.62m)
+			var lift_w: float = sin(clampf(u, 0.0, 1.0) * PI)
+			var step_w: float = smoothstep(0.0, 0.52, u) * (1.0 - smoothstep(0.60, 1.0, u))
+			var trail_w: float = smoothstep(0.42, 0.88, u) * (1.0 - smoothstep(0.88, 1.0, u))
+			p["pelvis_pos"] = Vector3(0.0, lerpf(0.84, 0.80, lift_w), -0.04 * lift_w)
+			p["pelvis"] = Vector3(-12.0 * lift_w, 6.0 * step_w - 6.0 * trail_w, 0.0)
+			p["waist"] = Vector3(-16.0 * lift_w, 0.0, 0.0)
+			p["chest"] = Vector3(-10.0 * lift_w, 0.0, 0.0)
+			p["head"] = Vector3(10.0 * lift_w, 0.0, 0.0)
+			# Brazos compensan el equilibrio de forma natural
+			p["shoulder_l"] = Vector3(24.0 + 18.0 * trail_w, 8.0, -8.0)
+			p["elbow_l"] = Vector3(44.0 + 16.0 * lift_w, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(24.0 + 20.0 * step_w, -8.0, 8.0)
+			p["elbow_r"] = Vector3(44.0 + 16.0 * lift_w, 0.0, 0.0)
+			# Pie guía sube rodilla alta para plantar sobre la superficie, luego el pie trasero alcanza
+			p["hip_l"] = Vector3(lerpf(12.0, 86.0, step_w), 6.0, -6.0)
+			p["knee_l"] = Vector3(lerpf(-18.0, -102.0, step_w), 0.0, 0.0)
+			p["ankle_l"] = Vector3(16.0 * step_w, 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(-12.0, 62.0, trail_w), -6.0, 6.0)
+			p["knee_r"] = Vector3(lerpf(-20.0, -84.0, trail_w), 0.0, 0.0)
+			p["ankle_r"] = Vector3(14.0 * trail_w, 0.0, 0.0)
 			return p
 
 		&"parkour_mantle_low":

@@ -453,18 +453,27 @@ func _physics_process(delta: float) -> void:
 					velocity.x = move_toward(velocity.x, desired_vel.x, blend * delta)
 					velocity.z = move_toward(velocity.z, desired_vel.z, blend * delta)
 
+					var pre_slide_pos: Vector3 = global_position
 					move_and_slide()
 					_handle_dynamic_object_collisions(desired_vel, false)
-					# Auto-trepado para plataformas bajas/medias (0.28..0.95m) al presionar contra el borde; las altas exigen [Shift]
-					if move_dir.length_squared() > 0.25 and is_on_wall() and env_component != null and not env_component.is_vaulting and combat_component.has_stamina(5.5):
+					# Detección de superficie/plataforma delante:
+					# - Al topar contra escalón/plataforma baja o media (0.14..1.08m) sube con los pies/manos automáticamente.
+					# - Si mantienes [Shift] presionado, intenta trepar plataformas altas (hasta 2.55m) agarrándose del borde!
+					var moved_planar: float = Vector2(global_position.x - pre_slide_pos.x, global_position.z - pre_slide_pos.z).length() / maxf(0.001, delta)
+					var desired_planar: float = Vector2(desired_vel.x, desired_vel.z).length()
+					var shift_held_climb: bool = Input.is_action_pressed(&"sprint")
+					var blocked_forward: bool = move_dir.length_squared() > 0.18 and (is_on_wall() or (desired_planar > 0.6 and moved_planar < desired_planar * 0.62))
+					if blocked_forward and env_component != null and not env_component.is_vaulting:
 						_platform_push_timer += delta
-						if _platform_push_timer >= 0.14:
-							var auto_cl: Dictionary = env_component.try_platform_mantle(move_dir, false)
+						if _platform_push_timer >= (0.04 if shift_held_climb else 0.07):
+							var auto_cl: Dictionary = env_component.try_platform_mantle(move_dir, shift_held_climb)
 							if bool(auto_cl.get("climbed", false)):
 								_platform_push_timer = 0.0
 								_exit_stealth()
 								is_sprinting = false
-								combat_component.drain_stamina(float(auto_cl.get("stamina_cost", 5.5)))
+								var cost_s: float = float(auto_cl.get("stamina_cost", 0.0))
+								if cost_s > 0.0:
+									combat_component.drain_stamina(cost_s)
 					else:
 						_platform_push_timer = 0.0
 					update_locomotion_animation(velocity)
@@ -546,37 +555,40 @@ func is_in_combat_posture() -> bool:
 func _try_start_shift_parkour() -> bool:
 	if env_component == null or env_component.is_vaulting or combat_component == null or not combat_component.is_alive():
 		return false
-	if not combat_component.can_move() or not combat_component.has_stamina(4.5):
+	if not combat_component.can_move():
 		return false
 	var move_dir: Vector3 = _get_camera_relative_input()
 	var look_fwd: Vector3 = _get_mouse_look_forward()
 	var probe_dir: Vector3 = move_dir if move_dir.length_squared() > 0.02 else look_fwd
-	var pk: Dictionary = env_component.try_parkour_vault(probe_dir, true, is_sprinting)
-	if bool(pk.get("vaulted", false)):
-		_exit_stealth()
-		is_sprinting = false
-		combat_component.drain_stamina(5.5)
-		_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.35, _injury_intensity)
-		environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
-		return true
-	# Si no hubo salto sobre obstáculo bajo, detectar plataforma o borde alto para trepar (hasta 2.35m con [Shift])
-	var cl: Dictionary = env_component.try_platform_mantle(probe_dir, true)
-	if bool(cl.get("climbed", false)):
-		_exit_stealth()
-		is_sprinting = false
-		combat_component.drain_stamina(float(cl.get("stamina_cost", 12.0)))
-		_combat_dash_cooldown_timer = 0.38
-		environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
-		return true
-	if bool(pk.get("blocked", false)) and (dodge_component == null or not dodge_component.has_active_incoming_threat()):
-		var blk_obs: Node3D = pk.get("obstacle", null) as Node3D
-		var blk_dir: Vector3 = pk.get("dir", probe_dir) as Vector3
-		if blk_obs != null and env_component.trigger_obstacle_bump(blk_obs, blk_dir, 1.15):
+	if combat_component.has_stamina(4.5):
+		var pk: Dictionary = env_component.try_parkour_vault(probe_dir, true, is_sprinting)
+		if bool(pk.get("vaulted", false)):
 			_exit_stealth()
 			is_sprinting = false
-			combat_component.drain_stamina(4.0)
-			_combat_dash_cooldown_timer = 0.34
+			combat_component.drain_stamina(5.5)
+			_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.35, _injury_intensity)
+			environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
 			return true
+		# Si no hubo salto sobre obstáculo bajo, detectar plataforma o borde alto para trepar (hasta 2.55m con [Shift])
+		var cl: Dictionary = env_component.try_platform_mantle(probe_dir, true)
+		if bool(cl.get("climbed", false)):
+			_exit_stealth()
+			is_sprinting = false
+			var cl_cost: float = float(cl.get("stamina_cost", 10.0))
+			if cl_cost > 0.0:
+				combat_component.drain_stamina(cl_cost)
+			_combat_dash_cooldown_timer = 0.34
+			environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
+			return true
+		if bool(pk.get("blocked", false)) and (dodge_component == null or not dodge_component.has_active_incoming_threat()):
+			var blk_obs: Node3D = pk.get("obstacle", null) as Node3D
+			var blk_dir: Vector3 = pk.get("dir", probe_dir) as Vector3
+			if blk_obs != null and env_component.trigger_obstacle_bump(blk_obs, blk_dir, 1.15):
+				_exit_stealth()
+				is_sprinting = false
+				combat_component.drain_stamina(4.0)
+				_combat_dash_cooldown_timer = 0.34
+				return true
 	return false
 
 

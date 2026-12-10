@@ -629,13 +629,13 @@ func try_throw_equipped_weapon(target_world_pos: Vector3) -> bool:
 		proj.break_on_impact = false
 		proj.collision_layer = 8
 		proj.collision_mask = 9
-		proj.mass = 2.2
+		proj.mass = 2.6
 
 		var col: CollisionShape3D = CollisionShape3D.new()
-		var cap: CapsuleShape3D = CapsuleShape3D.new()
-		cap.radius = 0.08
-		cap.height = 0.92
-		col.shape = cap
+		var cyl_col: CylinderShape3D = CylinderShape3D.new()
+		cyl_col.radius = 0.030
+		cyl_col.height = 0.94
+		col.shape = cyl_col
 		proj.add_child(col)
 
 		var parent_node: Node = owner_body.get_parent()
@@ -656,7 +656,6 @@ func try_throw_equipped_weapon(target_world_pos: Vector3) -> bool:
 		SoundManager.play_sfx_3d(&"exert_heavy", owner_body.global_position + Vector3(0.0, 1.55, 0.0), 0.0, 1.0, 120)
 
 		proj.launch_toward(live_target, owner_body, 1.05, false, spawn_pos)
-		proj.angular_velocity = Vector3(14.0, 6.0, 12.0)
 
 		weapon_thrown.emit(thrown_name, proj, live_target)
 		throwable_launched.emit(proj, live_target)
@@ -931,10 +930,11 @@ func try_parkour_vault(preferred_world_dir: Vector3 = Vector3.ZERO, from_dodge: 
 	return {"vaulted": true, "blocked": false, "style": style, "obstacle": obstacle, "duration": duration}
 
 
-## Detecta una plataforma, borde o bloque escalable delante del personaje y lo sube con esfuerzo físico realista:
-## - Plataformas bajas/medias (0.28m .. 0.95m): escalable al empujar o con `[Shift]` (`parkour_mantle_low`).
-## - Plataformas altas (0.95m .. 2.35m): exige `[Shift]` (`allow_high_climb = true`, `parkour_mantle_high`),
-##   agarrando el borde con ambas manos y subiendo el peso corporal con esfuerzo y consumo de estamina.
+## Detecta cualquier superficie caminable elevada delante del personaje (escaneo directo desde arriba hacia abajo)
+## para subir plataformas finas, plataformas flotantes, labios de rampas, cajas, muros bajos o bordes altos:
+## - Nivel 1 (`0.14m .. 0.62m`): paso natural con los pies (`parkour_step_up`, automático al caminar o con `[Shift]`).
+## - Nivel 2 (`0.62m .. 1.15m`): trepado con rodilla y apoyo de manos (`parkour_mantle_low`, al empujar o con `[Shift]`).
+## - Nivel 3 (`1.15m .. 2.55m`): agarre alto a 2 manos y dominada con esfuerzo (`parkour_mantle_high`, exige `[Shift]`).
 func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high_climb: bool = true) -> Dictionary:
 	if owner_body == null or is_vaulting or is_interacting_env:
 		return {"climbed": false}
@@ -948,92 +948,116 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 		search_dir = _get_forward_dir()
 	else:
 		search_dir = search_dir.normalized()
+	var right_dir: Vector3 = search_dir.cross(Vector3.UP).normalized()
 
-	var max_rise: float = 2.35 if allow_high_climb else 0.96
-	var probe_heights: Array[float] = [0.34, 0.72, 1.24, 1.78] if allow_high_climb else [0.34, 0.68]
-	var wall_hit: Dictionary = {}
-	var best_wall_dist: float = 1.25
+	var max_rise: float = 2.55 if allow_high_climb else 1.08
+	var min_rise: float = 0.14
+	var base_y: float = owner_body.global_position.y
 
-	for ph: float in probe_heights:
-		var p_orig: Vector3 = owner_body.global_position + Vector3(0.0, ph, 0.0)
-		var p_to: Vector3 = p_orig + search_dir * 1.18
-		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(p_orig, p_to, 1)
-		q.exclude = [owner_body.get_rid()]
-		var h: Dictionary = space.intersect_ray(q)
-		if h.is_empty():
-			continue
-		var nrm: Vector3 = h.get("normal", Vector3.UP) as Vector3
-		if absf(nrm.y) > 0.55:
-			continue
-		var col_obj: Object = h.get("collider", null)
-		if not (col_obj is StaticBody3D):
-			continue
-		if (col_obj as Node).is_in_group(GROUP_DOOR):
-			continue
-		var hp: Vector3 = h["position"] as Vector3
-		var d: float = Vector2(hp.x - p_orig.x, hp.z - p_orig.z).length()
-		if d < best_wall_dist:
-			best_wall_dist = d
-			wall_hit = h
+	# Escaneo directo de superficie caminable delante del personaje (atrapa losas finas de 0.34m y plataformas elevadas)
+	var probe_dists: Array[float] = [0.54, 0.82, 1.12]
+	var lat_offsets: Array[float] = [0.0, 0.22, -0.22]
+	var best_hit: Dictionary = {}
+	var best_dist: float = 999.0
+	var best_rise: float = 0.0
 
-	if wall_hit.is_empty():
+	for pd: float in probe_dists:
+		for lat: float in lat_offsets:
+			var sample_xz: Vector3 = owner_body.global_position + search_dir * pd + right_dir * lat
+			var ray_from: Vector3 = Vector3(sample_xz.x, base_y + max_rise + 0.32, sample_xz.z)
+			var ray_to: Vector3 = Vector3(sample_xz.x, base_y + min_rise - 0.04, sample_xz.z)
+			var q_down: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_from, ray_to, 1)
+			q_down.exclude = [owner_body.get_rid()]
+			var h: Dictionary = space.intersect_ray(q_down)
+			if h.is_empty():
+				continue
+			var col_obj: Object = h.get("collider", null)
+			if not (col_obj is StaticBody3D):
+				continue
+			if (col_obj as Node).is_in_group(GROUP_DOOR):
+				continue
+			var nrm: Vector3 = h.get("normal", Vector3.UP) as Vector3
+			if nrm.y < 0.65:
+				continue
+			var hp: Vector3 = h["position"] as Vector3
+			var rise_c: float = hp.y - base_y
+			if rise_c < min_rise or rise_c > max_rise:
+				continue
+
+			# Verificar espacio libre (headroom) encima del punto de aterrizaje para no atravesar techos ni muros cerrados
+			var q_head: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+				hp + Vector3(0.0, 0.14, 0.0),
+				hp + Vector3(0.0, 1.68, 0.0),
+				1
+			)
+			q_head.exclude = [owner_body.get_rid()]
+			if not space.intersect_ray(q_head).is_empty():
+				continue
+
+			# Verificar que no haya una pared maciza bloqueando el paso por encima de la superficie entre el jugador y el borde
+			var clear_y: float = maxf(base_y + 1.35, hp.y + 0.45)
+			var q_path: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+				Vector3(owner_body.global_position.x, clear_y, owner_body.global_position.z),
+				Vector3(hp.x, clear_y, hp.z),
+				1
+			)
+			q_path.exclude = [owner_body.get_rid()]
+			if not space.intersect_ray(q_path).is_empty():
+				continue
+
+			var horiz_d: float = Vector2(hp.x - owner_body.global_position.x, hp.z - owner_body.global_position.z).length()
+			if horiz_d < best_dist:
+				best_dist = horiz_d
+				best_hit = h
+				best_rise = rise_c
+		if not best_hit.is_empty():
+			break
+
+	if best_hit.is_empty():
 		return {"climbed": false}
 
-	var hit_col: StaticBody3D = wall_hit["collider"] as StaticBody3D
-	var hit_pos: Vector3 = wall_hit["position"] as Vector3
-	var hit_n: Vector3 = wall_hit.get("normal", -search_dir) as Vector3
-	hit_n.y = 0.0
-	var climb_dir: Vector3 = (-hit_n.normalized()) if hit_n.length_squared() > 0.01 else search_dir
+	var hit_col: StaticBody3D = best_hit["collider"] as StaticBody3D
+	var top_pos: Vector3 = best_hit["position"] as Vector3
+	var rise: float = best_rise
+	var climb_dir: Vector3 = Vector3(top_pos.x - owner_body.global_position.x, 0.0, top_pos.z - owner_body.global_position.z)
+	climb_dir = climb_dir.normalized() if climb_dir.length_squared() > 0.001 else search_dir
 
-	# Buscar superficie superior caminable justo detrás del borde detectado
-	var top_probe_xz: Vector3 = Vector3(hit_pos.x, owner_body.global_position.y, hit_pos.z) + climb_dir * 0.44
-	var q_top: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
-		top_probe_xz + Vector3(0.0, max_rise + 0.35, 0.0),
-		top_probe_xz + Vector3(0.0, 0.22, 0.0),
+	# Si el punto aterrizado está demasiado cerca del filo, empujarlo 0.24m hacia adentro (verificando que siga habiendo superficie)
+	var inward_pos: Vector3 = top_pos + climb_dir * 0.24
+	var q_in: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		inward_pos + Vector3(0.0, 0.45, 0.0),
+		inward_pos - Vector3(0.0, 0.55, 0.0),
 		1
 	)
-	q_top.exclude = [owner_body.get_rid()]
-	var top_hit: Dictionary = space.intersect_ray(q_top)
-	if top_hit.is_empty():
-		return {"climbed": false}
-	var top_n: Vector3 = top_hit.get("normal", Vector3.UP) as Vector3
-	if top_n.y < 0.72:
-		return {"climbed": false}
+	q_in.exclude = [owner_body.get_rid()]
+	var in_hit: Dictionary = space.intersect_ray(q_in)
+	var end_pos: Vector3 = top_pos + Vector3(0.0, 0.02, 0.0)
+	if not in_hit.is_empty() and (in_hit.get("normal", Vector3.UP) as Vector3).y >= 0.65:
+		var ihp: Vector3 = in_hit["position"] as Vector3
+		if absf(ihp.y - top_pos.y) < 0.35:
+			end_pos = ihp + Vector3(0.0, 0.02, 0.0)
 
-	var top_pos: Vector3 = top_hit["position"] as Vector3
-	var rise: float = top_pos.y - owner_body.global_position.y
-	if rise < 0.28 or rise > max_rise:
-		return {"climbed": false}
-
-	# Comprobar altura libre (headroom) encima del borde para no atravesar techos ni muros altos
-	var q_head: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
-		top_pos + Vector3(0.0, 0.18, 0.0),
-		top_pos + Vector3(0.0, 1.78, 0.0),
-		1
-	)
-	q_head.exclude = [owner_body.get_rid()]
-	if not space.intersect_ray(q_head).is_empty():
-		return {"climbed": false}
-
-	# Comprobar también que el espacio frente al pecho no tenga techo bloqueando la subida
-	var q_up_clear: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
-		owner_body.global_position + Vector3(0.0, 1.20, 0.0),
-		owner_body.global_position + Vector3(0.0, rise + 1.45, 0.0),
-		1
-	)
-	q_up_clear.exclude = [owner_body.get_rid()]
-	if not space.intersect_ray(q_up_clear).is_empty():
-		return {"climbed": false}
-
-	var is_high: bool = rise >= 0.96
-	var style: StringName = &"parkour_mantle_high" if is_high else &"parkour_mantle_low"
-	var duration: float = clampf(0.56 + (rise - 0.96) * 0.26, 0.56, 0.92) if is_high else clampf(0.36 + (rise - 0.28) * 0.24, 0.36, 0.54)
-	var stamina_cost: float = 14.0 if is_high else 5.5
+	var style: StringName
+	var duration: float
+	var stamina_cost: float
+	var is_high: bool = false
+	if rise <= 0.62:
+		style = &"parkour_step_up"
+		duration = clampf(0.20 + (rise - 0.14) * 0.28, 0.20, 0.34)
+		stamina_cost = 0.0
+	elif rise <= 1.15:
+		style = &"parkour_mantle_low"
+		duration = clampf(0.38 + (rise - 0.62) * 0.28, 0.38, 0.54)
+		stamina_cost = 5.0
+	else:
+		is_high = true
+		style = &"parkour_mantle_high"
+		duration = clampf(0.58 + (rise - 1.15) * 0.24, 0.58, 0.92)
+		stamina_cost = 12.0
 
 	var start_pos: Vector3 = owner_body.global_position
-	var edge_pos: Vector3 = Vector3(hit_pos.x, top_pos.y, hit_pos.z) - climb_dir * 0.14
-	var apex_pos: Vector3 = edge_pos + Vector3(0.0, 0.18 if is_high else 0.12, 0.0)
-	var end_pos: Vector3 = top_pos + climb_dir * 0.16 + Vector3(0.0, 0.02, 0.0)
+	var mid_xz: Vector3 = start_pos.lerp(end_pos, 0.52)
+	var apex_pos: Vector3 = Vector3(mid_xz.x, end_pos.y + (0.20 if is_high else (0.14 if rise > 0.62 else 0.08)), mid_xz.z)
 
 	is_vaulting = true
 	active_vault_style = style
@@ -1055,8 +1079,14 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 	if anim != null:
 		anim.play_env_interaction(style, duration)
 
-	SoundManager.play_sfx_3d(&"exert_heavy" if is_high else &"exert_light", start_pos + Vector3(0.0, 1.45, 0.0), -0.5 if is_high else -1.5, 0.96 if is_high else 1.04, 150)
-	SoundManager.play_sfx_3d(&"footstep_wet", edge_pos, -1.0, 0.85, 80)
+	if is_high:
+		SoundManager.play_sfx_3d(&"exert_heavy", start_pos + Vector3(0.0, 1.45, 0.0), -0.4, 0.96, 150)
+		SoundManager.play_sfx_3d(&"footstep_wet", top_pos, -0.8, 0.84, 80)
+	elif rise > 0.62:
+		SoundManager.play_sfx_3d(&"exert_light", start_pos + Vector3(0.0, 1.45, 0.0), -1.5, 1.04, 150)
+		SoundManager.play_sfx_3d(&"footstep_wet", top_pos, -1.2, 0.92, 80)
+	else:
+		SoundManager.play_sfx_3d(&"footstep_wet", top_pos, -2.5, 1.02, 70)
 
 	vault_started.emit(hit_col)
 	return {

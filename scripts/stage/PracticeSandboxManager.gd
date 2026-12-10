@@ -603,7 +603,8 @@ func _spawn_item_record(rec: Dictionary, track_undo: bool) -> Node3D:
 		ramp_body.name = "CustomRamp_%d" % _placed_items.size()
 		ramp_body.collision_layer = 1
 		ramp_body.collision_mask = 0
-		ramp_body.position = pos + Vector3(0.0, 1.05, 0.0)
+		# Apoyar el borde inferior de la rampa (5.2m a 22°) al ras exacto del piso para poder subir caminando sin escalón
+		ramp_body.position = pos + Vector3(0.0, 0.84, 0.0)
 		ramp_body.rotation_degrees = Vector3(22.0, yaw_deg, 0.0)
 		var rc: CollisionShape3D = CollisionShape3D.new()
 		var rs: BoxShape3D = BoxShape3D.new()
@@ -655,7 +656,7 @@ func _spawn_item_record(rec: Dictionary, track_undo: bool) -> Node3D:
 		var wep_inst: Node = WEAPON_SCENE.instantiate()
 		if wep_inst is Node3D:
 			var wn: Node3D = wep_inst as Node3D
-			wn.position = pos + Vector3(0.0, 0.06, 0.0)
+			wn.position = pos
 			wn.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
 			if _props_container != null:
 				_props_container.add_child(wn)
@@ -1187,10 +1188,11 @@ func _build_ui() -> void:
 	_top_pill.anchor_top = 0.0
 	_top_pill.anchor_right = 1.0
 	_top_pill.anchor_bottom = 0.0
-	_top_pill.offset_left = -332.0
+	_top_pill.offset_left = -468.0
 	_top_pill.offset_top = 16.0
 	_top_pill.offset_right = -18.0
-	_top_pill.offset_bottom = 46.0
+	_top_pill.offset_bottom = 48.0
+	_top_pill.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_top_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_top_pill.add_theme_stylebox_override("panel", _make_panel_sb(Color(0.04, 0.06, 0.09, 0.78), Color(0.28, 0.86, 0.96, 0.55)))
 	add_child(_top_pill)

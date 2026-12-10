@@ -101,6 +101,27 @@ func _ready() -> void:
 	_build_stage_selector_drawer()
 	_set_drawer_category(false)
 	_select_menu_item(0)
+	_check_lobby_capture_arg()
+
+
+func _check_lobby_capture_arg() -> void:
+	for arg: String in OS.get_cmdline_user_args():
+		if arg.begins_with("--capture-lobby="):
+			var out_path: String = arg.substr("--capture-lobby=".length())
+			# Ocultar botones del menú para capturar solo la escena 3D limpia del callejón + personaje + neón
+			for ch: Node in get_children():
+				if ch is Control:
+					(ch as Control).visible = false
+			get_tree().create_timer(1.6).timeout.connect(func() -> void:
+				var img: Image = get_viewport().get_texture().get_image()
+				if img != null:
+					if out_path.to_lower().ends_with(".png"):
+						img.save_png(out_path)
+					else:
+						img.save_jpg(out_path, 0.94)
+				get_tree().quit(0)
+			)
+			return
 
 
 func _process(delta: float) -> void:
