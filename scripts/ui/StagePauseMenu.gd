@@ -139,6 +139,8 @@ func _on_stage_completed(_stage_id: StringName, next_scene: String) -> void:
 
 
 func _on_player_died(_victim: Node3D) -> void:
+	if _player != null and _player.combat_component != null and _player.combat_component.auto_revive_in_practice:
+		return
 	get_tree().create_timer(1.35, true, false, true).timeout.connect(func() -> void:
 		if not is_instance_valid(self):
 			return

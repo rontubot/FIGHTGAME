@@ -17,6 +17,9 @@ static func clear_pending() -> void:
 
 
 static func ensure_dir() -> Error:
+	var user_dir: DirAccess = DirAccess.open("user://")
+	if user_dir != null:
+		return user_dir.make_dir_recursive("custom_stages")
 	return DirAccess.make_dir_recursive_absolute(CUSTOM_STAGES_DIR)
 
 
@@ -43,7 +46,7 @@ static func list_creations() -> Array[Dictionary]:
 					"subtitle": str(parsed.get("subtitle", "%d objetos  •  %d enemigos" % [obj_count, ene_count])),
 					"description": str(parsed.get("description", "Escenario personalizado creado en el Modo Práctica / Editor.")),
 					"difficulty": str(parsed.get("difficulty", "PRÁCTICA")),
-					"theme": str(parsed.get("theme", "white_grid")),
+					"theme": str(parsed.get("theme", "night_studio")),
 					"object_count": obj_count,
 					"enemy_count": ene_count,
 					"updated_at": int(parsed.get("updated_at", 0)),

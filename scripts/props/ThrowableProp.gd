@@ -19,6 +19,8 @@ signal prop_shattered(prop: ThrowableProp)
 var is_thrown: bool = false
 var is_claimed: bool = false
 var is_held: bool = false
+var is_thrown_weapon: bool = false
+var weapon_moveset_path: String = "res://data/movesets/weapon_lead_pipe.json"
 var thrower: Node3D = null
 var remaining_uses: int = 2
 var _armed_timer: float = 0.0
@@ -26,6 +28,8 @@ var _launch_grace_timer: float = 0.0
 var _rethrow_cooldown: float = 0.0
 var _needs_ground_settle: bool = false
 var _ground_settle_timer: float = 0.0
+var _weapon_reconvert_timer: float = 0.0
+var _weapon_reconverted: bool = false
 var _is_broken: bool = false
 var _visual_mesh: MeshInstance3D = null
 var _visual_root_node: Node3D = null
@@ -53,13 +57,18 @@ func _ready() -> void:
 	if has_meta(&"throw_structure_damage"):
 		throw_structure_damage = float(get_meta(&"throw_structure_damage"))
 
-	# Balancear daño de props del escenario para que sean herramienta táctica (no daño excesivo)
-	throw_damage = clampf(throw_damage * 0.56, 7.0, 13.0)
-	throw_structure_damage = clampf(throw_structure_damage * 0.48, 14.0, 26.0)
-
-	# Todos los objetos pequeños arrojables/pateables se rompen tras impactar a un luchador (1 uso efectivo en combate)
-	max_uses = 1
-	remaining_uses = 1
+	if is_thrown_weapon:
+		# Un arma arrojada (tubo/barra) conserva sus cargas reales y daño de arma pesada
+		max_uses = maxi(1, max_uses)
+		remaining_uses = clampi(remaining_uses if remaining_uses > 0 else max_uses, 1, max_uses)
+		break_on_impact = false
+	else:
+		# Balancear daño de props del escenario para que sean herramienta táctica (no daño excesivo)
+		throw_damage = clampf(throw_damage * 0.56, 7.0, 13.0)
+		throw_structure_damage = clampf(throw_structure_damage * 0.48, 14.0, 26.0)
+		# Todos los objetos pequeños arrojables/pateables se rompen tras impactar a un luchador (1 uso efectivo en combate)
+		max_uses = 1
+		remaining_uses = 1
 
 	for child: Node in get_children():
 		if child is MeshInstance3D:
@@ -87,7 +96,15 @@ func _physics_process(delta: float) -> void:
 					break
 		if is_thrown and (_armed_timer <= 0.0 or (_launch_grace_timer <= 0.0 and linear_velocity.length() < 2.2)):
 			_end_flight(true)
+			if is_thrown_weapon and remaining_uses > 0:
+				_weapon_reconvert_timer = 0.45
 	else:
+		if is_thrown_weapon and not _weapon_reconverted and remaining_uses > 0:
+			_weapon_reconvert_timer -= delta
+			var slow_settled: bool = linear_velocity.length() < 1.15 and _is_resting_on_ground()
+			if _weapon_reconvert_timer <= 0.0 or slow_settled:
+				_convert_back_to_weapon_pickup()
+				return
 		# Si un luchador camina encima del vaso/objeto en el suelo, el objeto rueda suavemente sin afectar al personaje
 		if _foot_kick_cooldown <= 0.0 and not freeze and _fighter_sensor != null:
 			for b: Node3D in _fighter_sensor.get_overlapping_bodies():
@@ -320,6 +337,15 @@ func _build_detailed_prop_model() -> void:
 		_add_prop_cyl(Vector3(0.06, 0.48, 0.04), 0.024, 0.024, 0.022, dark_iron)
 		_add_prop_cyl(Vector3(-0.07, 0.48, -0.03), 0.016, 0.016, 0.022, dark_iron)
 
+	elif is_thrown_weapon or low.contains("pipe") or low.contains("tubo") or low.contains("barra") or low.contains("bate"):
+		# Tubo metálico de acero oscuro con empuñadura encintada, collarín roscado y codo de hierro (idéntico al arma equipada)
+		var pipe_steel: StandardMaterial3D = _make_prop_mat(Color(0.20, 0.22, 0.25, 1.0), 0.36, 0.86, true)
+		var tape_m: StandardMaterial3D = _make_prop_mat(Color(0.06, 0.06, 0.068, 1.0), 0.92, 0.04, false)
+		_add_prop_cyl(Vector3(0.0, 0.0, 0.0), 0.025, 0.025, 0.94, pipe_steel)
+		_add_prop_cyl(Vector3(0.0, -0.30, 0.0), 0.029, 0.029, 0.22, tape_m)
+		_add_prop_cyl(Vector3(0.0, 0.43, 0.0), 0.033, 0.033, 0.065, rust_metal)
+		_add_prop_cyl(Vector3(0.044, 0.46, 0.0), 0.027, 0.027, 0.10, rust_metal, Vector3(0.0, 0.0, 90.0))
+
 	elif low.contains("caja") or low.contains("crate"):
 		# Caja metálica / militar de contrabando con cantoneras de hierro, cierres y costillas
 		var crate_m: StandardMaterial3D = _make_prop_mat(Color(0.13, 0.145, 0.125, 1.0), 0.58, 0.46, true)
@@ -495,19 +521,40 @@ func _on_body_entered(body: Node) -> void:
 		body.call(&"receive_hit", thrower, hit_attack, hit_dir, global_position)
 		if body is Node3D:
 			prop_hit_fighter.emit(self, body as Node3D, throw_damage)
-		# Al impactar contra una persona el objeto pequeño se rompe de inmediato (jamás vuelve a lanzarse/patearse)
-		remaining_uses = 0
-		_end_flight(false)
-		_shatter_prop()
+		if is_thrown_weapon:
+			# Un tubo/arma gasta 1 carga al golpear; solo se rompe si sus cargas llegan a 0, si no rebota y cae recogible
+			SoundManager.play_sfx_3d(&"block_impact", global_position, 2.5, 0.84, 90)
+			remaining_uses = maxi(0, remaining_uses - 1)
+			if remaining_uses <= 0:
+				_end_flight(false)
+				_shatter_prop()
+			else:
+				_end_flight(true)
+				linear_velocity = (-hit_dir * 2.2 + Vector3(0.0, 2.3, 0.0))
+				angular_velocity = Vector3(8.5, 4.0, 9.5)
+				_weapon_reconvert_timer = 0.65
+				_apply_wear_visual()
+		else:
+			# Al impactar contra una persona el objeto pequeño se rompe de inmediato (jamás vuelve a lanzarse/patearse)
+			remaining_uses = 0
+			_end_flight(false)
+			_shatter_prop()
 	elif body.is_in_group(&"env_door"):
 		if body.has_meta(&"door_controller"):
 			var door_v: Variant = body.get_meta(&"door_controller")
 			if door_v is InteractiveDoor:
 				(door_v as InteractiveDoor).slam_with_body(self, linear_velocity.normalized(), 0.9)
-		_finish_impact(true)
+		if is_thrown_weapon:
+			SoundManager.play_sfx_3d(&"block_impact", global_position, 1.5, 0.90, 80)
+			_finish_weapon_surface_impact(true)
+		else:
+			_finish_impact(true)
 	elif _launch_grace_timer <= 0.0 and (body.is_in_group(&"env_wall") or linear_velocity.length() > 5.5):
-		SoundManager.play_sfx_3d(&"wall_slam", global_position, -3.5, 1.15, 90)
-		_finish_impact(true)
+		SoundManager.play_sfx_3d(&"block_impact" if is_thrown_weapon else &"wall_slam", global_position, -1.5 if is_thrown_weapon else -3.5, 0.95 if is_thrown_weapon else 1.15, 90)
+		if is_thrown_weapon:
+			_finish_weapon_surface_impact(body.is_in_group(&"env_wall"))
+		else:
+			_finish_impact(true)
 
 
 func _setup_fighter_hit_sensor() -> void:
@@ -583,6 +630,56 @@ func _finish_impact(consume_use: bool = true) -> void:
 	else:
 		# Mostrar desgaste visual leve al quedar 1 último uso
 		_apply_wear_visual()
+
+
+func _finish_weapon_surface_impact(consume_charge: bool) -> void:
+	_end_flight(true)
+	if consume_charge:
+		remaining_uses = maxi(0, remaining_uses - 1)
+	if remaining_uses <= 0:
+		_shatter_prop()
+	else:
+		_weapon_reconvert_timer = 0.55
+		_apply_wear_visual()
+
+
+## Cuando un tubo/arma arrojado aún conserva cargas y cae al suelo, vuelve a ser un WeaponProp recogible con esas cargas.
+func _convert_back_to_weapon_pickup() -> void:
+	if _weapon_reconverted or _is_broken or remaining_uses <= 0:
+		return
+	_weapon_reconverted = true
+	var parent_n: Node = get_parent()
+	if parent_n == null:
+		queue_free()
+		return
+	var wep_scene: PackedScene = load("res://scenes/props/WeaponPickup.tscn") as PackedScene
+	if wep_scene == null:
+		queue_free()
+		return
+	var inst: Node = wep_scene.instantiate()
+	if inst is WeaponProp:
+		var wp: WeaponProp = inst as WeaponProp
+		wp.weapon_name = display_name
+		wp.weapon_moveset_path = weapon_moveset_path
+		wp.durability = remaining_uses
+		wp.set_meta(&"weapon_moveset_path", weapon_moveset_path)
+		wp.set_meta(&"weapon_durability", remaining_uses)
+		parent_n.add_child(wp)
+		var drop_pos: Vector3 = global_position
+		var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+		if space != null:
+			var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+				global_position + Vector3(0.0, 0.45, 0.0),
+				global_position - Vector3(0.0, 2.5, 0.0),
+				1
+			)
+			q.exclude = [get_rid()]
+			var gh: Dictionary = space.intersect_ray(q)
+			if not gh.is_empty():
+				drop_pos = (gh["position"] as Vector3) + Vector3(0.0, 0.06, 0.0)
+		wp.global_position = drop_pos
+		wp.rotation = Vector3(0.0, rotation.y, 0.0)
+	queue_free()
 
 
 func _is_resting_on_ground() -> bool:

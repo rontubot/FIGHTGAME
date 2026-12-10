@@ -71,6 +71,7 @@ var _combat_dash_lead_step_done: bool = false
 var _combat_dash_trail_step_done: bool = false
 var input_blocked_by_ui: bool = false
 var suppress_combat_actions: bool = false
+var _platform_push_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -119,6 +120,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if combat_component == null or not combat_component.is_alive():
 		return
 	if suppress_combat_actions:
+		# Incluso en Modo Constructor [B], permitir subir plataformas con [Shift]
+		if event.is_action_pressed(&"sprint") and not event.is_echo():
+			_try_start_shift_parkour()
 		return
 
 	var aim_dir: Vector3 = _get_mouse_look_forward()
@@ -165,9 +169,23 @@ func _unhandled_input(event: InputEvent) -> void:
 				var action: StringName = env_component.try_contextual_interact(visible_target, _get_camera_relative_input(), cam_orig, cam_fwd)
 				if action != &"":
 					environment_action_performed.emit(action)
-				elif CombatDirector.get_active_enemy_count() > 0:
-					# Penaliza spamear [E] al vacío en combate cuando no apuntas a ningún objeto
-					combat_component.trigger_counter_whiff()
+				else:
+					# Agarrar a un rival cercano con [E] y llevarlo para estamparlo contra pared, mesa, caja o barandal!
+					var grab_target: Node3D = combat_component.find_soft_lock_target(aim_dir, 2.30)
+					var slammed_env: bool = false
+					if grab_target != null and is_instance_valid(grab_target):
+						var pref_dir: Vector3 = _get_camera_relative_input()
+						if pref_dir.length_squared() < 0.01:
+							pref_dir = aim_dir
+						var surf: Dictionary = env_component.find_environmental_slam_surface(grab_target.global_position, pref_dir, 3.6)
+						if bool(surf.get("found", false)):
+							slammed_env = combat_component.try_environmental_grapple_slam(grab_target, surf, false)
+					if slammed_env:
+						_exit_stealth()
+						environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_WALL)
+					elif CombatDirector.get_active_enemy_count() > 0:
+						# Penaliza spamear [E] al vacío en combate cuando no apuntas a ningún objeto ni rival estampable
+						combat_component.trigger_counter_whiff()
 	elif event.is_action_pressed(&"dodge"):
 		# Toque rápido de [ESPACIO]: esquive situacional de boxeo (Slip / Duck / Pull-Back).
 		# Mantener [ESPACIO] > 0.22s entra suavemente en Guardia Plantada.
@@ -437,6 +455,18 @@ func _physics_process(delta: float) -> void:
 
 					move_and_slide()
 					_handle_dynamic_object_collisions(desired_vel, false)
+					# Auto-trepado para plataformas bajas/medias (0.28..0.95m) al presionar contra el borde; las altas exigen [Shift]
+					if move_dir.length_squared() > 0.25 and is_on_wall() and env_component != null and not env_component.is_vaulting and combat_component.has_stamina(5.5):
+						_platform_push_timer += delta
+						if _platform_push_timer >= 0.14:
+							var auto_cl: Dictionary = env_component.try_platform_mantle(move_dir, false)
+							if bool(auto_cl.get("climbed", false)):
+								_platform_push_timer = 0.0
+								_exit_stealth()
+								is_sprinting = false
+								combat_component.drain_stamina(float(auto_cl.get("stamina_cost", 5.5)))
+					else:
+						_platform_push_timer = 0.0
 					update_locomotion_animation(velocity)
 			elif combat_component.can_stagger_move() and not combat_component.has_active_knockback_or_rebound():
 				is_sprinting = false
@@ -527,6 +557,15 @@ func _try_start_shift_parkour() -> bool:
 		is_sprinting = false
 		combat_component.drain_stamina(5.5)
 		_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.35, _injury_intensity)
+		environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
+		return true
+	# Si no hubo salto sobre obstáculo bajo, detectar plataforma o borde alto para trepar (hasta 2.35m con [Shift])
+	var cl: Dictionary = env_component.try_platform_mantle(probe_dir, true)
+	if bool(cl.get("climbed", false)):
+		_exit_stealth()
+		is_sprinting = false
+		combat_component.drain_stamina(float(cl.get("stamina_cost", 12.0)))
+		_combat_dash_cooldown_timer = 0.38
 		environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
 		return true
 	if bool(pk.get("blocked", false)) and (dodge_component == null or not dodge_component.has_active_incoming_threat()):

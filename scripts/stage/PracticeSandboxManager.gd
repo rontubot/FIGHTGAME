@@ -19,24 +19,37 @@ const THROWABLE_SCENE: PackedScene = preload("res://scenes/props/ThrowableProp.t
 const WEAPON_SCENE: PackedScene = preload("res://scenes/props/WeaponPickup.tscn")
 
 const PIECE_CATALOG: Array[Dictionary] = [
-	{"id": "wall_4m", "label": "Pared (4m)", "cat": "arch", "size": Vector3(4.0, 3.4, 0.32), "color": Color(0.84, 0.86, 0.89, 1.0)},
-	{"id": "wall_tall", "label": "Pared Alta (6m)", "cat": "arch", "size": Vector3(6.0, 4.4, 0.36), "color": Color(0.78, 0.81, 0.85, 1.0)},
-	{"id": "pillar", "label": "Pilar", "cat": "arch", "size": Vector3(0.75, 3.6, 0.75), "color": Color(0.72, 0.75, 0.80, 1.0)},
-	{"id": "door", "label": "Puerta Interactiva", "cat": "door", "size": Vector3(1.18, 2.34, 0.18), "color": Color(0.32, 0.22, 0.16, 1.0)},
-	{"id": "platform", "label": "Plataforma / Piso", "cat": "floor", "size": Vector3(4.5, 0.34, 4.5), "color": Color(0.88, 0.90, 0.92, 1.0)},
-	{"id": "ramp", "label": "Rampa Caminable", "cat": "ramp", "size": Vector3(2.8, 0.28, 5.2), "color": Color(0.82, 0.85, 0.88, 1.0)},
-	{"id": "ledge", "label": "Baranda / Borde", "cat": "ledge", "size": Vector3(3.6, 1.05, 0.28), "color": Color(0.92, 0.70, 0.18, 1.0)},
-	{"id": "crate", "label": "Caja Parkour", "cat": "obs", "size": Vector3(1.25, 0.90, 1.25), "color": Color(0.56, 0.40, 0.26, 1.0)},
-	{"id": "table", "label": "Mesa Industrial", "cat": "obs", "size": Vector3(2.1, 0.88, 1.0), "color": Color(0.46, 0.34, 0.24, 1.0)},
-	{"id": "bottle", "label": "Botella (Arrojadiza)", "cat": "prop", "size": Vector3(0.24, 0.42, 0.24), "color": Color(0.18, 0.62, 0.36, 1.0)},
-	{"id": "extinguisher", "label": "Extintor (Arrojadizo)", "cat": "prop", "size": Vector3(0.30, 0.50, 0.30), "color": Color(0.76, 0.18, 0.16, 1.0)},
-	{"id": "toolbox", "label": "Caja Herramientas", "cat": "prop", "size": Vector3(0.48, 0.32, 0.26), "color": Color(0.68, 0.22, 0.18, 1.0)},
-	{"id": "pipe", "label": "Tubo Metálico (Arma)", "cat": "weapon", "size": Vector3(0.22, 0.82, 0.22), "color": Color(0.42, 0.46, 0.52, 1.0)},
-	{"id": "enemy_brawler", "label": "Spawn: Brawler", "cat": "enemy", "size": Vector3(0.70, 1.80, 0.70), "color": Color(0.95, 0.36, 0.28, 1.0)},
-	{"id": "enemy_rusher", "label": "Spawn: Rusher", "cat": "enemy", "size": Vector3(0.66, 1.74, 0.66), "color": Color(1.0, 0.56, 0.22, 1.0)},
-	{"id": "enemy_heavy", "label": "Spawn: Heavy", "cat": "enemy", "size": Vector3(0.88, 1.98, 0.88), "color": Color(0.82, 0.20, 0.26, 1.0)},
-	{"id": "enemy_boss", "label": "Spawn: El Carnicero", "cat": "enemy", "size": Vector3(0.92, 2.04, 0.92), "color": Color(0.96, 0.16, 0.36, 1.0)},
-	{"id": "enemy_mafia_boss", "label": "Spawn: Don Moretti", "cat": "enemy", "size": Vector3(0.90, 2.00, 0.90), "color": Color(0.96, 0.76, 0.22, 1.0)},
+	{"id": "wall_4m", "label": "Pared (4m)", "cat": "arch", "size": Vector3(4.0, 3.4, 0.32), "color": Color(0.84, 0.86, 0.89, 1.0), "default_tex": "brick"},
+	{"id": "wall_tall", "label": "Pared Alta (6m)", "cat": "arch", "size": Vector3(6.0, 4.4, 0.36), "color": Color(0.78, 0.81, 0.85, 1.0), "default_tex": "concrete"},
+	{"id": "pillar", "label": "Pilar", "cat": "arch", "size": Vector3(0.75, 3.6, 0.75), "color": Color(0.72, 0.75, 0.80, 1.0), "default_tex": "concrete"},
+	{"id": "door", "label": "Puerta Interactiva", "cat": "door", "size": Vector3(1.18, 2.34, 0.18), "color": Color(0.32, 0.22, 0.16, 1.0), "default_tex": "wood_dark"},
+	{"id": "platform", "label": "Plataforma / Piso", "cat": "floor", "size": Vector3(4.5, 0.34, 4.5), "color": Color(0.88, 0.90, 0.92, 1.0), "default_tex": "concrete"},
+	{"id": "ramp", "label": "Rampa Caminable", "cat": "ramp", "size": Vector3(2.8, 0.28, 5.2), "color": Color(0.82, 0.85, 0.88, 1.0), "default_tex": "asphalt"},
+	{"id": "ledge", "label": "Barandal Metálico", "cat": "ledge", "size": Vector3(3.6, 1.05, 0.22), "color": Color(0.24, 0.27, 0.31, 1.0), "default_tex": "metal"},
+	{"id": "crate", "label": "Caja Parkour", "cat": "obs", "size": Vector3(1.25, 0.90, 1.25), "color": Color(0.56, 0.40, 0.26, 1.0), "default_tex": "wood_floor"},
+	{"id": "table", "label": "Mesa Industrial", "cat": "obs", "size": Vector3(2.1, 0.88, 1.0), "color": Color(0.46, 0.34, 0.24, 1.0), "default_tex": "wood_dark"},
+	{"id": "bottle", "label": "Botella (Arrojadiza)", "cat": "prop", "size": Vector3(0.24, 0.42, 0.24), "color": Color(0.18, 0.62, 0.36, 1.0), "default_tex": ""},
+	{"id": "extinguisher", "label": "Extintor (Arrojadizo)", "cat": "prop", "size": Vector3(0.30, 0.50, 0.30), "color": Color(0.76, 0.18, 0.16, 1.0), "default_tex": ""},
+	{"id": "toolbox", "label": "Caja Herramientas", "cat": "prop", "size": Vector3(0.48, 0.32, 0.26), "color": Color(0.68, 0.22, 0.18, 1.0), "default_tex": ""},
+	{"id": "pipe", "label": "Tubo Metálico (Arma)", "cat": "weapon", "size": Vector3(0.22, 0.82, 0.22), "color": Color(0.42, 0.46, 0.52, 1.0), "default_tex": ""},
+	{"id": "enemy_brawler", "label": "Spawn: Brawler", "cat": "enemy", "size": Vector3(0.70, 1.80, 0.70), "color": Color(0.95, 0.36, 0.28, 1.0), "default_tex": ""},
+	{"id": "enemy_rusher", "label": "Spawn: Rusher", "cat": "enemy", "size": Vector3(0.66, 1.74, 0.66), "color": Color(1.0, 0.56, 0.22, 1.0), "default_tex": ""},
+	{"id": "enemy_heavy", "label": "Spawn: Heavy", "cat": "enemy", "size": Vector3(0.88, 1.98, 0.88), "color": Color(0.82, 0.20, 0.26, 1.0), "default_tex": ""},
+	{"id": "enemy_boss", "label": "Spawn: El Carnicero", "cat": "enemy", "size": Vector3(0.92, 2.04, 0.92), "color": Color(0.96, 0.16, 0.36, 1.0), "default_tex": ""},
+	{"id": "enemy_mafia_boss", "label": "Spawn: Don Moretti", "cat": "enemy", "size": Vector3(0.90, 2.00, 0.90), "color": Color(0.96, 0.76, 0.22, 1.0), "default_tex": ""},
+]
+
+const TEXTURE_CATALOG: Array[Dictionary] = [
+	{"id": "concrete", "label": "Concreto", "prefix": "dock_concrete", "tint": Color(0.76, 0.78, 0.82, 1.0), "rough": 0.78, "met": 0.06, "uv": 0.42},
+	{"id": "brick", "label": "Ladrillo", "prefix": "brick", "tint": Color(0.86, 0.80, 0.76, 1.0), "rough": 0.84, "met": 0.04, "uv": 0.46},
+	{"id": "plaster", "label": "Yeso Urbano", "prefix": "tenement_plaster", "tint": Color(0.84, 0.82, 0.78, 1.0), "rough": 0.86, "met": 0.02, "uv": 0.44},
+	{"id": "asphalt", "label": "Asfalto", "prefix": "asphalt", "tint": Color(0.64, 0.66, 0.70, 1.0), "rough": 0.88, "met": 0.04, "uv": 0.38},
+	{"id": "metal", "label": "Metal Acero", "prefix": "shutter", "tint": Color(0.58, 0.62, 0.68, 1.0), "rough": 0.44, "met": 0.78, "uv": 0.56},
+	{"id": "industrial", "label": "Acero Pintado", "prefix": "dumpster", "tint": Color(0.68, 0.74, 0.72, 1.0), "rough": 0.56, "met": 0.58, "uv": 0.50},
+	{"id": "wood_floor", "label": "Madera Clara", "prefix": "hallway_wood", "tint": Color(0.86, 0.78, 0.68, 1.0), "rough": 0.72, "met": 0.04, "uv": 0.52},
+	{"id": "wood_dark", "label": "Madera Oscura", "prefix": "wainscot_wood", "tint": Color(0.76, 0.68, 0.60, 1.0), "rough": 0.68, "met": 0.06, "uv": 0.52},
+	{"id": "cardboard", "label": "Cartón / Caja", "prefix": "cardboard", "tint": Color(0.88, 0.82, 0.72, 1.0), "rough": 0.88, "met": 0.02, "uv": 0.68},
+	{"id": "window", "label": "Ventana", "prefix": "window", "tint": Color(0.84, 0.90, 0.96, 1.0), "rough": 0.24, "met": 0.32, "uv": 0.48},
 ]
 
 var _player: PlayerController = null
@@ -54,14 +67,19 @@ var _placed_enemies: Array[Dictionary] = [] # {id, pos:[x,y,z], yaw:float, node:
 var _undo_stack: Array[Dictionary] = []
 
 var _current_file_path: String = ""
-var _current_theme: String = "white_grid"
+var _current_theme: String = "night_studio"
 var _current_difficulty: String = "PRÁCTICA"
 var _enemies_passive_dummy: bool = false
 
 var _is_drawer_open: bool = false
 var _is_build_mode: bool = false
+var _is_paint_mode: bool = false
 var _active_tab: int = 0 # 0=PRÁCTICA, 1=EDITOR, 2=GUARDAR
 var _selected_piece_id: String = "wall_4m"
+var _selected_texture_id: String = "" # "" = textura predeterminada de cada pieza
+var _pbr_mat_cache: Dictionary = {} # tex_id -> StandardMaterial3D
+var _tex_buttons: Dictionary = {} # tex_id -> Button
+var _paint_mode_btn: Button = null
 var _build_yaw_deg: float = 0.0
 var _build_elevation: float = 0.0
 var _grid_snap: float = 0.5
@@ -97,7 +115,13 @@ func _ready() -> void:
 	_resolve_scene_refs()
 	_build_ghost_preview()
 	_build_ui()
-	_apply_theme("white_grid")
+	_apply_theme("night_studio")
+
+	# En Modo Práctica / Editor el jugador revive instantáneamente sin perder ninguna construcción
+	if _player != null and _player.combat_component != null:
+		_player.combat_component.auto_revive_in_practice = true
+		if not _player.combat_component.practice_revive_requested.is_connected(_on_practice_player_revive):
+			_player.combat_component.practice_revive_requested.connect(_on_practice_player_revive)
 
 	if CombatDirector != null:
 		CombatDirector.reset_encounter()
@@ -130,8 +154,8 @@ func _process(delta: float) -> void:
 		if absf(_floor_body.global_position.x - snap_x) > 0.1 or absf(_floor_body.global_position.z - snap_z) > 0.1:
 			_floor_body.global_position = Vector3(snap_x, -0.5, snap_z)
 
-	# 2. Actualizar vista fantasma 3D si estamos en Modo Constructor
-	if _is_build_mode and not _is_drawer_open:
+	# 2. Actualizar vista fantasma 3D si estamos en Modo Constructor (ocultar si estamos en Modo Pintar Textura)
+	if _is_build_mode and not _is_paint_mode and not _is_drawer_open:
 		_update_ghost_preview()
 	elif _ghost_root != null:
 		_ghost_root.visible = false
@@ -172,6 +196,14 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				_set_build_mode(not _is_build_mode)
 				return
+			if not _is_drawer_open and ke.keycode == KEY_T:
+				get_viewport().set_input_as_handled()
+				if not _is_build_mode:
+					_set_build_mode(true)
+					_set_paint_mode(true)
+				else:
+					_set_paint_mode(not _is_paint_mode)
+				return
 			if _is_build_mode and not _is_drawer_open:
 				if ke.keycode == KEY_R:
 					_build_yaw_deg = fposmod(_build_yaw_deg + 45.0, 360.0)
@@ -206,7 +238,10 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			if mb.button_index == MOUSE_BUTTON_LEFT:
-				_place_selected_piece_at_ghost()
+				if _is_paint_mode:
+					_paint_aimed_item()
+				else:
+					_place_selected_piece_at_ghost()
 				get_viewport().set_input_as_handled()
 				return
 			elif mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -340,15 +375,163 @@ func _place_selected_piece_at_ghost() -> void:
 		_spawn_enemy_record(rec, true)
 		_show_toast("Enemigo colocado: %s" % str(def["label"]), Color(1.0, 0.54, 0.36, 1.0), 1.5)
 	else:
+		var use_tex: String = _selected_texture_id if not _selected_texture_id.is_empty() else str(def.get("default_tex", ""))
 		var rec_item: Dictionary = {
 			"id": _selected_piece_id,
 			"pos": [_ghost_world_pos.x, _ghost_world_pos.y, _ghost_world_pos.z],
 			"yaw": _build_yaw_deg,
+			"tex": use_tex,
 		}
 		_spawn_item_record(rec_item, true)
 		_show_toast("Colocado: %s" % str(def["label"]), Color(0.28, 0.94, 0.68, 1.0), 1.4)
 	SoundManager.play_sfx(&"whoosh_light", -5.0, 1.25, 45)
 	_refresh_summary()
+
+
+func _get_texture_def(tex_id: String) -> Dictionary:
+	for td: Dictionary in TEXTURE_CATALOG:
+		if str(td["id"]) == tex_id:
+			return td
+	return {}
+
+
+func _get_or_build_pbr_material(tex_id: String, fallback_color: Color = Color(0.75, 0.78, 0.82, 1.0)) -> StandardMaterial3D:
+	if tex_id.is_empty():
+		var flat_m: StandardMaterial3D = StandardMaterial3D.new()
+		flat_m.albedo_color = fallback_color
+		flat_m.roughness = 0.65
+		return flat_m
+	if _pbr_mat_cache.has(tex_id):
+		return _pbr_mat_cache[tex_id] as StandardMaterial3D
+
+	var td: Dictionary = _get_texture_def(tex_id)
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	if td.is_empty():
+		m.albedo_color = fallback_color
+		m.roughness = 0.65
+		return m
+
+	var prefix: String = str(td["prefix"])
+	m.albedo_color = td["tint"] as Color
+	m.roughness = float(td["rough"])
+	m.metallic = float(td["met"])
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	var uv_s: float = float(td["uv"])
+	m.uv1_scale = Vector3(uv_s, uv_s, uv_s)
+
+	var alb_path: String = "res://assets/textures/pbr/%s_albedo.jpg" % prefix
+	var nrm_path: String = "res://assets/textures/pbr/%s_normal.png" % prefix
+	var orm_path: String = "res://assets/textures/pbr/%s_orm.png" % prefix
+	if ResourceLoader.exists(alb_path):
+		m.albedo_texture = load(alb_path) as Texture2D
+	if ResourceLoader.exists(nrm_path):
+		m.normal_enabled = true
+		m.normal_texture = load(nrm_path) as Texture2D
+		m.normal_scale = 1.05
+	if ResourceLoader.exists(orm_path):
+		var orm_t: Texture2D = load(orm_path) as Texture2D
+		m.ao_enabled = true
+		m.ao_texture = orm_t
+		m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.roughness_texture = orm_t
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+
+	_pbr_mat_cache[tex_id] = m
+	return m
+
+
+func _apply_texture_to_node_meshes(root_node: Node, mat: Material) -> void:
+	if root_node is MeshInstance3D:
+		(root_node as MeshInstance3D).material_override = mat
+	for ch: Node in root_node.get_children():
+		_apply_texture_to_node_meshes(ch, mat)
+
+
+func _build_railing_visuals(parent_body: StaticBody3D, sz: Vector3, mat: Material) -> void:
+	var vis_root: Node3D = Node3D.new()
+	vis_root.name = "RailingVisuals"
+	parent_body.add_child(vis_root)
+
+	var half_h: float = sz.y * 0.5
+	var len_x: float = sz.x
+	# Pasamanos superior grueso de acero
+	var top_rail: MeshInstance3D = MeshInstance3D.new()
+	var top_bm: BoxMesh = BoxMesh.new()
+	top_bm.size = Vector3(len_x, 0.085, 0.11)
+	top_rail.mesh = top_bm
+	top_rail.material_override = mat
+	top_rail.position = Vector3(0.0, half_h - 0.045, 0.0)
+	vis_root.add_child(top_rail)
+
+	# Barra intermedia horizontal
+	var mid_rail: MeshInstance3D = MeshInstance3D.new()
+	var mid_bm: BoxMesh = BoxMesh.new()
+	mid_bm.size = Vector3(len_x - 0.08, 0.055, 0.065)
+	mid_rail.mesh = mid_bm
+	mid_rail.material_override = mat
+	mid_rail.position = Vector3(0.0, 0.04, 0.0)
+	vis_root.add_child(mid_rail)
+
+	# Zócalo inferior metálico de anclaje al piso
+	var kick: MeshInstance3D = MeshInstance3D.new()
+	var kick_bm: BoxMesh = BoxMesh.new()
+	kick_bm.size = Vector3(len_x, 0.12, 0.12)
+	kick.mesh = kick_bm
+	kick.material_override = mat
+	kick.position = Vector3(0.0, -half_h + 0.06, 0.0)
+	vis_root.add_child(kick)
+
+	# 4 postes verticales metálicos con placas base
+	var post_count: int = 4
+	for i: int in range(post_count):
+		var frac: float = float(i) / float(post_count - 1) - 0.5
+		var px: float = frac * (len_x - 0.18)
+		var post: MeshInstance3D = MeshInstance3D.new()
+		var pbm: BoxMesh = BoxMesh.new()
+		pbm.size = Vector3(0.075, sz.y - 0.08, 0.085)
+		post.mesh = pbm
+		post.material_override = mat
+		post.position = Vector3(px, 0.0, 0.0)
+		vis_root.add_child(post)
+
+
+func _paint_aimed_item() -> void:
+	if _player == null or _player.camera_3d == null:
+		return
+	var paint_tex: String = _selected_texture_id if not _selected_texture_id.is_empty() else "concrete"
+	var td: Dictionary = _get_texture_def(paint_tex)
+	if td.is_empty():
+		return
+	var cam: Camera3D = _player.camera_3d
+	var orig: Vector3 = cam.global_position
+	var fwd: Vector3 = -cam.global_transform.basis.z.normalized()
+	var space: PhysicsDirectSpaceState3D = _player.get_world_3d().direct_space_state
+	if space == null:
+		return
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(orig, orig + fwd * 22.0, 1)
+	q.exclude = [_player.get_rid()]
+	var hit: Dictionary = space.intersect_ray(q)
+	if hit.is_empty():
+		return
+	var col_obj: Object = hit.get("collider", null)
+	if not (col_obj is Node):
+		return
+	var cur: Node = col_obj as Node
+	while cur != null and not cur.has_meta(&"sandbox_editable"):
+		cur = cur.get_parent()
+	if cur == null:
+		return
+
+	var mat: StandardMaterial3D = _get_or_build_pbr_material(paint_tex)
+	_apply_texture_to_node_meshes(cur, mat)
+	for entry: Dictionary in _placed_items:
+		var ev: Variant = entry.get("node", null)
+		if is_instance_valid(ev) and ev == cur:
+			entry["tex"] = paint_tex
+			break
+	SoundManager.play_sfx(&"whoosh_light", -4.0, 1.38, 45)
+	_show_toast("Pintado con textura: %s" % str(td["label"]).to_upper(), Color(0.95, 0.80, 0.34, 1.0), 1.4)
 
 
 func _spawn_item_record(rec: Dictionary, track_undo: bool) -> Node3D:
@@ -360,6 +543,7 @@ func _spawn_item_record(rec: Dictionary, track_undo: bool) -> Node3D:
 	var sz: Vector3 = def["size"] as Vector3
 	var col: Color = def["color"] as Color
 	var cat: String = str(def["cat"])
+	var tex_id: String = str(rec.get("tex", str(def.get("default_tex", ""))))
 	var created: Node3D = null
 
 	if cat == "arch" or cat == "floor" or cat == "ledge" or cat == "obs":
@@ -391,16 +575,16 @@ func _spawn_item_record(rec: Dictionary, track_undo: bool) -> Node3D:
 		cshape.shape = bshape
 		body.add_child(cshape)
 
-		var mi: MeshInstance3D = MeshInstance3D.new()
-		var bm: BoxMesh = BoxMesh.new()
-		bm.size = sz
-		var mat: StandardMaterial3D = StandardMaterial3D.new()
-		mat.albedo_color = col
-		mat.roughness = 0.65 if cat != "ledge" else 0.45
-		mat.metallic = 0.12 if cat == "ledge" else 0.04
-		bm.material = mat
-		mi.mesh = bm
-		body.add_child(mi)
+		var piece_mat: StandardMaterial3D = _get_or_build_pbr_material(tex_id if not tex_id.is_empty() else str(def.get("default_tex", "concrete")), col)
+		if cat == "ledge":
+			_build_railing_visuals(body, sz, piece_mat)
+		else:
+			var mi: MeshInstance3D = MeshInstance3D.new()
+			var bm: BoxMesh = BoxMesh.new()
+			bm.size = sz
+			mi.mesh = bm
+			mi.material_override = piece_mat
+			body.add_child(mi)
 
 		if _arch_container != null:
 			_arch_container.add_child(body)
@@ -409,6 +593,9 @@ func _spawn_item_record(rec: Dictionary, track_undo: bool) -> Node3D:
 			ctrl.name = "InteractiveObstacleCtrl"
 			body.add_child(ctrl)
 			ctrl.initialize_on_body(body)
+			# Si el usuario eligió una textura personalizada distinta de la base, aplicarla sobre el mueble
+			if not tex_id.is_empty() and tex_id != str(def.get("default_tex", "")):
+				_apply_texture_to_node_meshes(body, piece_mat)
 		created = body
 
 	elif cat == "ramp":
@@ -426,11 +613,8 @@ func _spawn_item_record(rec: Dictionary, track_undo: bool) -> Node3D:
 		var rmi: MeshInstance3D = MeshInstance3D.new()
 		var rbm: BoxMesh = BoxMesh.new()
 		rbm.size = sz
-		var rmat: StandardMaterial3D = StandardMaterial3D.new()
-		rmat.albedo_color = col
-		rmat.roughness = 0.68
-		rbm.material = rmat
 		rmi.mesh = rbm
+		rmi.material_override = _get_or_build_pbr_material(tex_id if not tex_id.is_empty() else "asphalt", col)
 		ramp_body.add_child(rmi)
 		if _arch_container != null:
 			_arch_container.add_child(ramp_body)
@@ -483,6 +667,7 @@ func _spawn_item_record(rec: Dictionary, track_undo: bool) -> Node3D:
 			"id": pid,
 			"pos": [pos.x, pos.y, pos.z],
 			"yaw": yaw_deg,
+			"tex": tex_id,
 			"node": created,
 		}
 		_placed_items.append(stored)
@@ -576,14 +761,16 @@ func _delete_aimed_item() -> void:
 		return
 
 	for i: int in range(_placed_items.size() - 1, -1, -1):
-		if _placed_items[i].get("node") == cur:
+		var iv: Variant = _placed_items[i].get("node", null)
+		if is_instance_valid(iv) and iv == cur:
 			_placed_items.remove_at(i)
 			cur.queue_free()
 			_show_toast("Objeto eliminado", Color(1.0, 0.52, 0.36, 1.0), 1.2)
 			_refresh_summary()
 			return
 	for j: int in range(_placed_enemies.size() - 1, -1, -1):
-		if _placed_enemies[j].get("node") == cur:
+		var jv: Variant = _placed_enemies[j].get("node", null)
+		if is_instance_valid(jv) and jv == cur:
 			_placed_enemies.remove_at(j)
 			cur.queue_free()
 			_show_toast("Enemigo eliminado", Color(1.0, 0.52, 0.36, 1.0), 1.2)
@@ -596,13 +783,13 @@ func _undo_last_placed() -> void:
 		var action: Dictionary = _undo_stack.pop_back() as Dictionary
 		var kind: String = str(action.get("kind", ""))
 		var entry: Dictionary = action.get("entry", {}) as Dictionary
-		var n: Node = entry.get("node", null) as Node
+		var nv: Variant = entry.get("node", null)
 		if kind == "item":
 			_placed_items.erase(entry)
 		elif kind == "enemy":
 			_placed_enemies.erase(entry)
-		if n != null and is_instance_valid(n):
-			n.queue_free()
+		if is_instance_valid(nv) and nv is Node:
+			(nv as Node).queue_free()
 			_show_toast("Deshecho", Color(0.86, 0.90, 0.96, 1.0), 1.1)
 			_refresh_summary()
 			return
@@ -632,8 +819,11 @@ func _quick_spawn_in_front(piece_id: String) -> void:
 func _toggle_enemies_dummy_mode() -> void:
 	_enemies_passive_dummy = not _enemies_passive_dummy
 	for rec: Dictionary in _placed_enemies:
-		var e: EnemyAIController = rec.get("node", null) as EnemyAIController
-		if e != null and is_instance_valid(e) and e.combat_component != null and e.combat_component.is_alive():
+		var ev: Variant = rec.get("node", null)
+		if not is_instance_valid(ev) or not (ev is EnemyAIController):
+			continue
+		var e: EnemyAIController = ev as EnemyAIController
+		if e.combat_component != null and e.combat_component.is_alive():
 			e.is_practice_dummy = _enemies_passive_dummy
 			if _enemies_passive_dummy:
 				e.is_combat_active = false
@@ -648,14 +838,30 @@ func _toggle_enemies_dummy_mode() -> void:
 func _heal_player_full() -> void:
 	if _player == null or _player.combat_component == null:
 		return
-	var cc: CombatComponent = _player.combat_component
-	cc.current_hp = cc.max_hp
-	cc.current_stamina = cc.max_stamina
-	cc.current_structure = cc.max_structure
-	cc.hp_changed.emit(cc.current_hp, cc.max_hp)
-	cc.stamina_changed.emit(cc.current_stamina, cc.max_stamina)
-	cc.structure_changed.emit(cc.current_structure, cc.max_structure)
-	_show_toast("Salud, Estamina y Equilibrio restaurados al 100%", Color(0.28, 0.96, 0.56, 1.0), 1.8)
+	_player.combat_component.revive_in_place(0.8)
+	_show_toast("Salud, Estamina, Equilibrio y Lesiones restaurados al 100%", Color(0.28, 0.96, 0.56, 1.0), 1.8)
+
+
+func _on_practice_player_revive(_victim: Node3D) -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	if _player.global_position.y < -1.5:
+		_player.global_position = Vector3(_player.global_position.x, 0.15, _player.global_position.z)
+	_player.velocity = Vector3.ZERO
+	# Empujar suavemente a enemigos pegados al revivir para no quedar atrapado en esquina
+	for rec: Dictionary in _placed_enemies:
+		var ev: Variant = rec.get("node", null)
+		if not is_instance_valid(ev) or not (ev is EnemyAIController):
+			continue
+		var en: EnemyAIController = ev as EnemyAIController
+		if en.combat_component != null and en.combat_component.is_alive():
+			var away: Vector3 = en.global_position - _player.global_position
+			away.y = 0.0
+			var d: float = away.length()
+			if d > 0.01 and d < 2.2:
+				en.global_position += (away / d) * (2.2 - d)
+	SoundManager.play_sfx(&"whoosh_light", 0.5, 1.32, 70)
+	_show_toast("⚡ REVIVIDO AL INSTANTE — Tu construcción sigue intacta", Color(0.32, 0.96, 0.78, 1.0), 2.8)
 
 
 func _trigger_test_inspiration() -> void:
@@ -669,9 +875,9 @@ func _trigger_test_inspiration() -> void:
 
 func _clear_all_enemies() -> void:
 	for rec: Dictionary in _placed_enemies:
-		var n: Node = rec.get("node", null) as Node
-		if n != null and is_instance_valid(n):
-			n.queue_free()
+		var nv: Variant = rec.get("node", null)
+		if is_instance_valid(nv) and nv is Node:
+			(nv as Node).queue_free()
 	_placed_enemies.clear()
 	if CombatDirector != null:
 		CombatDirector.reset_encounter()
@@ -684,9 +890,9 @@ func _clear_all_enemies() -> void:
 func _clear_entire_stage() -> void:
 	_clear_all_enemies()
 	for rec: Dictionary in _placed_items:
-		var n: Node = rec.get("node", null) as Node
-		if n != null and is_instance_valid(n):
-			n.queue_free()
+		var nv: Variant = rec.get("node", null)
+		if is_instance_valid(nv) and nv is Node:
+			(nv as Node).queue_free()
 	_placed_items.clear()
 	_undo_stack.clear()
 	_refresh_summary()
@@ -756,21 +962,31 @@ func _save_current_creation(as_new_copy: bool) -> void:
 
 	var ser_items: Array[Dictionary] = []
 	for it: Dictionary in _placed_items:
-		var n: Node3D = it.get("node", null) as Node3D
-		if n == null or not is_instance_valid(n):
-			continue
+		# No hacer cast directo `as Node3D` sobre nodos potencialmente liberados (botellas rotas / tubos recogidos)
+		# porque Godot 4 lanza error en tiempo de ejecución; además conservar las piezas/props que no fueron borrados.
+		var raw_pos: Variant = it.get("pos", [0.0, 0.0, 0.0])
+		var pos_copy: Array[float] = [0.0, 0.0, 0.0]
+		if raw_pos is Array and (raw_pos as Array).size() >= 3:
+			var pa: Array = raw_pos as Array
+			pos_copy = [float(pa[0]), float(pa[1]), float(pa[2])]
 		ser_items.append({
-			"id": str(it["id"]),
-			"pos": it["pos"],
-			"yaw": float(it["yaw"]),
+			"id": str(it.get("id", "wall_4m")),
+			"pos": pos_copy,
+			"yaw": float(it.get("yaw", 0.0)),
+			"tex": str(it.get("tex", "")),
 		})
 
 	var ser_enemies: Array[Dictionary] = []
 	for en: Dictionary in _placed_enemies:
+		var raw_epos: Variant = en.get("pos", [0.0, 0.05, -4.0])
+		var epos_copy: Array[float] = [0.0, 0.05, -4.0]
+		if raw_epos is Array and (raw_epos as Array).size() >= 3:
+			var epa: Array = raw_epos as Array
+			epos_copy = [float(epa[0]), float(epa[1]), float(epa[2])]
 		ser_enemies.append({
-			"id": str(en["id"]),
-			"pos": en["pos"],
-			"yaw": float(en["yaw"]),
+			"id": str(en.get("id", "enemy_brawler")),
+			"pos": epos_copy,
+			"yaw": float(en.get("yaw", 0.0)),
 		})
 
 	var payload: Dictionary = {
@@ -807,7 +1023,7 @@ func _load_from_file(file_path: String) -> void:
 	_clear_entire_stage()
 	_current_file_path = file_path
 	_current_difficulty = str(data.get("difficulty", "PRÁCTICA"))
-	_apply_theme(str(data.get("theme", "white_grid")))
+	_apply_theme(str(data.get("theme", "night_studio")))
 	if _title_edit != null:
 		_title_edit.text = str(data.get("title", "Mi Escenario"))
 	if _desc_edit != null:
@@ -845,27 +1061,70 @@ func _set_drawer_open(open_state: bool) -> void:
 
 func _set_build_mode(active: bool) -> void:
 	_is_build_mode = active
+	if not active:
+		_is_paint_mode = false
 	if _player != null:
 		_player.suppress_combat_actions = active
 	if _ghost_root != null:
-		_ghost_root.visible = active and not _is_drawer_open
-	if active:
+		_ghost_root.visible = active and not _is_paint_mode and not _is_drawer_open
+	if active and not _is_paint_mode:
 		_sync_ghost_shape()
+	_refresh_paint_ui()
 	_refresh_build_bar()
+
+
+func _set_paint_mode(active: bool) -> void:
+	_is_paint_mode = active
+	if active and _selected_texture_id.is_empty():
+		_selected_texture_id = "brick"
+	if _ghost_root != null:
+		_ghost_root.visible = _is_build_mode and not _is_paint_mode and not _is_drawer_open
+	_refresh_paint_ui()
+	_refresh_build_bar()
+	if active:
+		var td: Dictionary = _get_texture_def(_selected_texture_id)
+		var tname: String = str(td.get("label", _selected_texture_id))
+		_show_toast("🎨 MODO PINTAR TEXTURA (%s)  •  Apunta a un objeto y [Clic Izq]" % tname.to_upper(), Color(0.98, 0.82, 0.34, 1.0), 2.4)
+
+
+func _refresh_paint_ui() -> void:
+	if _paint_mode_btn != null:
+		_paint_mode_btn.text = "🎨 PINTANDO TEXTURA [T] — ACTIVO" if _is_paint_mode else "🎨 MODO PINTAR OBJETOS [T]"
+		_style_btn(
+			_paint_mode_btn,
+			Color(0.36, 0.26, 0.08, 0.96) if _is_paint_mode else Color(0.10, 0.16, 0.22, 0.92),
+			Color(1.0, 0.80, 0.28, 0.95) if _is_paint_mode else Color(0.45, 0.68, 0.84, 0.60)
+		)
+	for tid_k: Variant in _tex_buttons.keys():
+		var tid_s: String = str(tid_k)
+		var b: Button = _tex_buttons[tid_k] as Button
+		if b == null:
+			continue
+		var is_sel: bool = (tid_s == _selected_texture_id)
+		_style_btn(
+			b,
+			Color(0.28, 0.22, 0.08, 0.96) if is_sel else Color(0.08, 0.12, 0.17, 0.90),
+			Color(1.0, 0.82, 0.30, 0.95) if is_sel else Color(0.32, 0.44, 0.56, 0.48)
+		)
 
 
 func _refresh_build_bar() -> void:
 	if _build_bar != null:
 		_build_bar.visible = _is_build_mode and not _is_drawer_open
 	if _build_bar_lbl != null and _is_build_mode:
-		var def: Dictionary = _get_piece_def(_selected_piece_id)
-		_build_bar_lbl.text = "CONSTRUCTOR: %s  (Rot %d° | Altura %.1fm)  —  [Clic Izq] Colocar  •  [R] Rotar  •  [Q/E] Altura  •  [Clic Der] Borrar  •  [Z] Deshacer  •  [B] Combate" % [
-			str(def["label"]).to_upper(),
-			int(round(_build_yaw_deg)),
-			_build_elevation,
-		]
+		if _is_paint_mode:
+			var td: Dictionary = _get_texture_def(_selected_texture_id)
+			var tlabel: String = str(td.get("label", "Concreto")).to_upper()
+			_build_bar_lbl.text = "🎨 PINTAR TEXTURA: %s  —  [Clic Izq] Pintar objeto  •  [T] Volver a construir  •  [Clic Der] Borrar  •  [B] Combate" % tlabel
+		else:
+			var def: Dictionary = _get_piece_def(_selected_piece_id)
+			_build_bar_lbl.text = "CONSTRUCTOR: %s  (Rot %d° | Altura %.1fm)  —  [Clic Izq] Colocar  •  [R] Rotar  •  [Q/E] Altura  •  [T] Pintar  •  [Clic Der] Borrar  •  [B] Combate" % [
+				str(def["label"]).to_upper(),
+				int(round(_build_yaw_deg)),
+				_build_elevation,
+			]
 	if _top_pill_lbl != null:
-		_top_pill_lbl.text = "[TAB] EDITOR / PRÁCTICA   •   [B] %s" % ("SALIR CONSTRUCTOR" if _is_build_mode else "MODO CONSTRUCTOR")
+		_top_pill_lbl.text = "[TAB] EDITOR / PRÁCTICA   •   [B] %s   •   [T] PINTAR" % ("SALIR CONSTRUCTOR" if _is_build_mode else "MODO CONSTRUCTOR")
 
 
 func _refresh_summary() -> void:
@@ -1210,11 +1469,62 @@ func _build_ui() -> void:
 		var pid_c: String = str(piece["id"])
 		pb2.pressed.connect(func() -> void:
 			_selected_piece_id = pid_c
+			_is_paint_mode = false
 			_set_build_mode(true)
 			_set_drawer_open(false)
-			_show_toast("Constructor: %s ([Clic Izq] colocar • [B] combatir)" % str(piece["label"]), Color(0.32, 0.96, 0.74, 1.0), 2.2)
+			_show_toast("Constructor: %s ([Clic Izq] colocar • [T] pintar • [B] combatir)" % str(piece["label"]), Color(0.32, 0.96, 0.74, 1.0), 2.2)
 		)
 		pal_grid.add_child(pb2)
+
+	p1.add_child(_make_section_lbl("TEXTURAS PBR Y PINTAR OBJETOS"))
+	_paint_mode_btn = Button.new()
+	_paint_mode_btn.custom_minimum_size = Vector2(0, 34)
+	_paint_mode_btn.add_theme_font_size_override("font_size", 11)
+	_paint_mode_btn.pressed.connect(func() -> void:
+		_set_build_mode(true)
+		_set_paint_mode(true)
+		_set_drawer_open(false)
+	)
+	p1.add_child(_paint_mode_btn)
+
+	var tex_grid: GridContainer = GridContainer.new()
+	tex_grid.columns = 2
+	tex_grid.add_theme_constant_override("h_separation", 6)
+	tex_grid.add_theme_constant_override("v_separation", 5)
+	p1.add_child(tex_grid)
+	_tex_buttons.clear()
+
+	var def_tb: Button = Button.new()
+	def_tb.text = "Por Defecto"
+	def_tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	def_tb.custom_minimum_size = Vector2(0, 28)
+	def_tb.add_theme_font_size_override("font_size", 11)
+	def_tb.pressed.connect(func() -> void:
+		_selected_texture_id = ""
+		_refresh_paint_ui()
+		_show_toast("Textura: Predeterminada de cada objeto", Color(0.76, 0.88, 0.96, 1.0), 1.4)
+	)
+	tex_grid.add_child(def_tb)
+	_tex_buttons[""] = def_tb
+
+	for td: Dictionary in TEXTURE_CATALOG:
+		var tbtn: Button = Button.new()
+		tbtn.text = str(td["label"])
+		tbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tbtn.custom_minimum_size = Vector2(0, 28)
+		tbtn.add_theme_font_size_override("font_size", 11)
+		var tid_cap: String = str(td["id"])
+		var tlbl_cap: String = str(td["label"])
+		tbtn.pressed.connect(func() -> void:
+			_selected_texture_id = tid_cap
+			_set_build_mode(true)
+			_set_paint_mode(true)
+			_set_drawer_open(false)
+			_show_toast("🎨 Textura lista: %s  ([Clic Izq] pintar • [T] construir)" % tlbl_cap.to_upper(), Color(0.98, 0.82, 0.34, 1.0), 2.2)
+		)
+		tex_grid.add_child(tbtn)
+		_tex_buttons[tid_cap] = tbtn
+	_refresh_paint_ui()
 
 	var undo_b: Button = Button.new()
 	undo_b.text = "↶ DESHACER ÚLTIMO [Z]"

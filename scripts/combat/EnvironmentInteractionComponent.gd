@@ -40,6 +40,7 @@ var owner_body: CharacterBody3D = null
 var visual_root: Node3D = null
 
 var equipped_weapon_name: String = ""
+var equipped_weapon_moveset_path: String = "res://data/movesets/weapon_lead_pipe.json"
 var equipped_weapon_durability: int = 0
 var equipped_weapon_max_durability: int = 0
 var is_vaulting: bool = false
@@ -446,6 +447,7 @@ func _pickup_specific_weapon(weapon: WeaponProp) -> bool:
 		var moveset_path: String = str(payload.get("moveset_path", ""))
 		var moveset: MovesetResource = DataLoader.load_moveset(moveset_path)
 		equipped_weapon_name = str(payload.get("weapon_name", "Weapon"))
+		equipped_weapon_moveset_path = moveset_path if not moveset_path.is_empty() else "res://data/movesets/weapon_lead_pipe.json"
 		equipped_weapon_durability = int(payload.get("durability", 6))
 		equipped_weapon_max_durability = equipped_weapon_durability
 		SoundManager.play_sfx_3d(&"whoosh_light", owner_body.global_position + Vector3(0.0, 0.95, 0.0), -1.0, 1.22, 80)
@@ -578,6 +580,7 @@ func try_throw_equipped_weapon(target_world_pos: Vector3) -> bool:
 		return false
 
 	var thrown_name: String = equipped_weapon_name
+	var thrown_moveset_path: String = equipped_weapon_moveset_path
 	var prev_durability: int = equipped_weapon_durability
 
 	_consume_throw_stamina(10.0)
@@ -615,35 +618,25 @@ func try_throw_equipped_weapon(target_world_pos: Vector3) -> bool:
 		var proj: ThrowableProp = ThrowableProp.new()
 		proj.name = "ThrownWeapon_" + thrown_name.replace(" ", "")
 		proj.display_name = thrown_name
+		proj.is_thrown_weapon = true
+		proj.weapon_moveset_path = thrown_moveset_path
 		proj.throw_damage = 22.0
 		proj.throw_structure_damage = 46.0
 		proj.throw_speed = 18.5
 		proj.impact_knockback = 5.6
-		proj.max_uses = 1 if prev_durability <= 2 else 2
-		proj.break_on_impact = true
+		proj.max_uses = maxi(1, prev_durability)
+		proj.remaining_uses = maxi(1, prev_durability)
+		proj.break_on_impact = false
 		proj.collision_layer = 8
-		proj.collision_mask = 7
+		proj.collision_mask = 9
 		proj.mass = 2.2
 
 		var col: CollisionShape3D = CollisionShape3D.new()
 		var cap: CapsuleShape3D = CapsuleShape3D.new()
-		cap.radius = 0.09
-		cap.height = 0.78
+		cap.radius = 0.08
+		cap.height = 0.92
 		col.shape = cap
 		proj.add_child(col)
-
-		var mi: MeshInstance3D = MeshInstance3D.new()
-		var cyl: CylinderMesh = CylinderMesh.new()
-		cyl.top_radius = 0.032
-		cyl.bottom_radius = 0.032
-		cyl.height = 0.80
-		var mat: StandardMaterial3D = StandardMaterial3D.new()
-		mat.albedo_color = Color(0.28, 0.30, 0.34, 1.0)
-		mat.metallic = 0.86
-		mat.roughness = 0.26
-		cyl.material = mat
-		mi.mesh = cyl
-		proj.add_child(mi)
 
 		var parent_node: Node = owner_body.get_parent()
 		if parent_node == null:
@@ -653,14 +646,20 @@ func try_throw_equipped_weapon(target_world_pos: Vector3) -> bool:
 		var spawn_pos: Vector3 = hand_spawn + fwd * 0.16 if hand_spawn != Vector3.ZERO else (owner_body.global_position + fwd * 0.68 + Vector3(0.0, 1.32, 0.0))
 		proj.global_position = spawn_pos
 
+		var live_target: Vector3 = target_world_pos
+		if owner_body.has_method(&"_get_aim_target_world_position"):
+			var lt: Variant = owner_body.call(&"_get_aim_target_world_position")
+			if lt is Vector3:
+				live_target = lt as Vector3
+
 		SoundManager.play_sfx_3d(&"whoosh_heavy", spawn_pos, 1.0, 0.96, 60)
 		SoundManager.play_sfx_3d(&"exert_heavy", owner_body.global_position + Vector3(0.0, 1.55, 0.0), 0.0, 1.0, 120)
 
-		proj.launch_toward(target_world_pos, owner_body, 1.05, false, spawn_pos)
+		proj.launch_toward(live_target, owner_body, 1.05, false, spawn_pos)
 		proj.angular_velocity = Vector3(14.0, 6.0, 12.0)
 
-		weapon_thrown.emit(thrown_name, proj, target_world_pos)
-		throwable_launched.emit(proj, target_world_pos)
+		weapon_thrown.emit(thrown_name, proj, live_target)
+		throwable_launched.emit(proj, live_target)
 	)
 	return true
 
@@ -930,6 +929,144 @@ func try_parkour_vault(preferred_world_dir: Vector3 = Vector3.ZERO, from_dodge: 
 
 	vault_started.emit(obstacle)
 	return {"vaulted": true, "blocked": false, "style": style, "obstacle": obstacle, "duration": duration}
+
+
+## Detecta una plataforma, borde o bloque escalable delante del personaje y lo sube con esfuerzo físico realista:
+## - Plataformas bajas/medias (0.28m .. 0.95m): escalable al empujar o con `[Shift]` (`parkour_mantle_low`).
+## - Plataformas altas (0.95m .. 2.35m): exige `[Shift]` (`allow_high_climb = true`, `parkour_mantle_high`),
+##   agarrando el borde con ambas manos y subiendo el peso corporal con esfuerzo y consumo de estamina.
+func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high_climb: bool = true) -> Dictionary:
+	if owner_body == null or is_vaulting or is_interacting_env:
+		return {"climbed": false}
+	var world: World3D = owner_body.get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return {"climbed": false}
+	var space: PhysicsDirectSpaceState3D = world.direct_space_state
+
+	var search_dir: Vector3 = Vector3(preferred_world_dir.x, 0.0, preferred_world_dir.z)
+	if search_dir.length_squared() < 0.01:
+		search_dir = _get_forward_dir()
+	else:
+		search_dir = search_dir.normalized()
+
+	var max_rise: float = 2.35 if allow_high_climb else 0.96
+	var probe_heights: Array[float] = [0.34, 0.72, 1.24, 1.78] if allow_high_climb else [0.34, 0.68]
+	var wall_hit: Dictionary = {}
+	var best_wall_dist: float = 1.25
+
+	for ph: float in probe_heights:
+		var p_orig: Vector3 = owner_body.global_position + Vector3(0.0, ph, 0.0)
+		var p_to: Vector3 = p_orig + search_dir * 1.18
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(p_orig, p_to, 1)
+		q.exclude = [owner_body.get_rid()]
+		var h: Dictionary = space.intersect_ray(q)
+		if h.is_empty():
+			continue
+		var nrm: Vector3 = h.get("normal", Vector3.UP) as Vector3
+		if absf(nrm.y) > 0.55:
+			continue
+		var col_obj: Object = h.get("collider", null)
+		if not (col_obj is StaticBody3D):
+			continue
+		if (col_obj as Node).is_in_group(GROUP_DOOR):
+			continue
+		var hp: Vector3 = h["position"] as Vector3
+		var d: float = Vector2(hp.x - p_orig.x, hp.z - p_orig.z).length()
+		if d < best_wall_dist:
+			best_wall_dist = d
+			wall_hit = h
+
+	if wall_hit.is_empty():
+		return {"climbed": false}
+
+	var hit_col: StaticBody3D = wall_hit["collider"] as StaticBody3D
+	var hit_pos: Vector3 = wall_hit["position"] as Vector3
+	var hit_n: Vector3 = wall_hit.get("normal", -search_dir) as Vector3
+	hit_n.y = 0.0
+	var climb_dir: Vector3 = (-hit_n.normalized()) if hit_n.length_squared() > 0.01 else search_dir
+
+	# Buscar superficie superior caminable justo detrás del borde detectado
+	var top_probe_xz: Vector3 = Vector3(hit_pos.x, owner_body.global_position.y, hit_pos.z) + climb_dir * 0.44
+	var q_top: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		top_probe_xz + Vector3(0.0, max_rise + 0.35, 0.0),
+		top_probe_xz + Vector3(0.0, 0.22, 0.0),
+		1
+	)
+	q_top.exclude = [owner_body.get_rid()]
+	var top_hit: Dictionary = space.intersect_ray(q_top)
+	if top_hit.is_empty():
+		return {"climbed": false}
+	var top_n: Vector3 = top_hit.get("normal", Vector3.UP) as Vector3
+	if top_n.y < 0.72:
+		return {"climbed": false}
+
+	var top_pos: Vector3 = top_hit["position"] as Vector3
+	var rise: float = top_pos.y - owner_body.global_position.y
+	if rise < 0.28 or rise > max_rise:
+		return {"climbed": false}
+
+	# Comprobar altura libre (headroom) encima del borde para no atravesar techos ni muros altos
+	var q_head: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		top_pos + Vector3(0.0, 0.18, 0.0),
+		top_pos + Vector3(0.0, 1.78, 0.0),
+		1
+	)
+	q_head.exclude = [owner_body.get_rid()]
+	if not space.intersect_ray(q_head).is_empty():
+		return {"climbed": false}
+
+	# Comprobar también que el espacio frente al pecho no tenga techo bloqueando la subida
+	var q_up_clear: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		owner_body.global_position + Vector3(0.0, 1.20, 0.0),
+		owner_body.global_position + Vector3(0.0, rise + 1.45, 0.0),
+		1
+	)
+	q_up_clear.exclude = [owner_body.get_rid()]
+	if not space.intersect_ray(q_up_clear).is_empty():
+		return {"climbed": false}
+
+	var is_high: bool = rise >= 0.96
+	var style: StringName = &"parkour_mantle_high" if is_high else &"parkour_mantle_low"
+	var duration: float = clampf(0.56 + (rise - 0.96) * 0.26, 0.56, 0.92) if is_high else clampf(0.36 + (rise - 0.28) * 0.24, 0.36, 0.54)
+	var stamina_cost: float = 14.0 if is_high else 5.5
+
+	var start_pos: Vector3 = owner_body.global_position
+	var edge_pos: Vector3 = Vector3(hit_pos.x, top_pos.y, hit_pos.z) - climb_dir * 0.14
+	var apex_pos: Vector3 = edge_pos + Vector3(0.0, 0.18 if is_high else 0.12, 0.0)
+	var end_pos: Vector3 = top_pos + climb_dir * 0.16 + Vector3(0.0, 0.02, 0.0)
+
+	is_vaulting = true
+	active_vault_style = style
+	_vault_obstacle = hit_col
+	_vault_start_pos = start_pos
+	_vault_apex_pos = apex_pos
+	_vault_end_pos = end_pos
+	_vault_dir = climb_dir
+	_vault_elapsed = 0.0
+	_vault_total_duration = duration
+	_vault_push_reacted = false
+	_vault_start_yaw = visual_root.rotation.y if visual_root != null else owner_body.rotation.y
+	_vault_keep_combat_facing = false
+	_vault_target_yaw = atan2(-climb_dir.x, -climb_dir.z)
+
+	owner_body.add_collision_exception_with(hit_col)
+
+	var anim: ProceduralStickmanAnimator = _get_stickman_animator()
+	if anim != null:
+		anim.play_env_interaction(style, duration)
+
+	SoundManager.play_sfx_3d(&"exert_heavy" if is_high else &"exert_light", start_pos + Vector3(0.0, 1.45, 0.0), -0.5 if is_high else -1.5, 0.96 if is_high else 1.04, 150)
+	SoundManager.play_sfx_3d(&"footstep_wet", edge_pos, -1.0, 0.85, 80)
+
+	vault_started.emit(hit_col)
+	return {
+		"climbed": true,
+		"is_high": is_high,
+		"rise": rise,
+		"stamina_cost": stamina_cost,
+		"style": style,
+		"duration": duration,
+	}
 
 
 func _choose_parkour_style(
@@ -1465,6 +1602,134 @@ func find_nearby_large_combat_obstacle(center_pos: Vector3, max_dist: float = 2.
 			best_score = score
 			best = ctrl
 	return best
+
+
+## Busca la mejor superficie cercana para agarrar y estampar a un rival (`table`, `crate`, `railing` o `wall`/`door`).
+## Permite hacer estampados físicos con `[E]` en muchos lugares (paredes, pilares, mesas, cajas, barandales y puertas).
+func find_environmental_slam_surface(center_pos: Vector3, prefer_dir: Vector3 = Vector3.ZERO, max_dist: float = 3.6) -> Dictionary:
+	if owner_body == null:
+		return {"found": false}
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return {"found": false}
+
+	var pref: Vector3 = Vector3(prefer_dir.x, 0.0, prefer_dir.z)
+	pref = pref.normalized() if pref.length_squared() > 0.01 else _get_forward_dir()
+
+	var best_score: float = 1e9
+	var best_res: Dictionary = {"found": false}
+
+	# 1. Mesas y Cajas Interactivas (`env_low_obstacle`)
+	for node: Node in tree.get_nodes_in_group(GROUP_LOW_OBSTACLE):
+		var ctrl: InteractiveObstacle = InteractiveObstacle.get_controller(node)
+		if ctrl == null or ctrl.is_broken or ctrl.body == null:
+			continue
+		var diff: Vector3 = ctrl.body.global_position - center_pos
+		if absf(diff.y) > 1.25:
+			continue
+		var flat: Vector3 = Vector3(diff.x, 0.0, diff.z)
+		var horiz_d: float = flat.length()
+		var dir_to: Vector3 = flat / maxf(0.01, horiz_d)
+		var local_d: Vector3 = ctrl.body.global_transform.basis.inverse() * dir_to
+		var half_ext: float = absf(local_d.x) * ctrl.box_size.x * 0.5 + absf(local_d.z) * ctrl.box_size.z * 0.5
+		var edge_d: float = maxf(0.0, horiz_d - half_ext)
+		if edge_d > max_dist:
+			continue
+		var align_bonus: float = clampf(dir_to.dot(pref), -1.0, 1.0) * 0.85
+		var kind_str: String = "table" if ctrl.kind == InteractiveObstacle.ObstacleKind.INDUSTRIAL_TABLE else "crate"
+		var score: float = edge_d - align_bonus - (0.35 if kind_str == "table" else 0.15)
+		if score < best_score:
+			best_score = score
+			var contact_pt: Vector3 = ctrl.body.global_position - dir_to * half_ext
+			contact_pt.y = center_pos.y
+			best_res = {
+				"found": true,
+				"kind": kind_str,
+				"node": ctrl.body,
+				"obstacle": ctrl,
+				"contact_point": contact_pt,
+				"surface_normal": -dir_to,
+				"top_y": ctrl.get_top_world_y(),
+				"drive_dir": dir_to,
+				"dist": edge_d,
+			}
+
+	# 2. Barandales y Bordes (`env_ledge`)
+	for node_l: Node in tree.get_nodes_in_group(GROUP_LEDGE):
+		if not (node_l is Node3D):
+			continue
+		var l3d: Node3D = node_l as Node3D
+		var diff_l: Vector3 = l3d.global_position - center_pos
+		if absf(diff_l.y) > 1.35:
+			continue
+		var flat_l: Vector3 = Vector3(diff_l.x, 0.0, diff_l.z)
+		var d_l: float = flat_l.length()
+		if d_l > max_dist + 0.5:
+			continue
+		var dir_l: Vector3 = flat_l / maxf(0.01, d_l)
+		var align_l: float = clampf(dir_l.dot(pref), -1.0, 1.0) * 0.90
+		var score_l: float = maxf(0.0, d_l - 0.5) - align_l - 0.28
+		if score_l < best_score:
+			best_score = score_l
+			var contact_l: Vector3 = l3d.global_position - dir_l * 0.28
+			contact_l.y = center_pos.y
+			best_res = {
+				"found": true,
+				"kind": "railing",
+				"node": l3d,
+				"obstacle": null,
+				"contact_point": contact_l,
+				"surface_normal": -dir_l,
+				"top_y": center_pos.y + 1.05,
+				"drive_dir": dir_l,
+				"dist": maxf(0.0, d_l - 0.3),
+			}
+
+	# 3. Paredes, Pilares y Puertas Interactivas (barrido radial de 8 direcciones sobre Capa 1)
+	var world: World3D = owner_body.get_world_3d()
+	if world != null and world.direct_space_state != null:
+		var space: PhysicsDirectSpaceState3D = world.direct_space_state
+		var probe_orig: Vector3 = center_pos + Vector3(0.0, 1.08, 0.0)
+		var angles: Array[float] = [0.0, 35.0, -35.0, 75.0, -75.0, 120.0, -120.0, 180.0]
+		for ang_deg: float in angles:
+			var rdir: Vector3 = pref.rotated(Vector3.UP, deg_to_rad(ang_deg)).normalized()
+			var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(probe_orig, probe_orig + rdir * max_dist, 1)
+			q.exclude = [owner_body.get_rid()]
+			var hit: Dictionary = space.intersect_ray(q)
+			if hit.is_empty():
+				continue
+			var nrm: Vector3 = hit.get("normal", -rdir) as Vector3
+			if absf(nrm.y) > 0.48:
+				continue
+			var col_obj: Object = hit.get("collider", null)
+			if not (col_obj is Node3D):
+				continue
+			var col_n: Node3D = col_obj as Node3D
+			if col_n.is_in_group(GROUP_LOW_OBSTACLE) or col_n.is_in_group(GROUP_LEDGE):
+				continue
+			var hp: Vector3 = hit["position"] as Vector3
+			var flat_n: Vector3 = Vector3(nrm.x, 0.0, nrm.z)
+			flat_n = flat_n.normalized() if flat_n.length_squared() > 0.01 else -rdir
+			var d_w: float = Vector2(hp.x - center_pos.x, hp.z - center_pos.z).length()
+			var drive_w: Vector3 = -flat_n
+			var align_w: float = clampf(drive_w.dot(pref), -1.0, 1.0) * 0.90
+			var score_w: float = d_w - align_w + 0.12
+			if score_w < best_score:
+				best_score = score_w
+				var cp_w: Vector3 = Vector3(hp.x, center_pos.y, hp.z)
+				best_res = {
+					"found": true,
+					"kind": "wall",
+					"node": col_n,
+					"obstacle": null,
+					"contact_point": cp_w,
+					"surface_normal": flat_n,
+					"top_y": center_pos.y + 1.55,
+					"drive_dir": drive_w,
+					"dist": d_w,
+				}
+
+	return best_res
 
 
 func _consume_throw_stamina(cost: float) -> void:

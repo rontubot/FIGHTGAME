@@ -705,6 +705,8 @@ func is_parkour_airborne() -> bool:
 		&"parkour_side_slide_l",
 		&"parkour_side_slide_r",
 		&"parkour_back_vault",
+		&"parkour_mantle_low",
+		&"parkour_mantle_high",
 	]
 
 
@@ -1685,12 +1687,20 @@ func _compute_target_pose(move_ratio: float, delta: float) -> Dictionary:
 			return _pose_hit_stun_grounded(move_ratio)
 
 		CombatEnums.CombatState.COUNTERING:
+			if _env_action_type in [&"env_slam_grab_carry", &"env_slam_wall", &"env_slam_table", &"env_slam_crate", &"env_slam_railing"]:
+				var slam_pose: Dictionary = _pose_env_interaction(base_pose, _env_action_type, clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0))
+				_apply_vital_condition_overlay(slam_pose)
+				return slam_pose
 			return _pose_batman_counter(_counter_style, _counter_phase)
 
 		CombatEnums.CombatState.COUNTER_WHIFF:
 			return _pose_counter_whiff()
 
 		CombatEnums.CombatState.GRAPPLED_VICTIM:
+			if _env_action_type in [&"env_victim_dragged", &"env_victim_slammed_wall", &"env_victim_slammed_table", &"env_victim_slammed_crate", &"env_victim_slammed_railing"]:
+				var vic_pose: Dictionary = _pose_env_interaction(base_pose, _env_action_type, clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0))
+				_apply_vital_condition_overlay(vic_pose)
+				return vic_pose
 			return _pose_grappled_victim(_grapple_victim_phase)
 
 		CombatEnums.CombatState.PLANTED_SLIP:
@@ -2019,6 +2029,56 @@ func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: fl
 			p["ankle_r"] = Vector3(-12.0 * tuck_w + 14.0 * land_w, 0.0, 0.0)
 			return p
 
+		&"parkour_mantle_low":
+			# Trepado ágil sobre plataforma baja/media: manos presionan el borde, rodilla sube y el torso se impulsa arriba
+			var reach_w: float = sin(clampf(u, 0.0, 0.55) / 0.55 * PI)
+			var hoist_w: float = smoothstep(0.24, 0.78, u) * (1.0 - smoothstep(0.80, 1.0, u))
+			var stand_w: float = smoothstep(0.72, 1.0, u)
+			p["pelvis_pos"] = Vector3(0.0, lerpf(0.74, 0.88, stand_w) - 0.14 * hoist_w, -0.06 * reach_w)
+			p["pelvis"] = Vector3(-24.0 * reach_w - 16.0 * hoist_w, 8.0 * hoist_w, 0.0)
+			p["waist"] = Vector3(-32.0 * reach_w - 22.0 * hoist_w, 0.0, 0.0)
+			p["chest"] = Vector3(-20.0 * reach_w - 14.0 * hoist_w, 0.0, 0.0)
+			p["head"] = Vector3(24.0 * reach_w + 12.0 * hoist_w, 0.0, 0.0)
+			p["shoulder_l"] = Vector3(lerpf(98.0, 26.0, smoothstep(0.30, 0.92, u)), 14.0, -16.0)
+			p["elbow_l"] = Vector3(lerpf(28.0, 88.0, hoist_w), 0.0, 0.0)
+			p["wrist_l"] = Vector3(-52.0 * (1.0 - stand_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(lerpf(92.0, 22.0, smoothstep(0.32, 0.92, u)), -14.0, 16.0)
+			p["elbow_r"] = Vector3(lerpf(32.0, 84.0, hoist_w), 0.0, 0.0)
+			p["wrist_r"] = Vector3(-52.0 * (1.0 - stand_w), 0.0, 0.0)
+			p["hip_l"] = Vector3(lerpf(98.0, 18.0, stand_w), 10.0, -8.0)
+			p["knee_l"] = Vector3(lerpf(-112.0, -24.0, stand_w), 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(-18.0, 74.0, smoothstep(0.36, 0.78, u)) * (1.0 - stand_w * 0.75), -8.0, 8.0)
+			p["knee_r"] = Vector3(lerpf(-32.0, -96.0, hoist_w), 0.0, 0.0)
+			return p
+
+		&"parkour_mantle_high":
+			# Escalada pesada de plataforma alta con [Shift]: agarre alto a 2 manos, dominada con esfuerzo y montaje
+			var grab_w: float = smoothstep(0.0, 0.24, u) * (1.0 - smoothstep(0.44, 0.74, u))
+			var pull_w: float = smoothstep(0.28, 0.66, u) * (1.0 - smoothstep(0.72, 1.0, u))
+			var mount_w: float = smoothstep(0.62, 0.90, u)
+			var stand_w: float = smoothstep(0.84, 1.0, u)
+			var scramble: float = sin(u * PI * 4.0) * pull_w
+			p["pelvis_pos"] = Vector3(0.04 * scramble, lerpf(0.78, 0.62, pull_w) + 0.24 * stand_w, -0.10 * grab_w)
+			p["pelvis"] = Vector3(lerpf(-10.0, -34.0, mount_w) * (1.0 - stand_w), 12.0 * scramble, 6.0 * scramble)
+			p["waist"] = Vector3(lerpf(12.0, -44.0, mount_w) * (1.0 - stand_w), -8.0 * scramble, 0.0)
+			p["chest"] = Vector3(lerpf(16.0, -28.0, mount_w) * (1.0 - stand_w), 0.0, 0.0)
+			p["head"] = Vector3(lerpf(32.0, 14.0, mount_w) * (1.0 - stand_w), 0.0, 0.0)
+			# Brazos: arriba agarrando el borde (158°), tirón fuerte doblando codos (112°) y empuje final hacia abajo
+			var arm_pitch: float = lerpf(156.0, 48.0, smoothstep(0.26, 0.82, u))
+			var elbow_bend: float = lerpf(24.0, 118.0, pull_w) * (1.0 - stand_w * 0.4) + 34.0 * mount_w
+			p["shoulder_l"] = Vector3(arm_pitch, 16.0, -18.0 * grab_w)
+			p["elbow_l"] = Vector3(elbow_bend, 0.0, 0.0)
+			p["wrist_l"] = Vector3(-48.0 * (grab_w + mount_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(arm_pitch, -16.0, 18.0 * grab_w)
+			p["elbow_r"] = Vector3(elbow_bend, 0.0, 0.0)
+			p["wrist_r"] = Vector3(-48.0 * (grab_w + mount_w), 0.0, 0.0)
+			# Piernas: pataleo/empuje contra la pared y subida de rodilla sobre el borde
+			p["hip_l"] = Vector3(lerpf(22.0, 108.0, smoothstep(0.45, 0.80, u)) * (1.0 - stand_w * 0.8) + 18.0 * scramble, 10.0, -10.0)
+			p["knee_l"] = Vector3(lerpf(-42.0, -120.0, mount_w) - 24.0 * maxf(0.0, scramble), 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(-10.0, 88.0, smoothstep(0.58, 0.88, u)) * (1.0 - stand_w * 0.8) - 18.0 * scramble, -10.0, 10.0)
+			p["knee_r"] = Vector3(lerpf(-32.0, -106.0, mount_w) - 24.0 * maxf(0.0, -scramble), 0.0, 0.0)
+			return p
+
 		&"env_obstacle_bump":
 			# Choque/tropiezo físico contra caja/mesa (amortigua el golpe con manos y hombro y rebota el torso)
 			var hit_w: float = sin(clampf(u, 0.0, 1.0) * PI)
@@ -2037,6 +2097,160 @@ func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: fl
 			p["knee_l"] = Vector3(-56.0 * hit_w - 22.0, 0.0, 0.0)
 			p["hip_r"] = Vector3(24.0 * hit_w - 8.0, -6.0, 8.0)
 			p["knee_r"] = Vector3(-48.0 * hit_w - 18.0, 0.0, 0.0)
+			return p
+
+		&"env_slam_grab_carry":
+			# Fase 1: Agarrar al rival por cuello/hombros y empujarlo corriendo hacia la pared/mesa/caja/barandal
+			var drive_cyc: float = sin(u * PI * 3.0)
+			var lean_w: float = smoothstep(0.0, 0.25, u)
+			p["pelvis_pos"] = Vector3(0.0, lerpf(0.84, 0.78, lean_w), -0.08 * lean_w)
+			p["pelvis"] = Vector3(-18.0 * lean_w, 10.0 * drive_cyc, 0.0)
+			p["waist"] = Vector3(-24.0 * lean_w, -8.0 * drive_cyc, 0.0)
+			p["chest"] = Vector3(-16.0 * lean_w, -10.0 * drive_cyc, 0.0)
+			p["head"] = Vector3(18.0 * lean_w, 0.0, 0.0)
+			# Brazos extendidos hacia adelante sujetando firmemente el cuello y hombro del rival
+			p["shoulder_l"] = Vector3(lerpf(62.0, 96.0, lean_w), 18.0, -14.0)
+			p["elbow_l"] = Vector3(lerpf(64.0, 42.0, lean_w), 0.0, 0.0)
+			p["wrist_l"] = Vector3(-20.0, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(lerpf(68.0, 102.0, lean_w), -18.0, 14.0)
+			p["elbow_r"] = Vector3(lerpf(64.0, 38.0, lean_w), 0.0, 0.0)
+			p["wrist_r"] = Vector3(-20.0, 0.0, 0.0)
+			# Zancadas potentes de empuje
+			p["hip_l"] = Vector3(26.0 + 34.0 * drive_cyc, 6.0, -8.0)
+			p["knee_l"] = Vector3(-36.0 - 26.0 * maxf(0.0, drive_cyc), 0.0, 0.0)
+			p["hip_r"] = Vector3(26.0 - 34.0 * drive_cyc, -6.0, 8.0)
+			p["knee_r"] = Vector3(-36.0 - 26.0 * maxf(0.0, -drive_cyc), 0.0, 0.0)
+			return p
+
+		&"env_slam_wall":
+			# Fase 2 (Pared/Pilar): Empuje explosivo con todo el cuerpo estampando al rival contra la pared
+			var thrust_w: float = smoothstep(0.0, 0.34, u) * (1.0 - smoothstep(0.62, 1.0, u))
+			p["pelvis_pos"] = Vector3(0.0, lerpf(0.84, 0.76, thrust_w), -0.18 * thrust_w)
+			p["pelvis"] = Vector3(-16.0 * thrust_w, -18.0 * thrust_w, 0.0)
+			p["waist"] = Vector3(-22.0 * thrust_w, -14.0 * thrust_w, 0.0)
+			p["chest"] = Vector3(-18.0 * thrust_w, -10.0 * thrust_w, 0.0)
+			p["head"] = Vector3(16.0 * thrust_w, 10.0 * thrust_w, 0.0)
+			p["shoulder_l"] = Vector3(lerpf(92.0, 118.0, thrust_w), 12.0, -10.0)
+			p["elbow_l"] = Vector3(lerpf(56.0, 14.0, thrust_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(lerpf(96.0, 122.0, thrust_w), -12.0, 10.0)
+			p["elbow_r"] = Vector3(lerpf(52.0, 12.0, thrust_w), 0.0, 0.0)
+			p["hip_l"] = Vector3(42.0 * thrust_w + 10.0, 8.0, -8.0)
+			p["knee_l"] = Vector3(-52.0 * thrust_w - 18.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(-28.0 * thrust_w, -6.0, 8.0)
+			p["knee_r"] = Vector3(-18.0, 0.0, 0.0)
+			return p
+
+		&"env_slam_table":
+			# Fase 2 (Mesa): Elevación breve y martillazo violento hacia ABAJO estampando la cara del rival contra la mesa
+			var lift_w: float = smoothstep(0.0, 0.22, u) * (1.0 - smoothstep(0.22, 0.44, u))
+			var smash_w: float = smoothstep(0.24, 0.48, u) * (1.0 - smoothstep(0.76, 1.0, u))
+			p["pelvis_pos"] = Vector3(0.0, lerpf(0.86, 0.64, smash_w) + 0.06 * lift_w, -0.14 * smash_w)
+			p["pelvis"] = Vector3(12.0 * lift_w - 34.0 * smash_w, -10.0 * smash_w, 0.0)
+			p["waist"] = Vector3(16.0 * lift_w - 46.0 * smash_w, -8.0 * smash_w, 0.0)
+			p["chest"] = Vector3(10.0 * lift_w - 32.0 * smash_w, 0.0, 0.0)
+			p["head"] = Vector3(-8.0 * lift_w + 20.0 * smash_w, 0.0, 0.0)
+			var arm_p: float = lerpf(124.0, 44.0, smoothstep(0.20, 0.50, u))
+			p["shoulder_l"] = Vector3(arm_p, 16.0, -14.0)
+			p["elbow_l"] = Vector3(lerpf(56.0, 26.0, smash_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(arm_p + 6.0, -16.0, 14.0)
+			p["elbow_r"] = Vector3(lerpf(56.0, 22.0, smash_w), 0.0, 0.0)
+			p["hip_l"] = Vector3(54.0 * smash_w + 14.0, 8.0, -8.0)
+			p["knee_l"] = Vector3(-76.0 * smash_w - 22.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(36.0 * smash_w, -8.0, 8.0)
+			p["knee_r"] = Vector3(-54.0 * smash_w - 18.0, 0.0, 0.0)
+			return p
+
+		&"env_slam_crate":
+			# Fase 2 (Caja): Giro lateral de cadera lanzando al rival de costado/espaldas contra el borde de la caja
+			var wind_w: float = smoothstep(0.0, 0.24, u) * (1.0 - smoothstep(0.24, 0.46, u))
+			var slam_w: float = smoothstep(0.26, 0.54, u) * (1.0 - smoothstep(0.78, 1.0, u))
+			var twist: float = lerpf(32.0, -48.0, smoothstep(0.20, 0.56, u)) * (1.0 - smoothstep(0.76, 1.0, u))
+			p["pelvis_pos"] = Vector3(-0.08 * slam_w, lerpf(0.84, 0.72, slam_w), -0.14 * slam_w)
+			p["pelvis"] = Vector3(-22.0 * slam_w, twist * 0.55, -8.0 * slam_w)
+			p["waist"] = Vector3(-28.0 * slam_w, twist * 0.70, 0.0)
+			p["chest"] = Vector3(-20.0 * slam_w, twist * 0.85, 0.0)
+			p["head"] = Vector3(14.0 * slam_w, -twist * 0.45, 0.0)
+			p["shoulder_l"] = Vector3(lerpf(76.0, 88.0, slam_w) + 18.0 * wind_w, 22.0, -20.0 * slam_w)
+			p["elbow_l"] = Vector3(lerpf(62.0, 24.0, slam_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(lerpf(82.0, 62.0, slam_w) + 22.0 * wind_w, -20.0, 18.0 * slam_w)
+			p["elbow_r"] = Vector3(lerpf(62.0, 22.0, slam_w), 0.0, 0.0)
+			p["hip_l"] = Vector3(44.0 * slam_w + 12.0, 12.0, -10.0)
+			p["knee_l"] = Vector3(-62.0 * slam_w - 20.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(18.0 * slam_w - 8.0, -10.0, 10.0)
+			p["knee_r"] = Vector3(-34.0 * slam_w - 16.0, 0.0, 0.0)
+			return p
+
+		&"env_slam_railing":
+			# Fase 2 (Barandal): Estampa y doblado violento del rival sobre la barra del barandal
+			var ram_w: float = smoothstep(0.0, 0.42, u) * (1.0 - smoothstep(0.72, 1.0, u))
+			p["pelvis_pos"] = Vector3(0.0, lerpf(0.84, 0.74, ram_w), -0.16 * ram_w)
+			p["pelvis"] = Vector3(-24.0 * ram_w, -12.0 * ram_w, 0.0)
+			p["waist"] = Vector3(-34.0 * ram_w, -10.0 * ram_w, 0.0)
+			p["chest"] = Vector3(-26.0 * ram_w, 0.0, 0.0)
+			p["head"] = Vector3(20.0 * ram_w, 0.0, 0.0)
+			p["shoulder_l"] = Vector3(lerpf(98.0, 68.0, ram_w), 14.0, -16.0)
+			p["elbow_l"] = Vector3(lerpf(48.0, 20.0, ram_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(lerpf(104.0, 72.0, ram_w), -14.0, 16.0)
+			p["elbow_r"] = Vector3(lerpf(48.0, 18.0, ram_w), 0.0, 0.0)
+			p["hip_l"] = Vector3(46.0 * ram_w + 10.0, 8.0, -8.0)
+			p["knee_l"] = Vector3(-58.0 * ram_w - 18.0, 0.0, 0.0)
+			p["hip_r"] = Vector3(-24.0 * ram_w, -6.0, 8.0)
+			p["knee_r"] = Vector3(-22.0, 0.0, 0.0)
+			return p
+
+		&"env_victim_dragged":
+			# Víctima agarrada y arrastrada sin control hacia el objeto
+			var stumb: float = sin(u * PI * 4.0)
+			p["pelvis_pos"] = Vector3(0.04 * stumb, 0.78, 0.06)
+			p["pelvis"] = Vector3(16.0, 12.0 * stumb, 6.0 * stumb)
+			p["waist"] = Vector3(22.0, -10.0 * stumb, 8.0 * stumb)
+			p["chest"] = Vector3(18.0, 0.0, 0.0)
+			p["head"] = Vector3(-24.0, 12.0 * stumb, 10.0 * stumb)
+			p["shoulder_l"] = Vector3(58.0, 26.0, -34.0)
+			p["elbow_l"] = Vector3(72.0, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(54.0, -26.0, 34.0)
+			p["elbow_r"] = Vector3(68.0, 0.0, 0.0)
+			p["hip_l"] = Vector3(14.0 + 28.0 * stumb, 8.0, -10.0)
+			p["knee_l"] = Vector3(-44.0 - 20.0 * maxf(0.0, stumb), 0.0, 0.0)
+			p["hip_r"] = Vector3(14.0 - 28.0 * stumb, -8.0, 10.0)
+			p["knee_r"] = Vector3(-44.0 - 20.0 * maxf(0.0, -stumb), 0.0, 0.0)
+			return p
+
+		&"env_victim_slammed_wall":
+			# Víctima estampada de golpe contra la pared (espalda/cabeza achatada contra el muro y rebote)
+			var imp_w: float = smoothstep(0.0, 0.28, u)
+			p["pelvis_pos"] = Vector3(0.0, lerpf(0.82, 0.70, imp_w), 0.14 * imp_w)
+			p["pelvis"] = Vector3(26.0 * imp_w, 0.0, 8.0 * imp_w)
+			p["waist"] = Vector3(32.0 * imp_w, 0.0, 0.0)
+			p["chest"] = Vector3(24.0 * imp_w, 0.0, 0.0)
+			p["head"] = Vector3(-38.0 * imp_w, 16.0 * imp_w, 14.0 * imp_w)
+			p["shoulder_l"] = Vector3(24.0, 36.0, -56.0 * imp_w)
+			p["elbow_l"] = Vector3(44.0, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(20.0, -36.0, 56.0 * imp_w)
+			p["elbow_r"] = Vector3(44.0, 0.0, 0.0)
+			p["hip_l"] = Vector3(34.0 * imp_w, 10.0, -12.0)
+			p["knee_l"] = Vector3(-58.0 * imp_w, 0.0, 0.0)
+			p["hip_r"] = Vector3(26.0 * imp_w, -10.0, 12.0)
+			p["knee_r"] = Vector3(-52.0 * imp_w, 0.0, 0.0)
+			return p
+
+		&"env_victim_slammed_table", &"env_victim_slammed_crate", &"env_victim_slammed_railing":
+			# Víctima estampada boca abajo / doblada brutalmente sobre la mesa, caja o barandal
+			var bend_w: float = smoothstep(0.0, 0.30, u)
+			var low_y: float = 0.54 if action_type == &"env_victim_slammed_table" else 0.62
+			p["pelvis_pos"] = Vector3(0.0, lerpf(0.82, low_y, bend_w), -0.12 * bend_w)
+			p["pelvis"] = Vector3(-42.0 * bend_w, 8.0 * bend_w, 0.0)
+			p["waist"] = Vector3(-58.0 * bend_w, 0.0, 10.0 * bend_w)
+			p["chest"] = Vector3(-46.0 * bend_w, 0.0, 0.0)
+			p["head"] = Vector3(-24.0 * bend_w, 22.0 * bend_w, 18.0 * bend_w)
+			p["shoulder_l"] = Vector3(84.0 * bend_w, 24.0, -38.0 * bend_w)
+			p["elbow_l"] = Vector3(38.0, 0.0, 0.0)
+			p["shoulder_r"] = Vector3(78.0 * bend_w, -24.0, 38.0 * bend_w)
+			p["elbow_r"] = Vector3(38.0, 0.0, 0.0)
+			p["hip_l"] = Vector3(48.0 * bend_w, 10.0, -10.0)
+			p["knee_l"] = Vector3(-68.0 * bend_w, 0.0, 0.0)
+			p["hip_r"] = Vector3(38.0 * bend_w, -10.0, 10.0)
+			p["knee_r"] = Vector3(-56.0 * bend_w, 0.0, 0.0)
 			return p
 
 		&"pain_leg_stumble":

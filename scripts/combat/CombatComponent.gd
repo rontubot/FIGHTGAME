@@ -33,6 +33,7 @@ signal takedown_finished(attacker: Node3D, victim: Node3D)
 signal stealth_takedown_executed(attacker: Node3D, victim: Node3D)
 signal camera_impact_impulse(strength: float)
 signal died(victim: Node3D)
+signal practice_revive_requested(victim: Node3D)
 signal moveset_changed(new_moveset: MovesetResource)
 
 @export_group("Combat Tuning")
@@ -178,6 +179,9 @@ var _lucidity_focus_duration: float = 2.25
 var _inspired_strike_timer: float = 0.0
 var _is_lucidity_slowmo_active: bool = false
 var _env_counter_combo_toggle: int = 0
+var _env_grapple_slam_cooldown: float = 0.0
+var auto_revive_in_practice: bool = false
+var _practice_revive_invuln_timer: float = 0.0
 
 
 func _exit_tree() -> void:
@@ -347,6 +351,10 @@ func _physics_process(delta: float) -> void:
 		_recent_vault_timer = maxf(0.0, _recent_vault_timer - delta)
 	if _recent_parry_timer > 0.0:
 		_recent_parry_timer = maxf(0.0, _recent_parry_timer - delta)
+	if _practice_revive_invuln_timer > 0.0:
+		_practice_revive_invuln_timer = maxf(0.0, _practice_revive_invuln_timer - delta)
+	if _env_grapple_slam_cooldown > 0.0:
+		_env_grapple_slam_cooldown = maxf(0.0, _env_grapple_slam_cooldown - delta)
 	_tick_body_pain_and_stumble(delta)
 
 	# Reinicio del índice de combo si pasa demasiado tiempo entre golpes
@@ -1517,7 +1525,15 @@ func _execute_arkham_counter_on(attacker: Node3D, plan: Dictionary) -> bool:
 	var style: CombatEnums.CounterStyle = plan.get("style", CombatEnums.CounterStyle.ARM_TRAP_TAKEDOWN) as CombatEnums.CounterStyle
 	var is_ko: bool = bool(plan.get("is_ko_finisher", false))
 
-	# COMBINACIÓN CREATIVA CON OBJETO GRANDE CERCANO: si hay una caja grande/mesa junto al rival,
+	# COMBINACIÓN FÍSICA DE AGARRE + ARRASTRE + ESTAMPA: si hay una mesa, caja, barandal o pared cerca,
+	# el jugador agarra físicamente al rival, lo lleva corriendo hasta el objeto y lo estampa según el tipo de superficie!
+	if style != CombatEnums.CounterStyle.LEDGE_THROW_COUNTER and env_component != null and not _is_node_boss(attacker):
+		var slam_surf: Dictionary = env_component.find_environmental_slam_surface(attacker.global_position, _get_forward_dir(), 3.25)
+		if bool(slam_surf.get("found", false)):
+			if try_environmental_grapple_slam(attacker, slam_surf, true):
+				return true
+
+	# COMBINACIÓN CREATIVA CON OBJETO GRANDE CERCANO (respaldo para jefes / casos especiales):
 	# el contraataque lo estampa contra el objeto o lo empuja contra el objeto y remata al rebote!
 	var env_obs: InteractiveObstacle = null
 	var env_combo_mode: int = 0 # 0 = normal, 1 = estampa contra objeto, 2 = empuje contra objeto + golpe de remate KO
@@ -1598,6 +1614,192 @@ func _execute_arkham_counter_on(attacker: Node3D, plan: Dictionary) -> bool:
 		elif env_combo_mode == 2:
 			SoundManager.play_sfx_3d(&"punch_heavy", attacker.global_position + Vector3(0.0, 1.38, 0.0), 3.0, 0.86, 120)
 		_deliver_arkham_counter_impact(attacker, plan)
+	)
+	return true
+
+
+## Agarra físicamente al rival (`[E]`), lo lleva corriendo hacia el objeto/superficie (mesa, caja, barandal o pared)
+## y ejecuta una estampa diferenciada con animación dedicada, cámara lenta breve, sacudida e impacto real del objeto.
+func try_environmental_grapple_slam(victim: Node3D, surface: Dictionary, from_counter: bool = false) -> bool:
+	if owner_body == null or victim == null or not is_instance_valid(victim) or not is_alive():
+		return false
+	if not bool(surface.get("found", false)):
+		return false
+	if _is_node_boss(victim):
+		return false
+	if not from_counter:
+		if _env_grapple_slam_cooldown > 0.0:
+			return false
+		if current_state not in [
+			CombatEnums.CombatState.IDLE,
+			CombatEnums.CombatState.MOVING,
+			CombatEnums.CombatState.GUARDING,
+			CombatEnums.CombatState.PLANTED_SLIP,
+		]:
+			return false
+		if not has_stamina(12.0):
+			return false
+		if owner_body.global_position.distance_to(victim.global_position) > 2.35:
+			return false
+
+	var victim_combat: CombatComponent = _get_combat_component(victim)
+	if victim_combat == null or not victim_combat.is_alive():
+		return false
+	if victim_combat.current_state in [CombatEnums.CombatState.DEAD, CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.TAKEDOWN_VICTIM]:
+		return false
+
+	_cancel_active_attack()
+	if env_component != null and env_component.has_held_small_prop():
+		env_component.drop_held_small_prop()
+	if not from_counter:
+		drain_stamina(14.0)
+		_env_grapple_slam_cooldown = 1.45
+
+	var surf_kind: String = str(surface.get("kind", "wall"))
+	var contact_pt: Vector3 = surface.get("contact_point", victim.global_position) as Vector3
+	var surf_normal: Vector3 = surface.get("surface_normal", -_get_forward_dir()) as Vector3
+	surf_normal.y = 0.0
+	if surf_normal.length_squared() < 0.01:
+		surf_normal = -_get_forward_dir()
+	else:
+		surf_normal = surf_normal.normalized()
+	var drive_dir: Vector3 = surface.get("drive_dir", -surf_normal) as Vector3
+	drive_dir.y = 0.0
+	if drive_dir.length_squared() < 0.01:
+		drive_dir = -surf_normal
+	else:
+		drive_dir = drive_dir.normalized()
+
+	var obs_ctrl: InteractiveObstacle = surface.get("obstacle", null) as InteractiveObstacle
+	var surf_node: Node3D = surface.get("node", null) as Node3D
+
+	# Destinos físicos exactos: víctima pegada a la cara del objeto, jugador justo detrás conduciéndola con las manos
+	var victim_stand_offset: float = 0.36 if surf_kind in ["table", "crate", "railing"] else 0.44
+	var victim_dest: Vector3 = Vector3(contact_pt.x, owner_body.global_position.y, contact_pt.z) + surf_normal * victim_stand_offset
+	var attacker_dest: Vector3 = victim_dest - drive_dir * 0.78
+	var carry_start_vic: Vector3 = owner_body.global_position + drive_dir * 0.74
+	carry_start_vic.y = victim.global_position.y
+
+	var carry_dur: float = clampf(owner_body.global_position.distance_to(attacker_dest) * 0.14 + 0.24, 0.28, 0.46)
+	var slam_dur: float = 0.38
+	var total_dur: float = carry_dur + slam_dur
+
+	soft_lock_target = victim
+	_set_state(CombatEnums.CombatState.COUNTERING)
+	_state_timer = total_dur
+	victim_combat.enter_grappled_victim_phase(0, total_dur + 0.10, owner_body)
+
+	# Orientar al atacante hacia el objeto y a la víctima en la dirección de empuje
+	var drive_yaw: float = atan2(-drive_dir.x, -drive_dir.z)
+	if visual_root != null:
+		visual_root.rotation.y = drive_yaw
+	if victim is FighterBase and (victim as FighterBase).visual_root != null:
+		var vic_vr: Node3D = (victim as FighterBase).visual_root
+		vic_vr.rotation.y = atan2(drive_dir.x, drive_dir.z) if surf_kind == "wall" else drive_yaw
+
+	var att_anim: ProceduralStickmanAnimator = visual_root.get_node_or_null("StickmanAnimator") as ProceduralStickmanAnimator if visual_root != null else null
+	var vic_anim: ProceduralStickmanAnimator = (victim as FighterBase).stickman_animator if victim is FighterBase else null
+	if att_anim != null:
+		att_anim.play_env_interaction(&"env_slam_grab_carry", carry_dur)
+	if vic_anim != null:
+		vic_anim.play_env_interaction(&"env_victim_dragged", carry_dur)
+
+	SoundManager.play_sfx_3d(&"exert_heavy", owner_body.global_position + Vector3(0.0, 1.45, 0.0), 0.2, 0.96, 120)
+	SoundManager.play_sfx_3d(&"shove_impact", victim.global_position + Vector3(0.0, 1.15, 0.0), -0.5, 1.05, 80)
+
+	# Título descriptivo según el objeto real contra el que lo estampas
+	var title_txt: String = "★ ESTAMPA CONTRA PARED"
+	match surf_kind:
+		"table":
+			title_txt = "★ ESTAMPA CONTRA MESA"
+		"crate":
+			title_txt = "★ ESTAMPA CONTRA CAJA"
+		"railing":
+			title_txt = "★ ESTAMPA EN BARANDAL"
+	arkham_counter_executed.emit(victim, {"title": title_txt, "env_object_combo": 1})
+
+	# FASE 1: Llevar físicamente al rival hasta la cara del objeto (jugador y víctima se desplazan juntos)
+	var carry_tw: Tween = create_tween()
+	carry_tw.set_parallel(true)
+	carry_tw.tween_property(owner_body, "global_position", attacker_dest, carry_dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	carry_tw.tween_property(victim, "global_position", victim_dest, carry_dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return true
+
+	# FASE 2: Estampado diferenciado según superficie al llegar al objeto
+	tree.create_timer(carry_dur).timeout.connect(func() -> void:
+		if not is_instance_valid(self) or not is_alive() or not is_instance_valid(victim):
+			return
+		var slam_anim_name: StringName = &"env_slam_wall"
+		var vic_slam_anim: StringName = &"env_victim_slammed_wall"
+		var hp_dmg: float = 28.0
+		var st_dmg: float = 68.0
+		match surf_kind:
+			"table":
+				slam_anim_name = &"env_slam_table"
+				vic_slam_anim = &"env_victim_slammed_table"
+				hp_dmg = 34.0
+				st_dmg = 82.0
+			"crate":
+				slam_anim_name = &"env_slam_crate"
+				vic_slam_anim = &"env_victim_slammed_crate"
+				hp_dmg = 32.0
+				st_dmg = 78.0
+			"railing":
+				slam_anim_name = &"env_slam_railing"
+				vic_slam_anim = &"env_victim_slammed_railing"
+				hp_dmg = 30.0
+				st_dmg = 85.0
+
+		if att_anim != null and is_instance_valid(att_anim):
+			att_anim.play_env_interaction(slam_anim_name, slam_dur)
+		if vic_anim != null and is_instance_valid(vic_anim):
+			vic_anim.play_env_interaction(vic_slam_anim, slam_dur)
+
+		# Impacto exacto en el pico del golpe (0.14s dentro de la fase de estampa)
+		var impact_tree: SceneTree = get_tree()
+		if impact_tree == null:
+			return
+		impact_tree.create_timer(0.14).timeout.connect(func() -> void:
+			if not is_instance_valid(self) or not is_alive() or not is_instance_valid(victim):
+				return
+			# Reacción física real del objeto estampado
+			if obs_ctrl != null and is_instance_valid(obs_ctrl):
+				obs_ctrl.apply_physical_impact(drive_dir, 2.15, 58.0)
+			elif surf_node != null and is_instance_valid(surf_node) and surf_node.is_in_group(EnvironmentInteractionComponent.GROUP_DOOR):
+				var door_c: InteractiveDoor = env_component._resolve_door_controller(surf_node) if env_component != null else null
+				if door_c != null:
+					door_c.slam_with_body(victim, drive_dir, 1.55)
+
+			var fx_pos: Vector3 = victim.global_position + Vector3(0.0, 1.12, 0.0)
+			SoundManager.play_sfx_3d(&"wall_slam", fx_pos, 3.0, 0.84 if surf_kind != "railing" else 1.18, 120)
+			SoundManager.play_sfx_3d(&"punch_heavy", fx_pos, 2.2, 0.88, 110)
+			camera_impact_impulse.emit(0.68)
+			if target_group == &"enemies":
+				_trigger_counter_slowmo(0.40, 0.26)
+
+			var vic_c: CombatComponent = _get_combat_component(victim)
+			var should_ko: bool = (
+				vic_c != null
+				and (vic_c.current_hp <= vic_c.max_hp * 0.56 or vic_c.current_structure <= vic_c.max_structure * 0.45)
+			)
+			var slam_atk: AttackData = AttackData.new()
+			slam_atk.attack_id = &"env_grapple_slam"
+			slam_atk.display_name = title_txt
+			slam_atk.attack_type = CombatEnums.AttackType.ENVIRONMENTAL
+			slam_atk.attack_height = CombatEnums.AttackHeight.HIGH
+			slam_atk.hp_damage = maxf(hp_dmg, vic_c.current_hp + 15.0) if (should_ko and vic_c != null) else hp_dmg
+			slam_atk.structure_damage = st_dmg
+			slam_atk.guard_break = true
+			slam_atk.is_ko_finisher = true
+			slam_atk.knockback_force = 6.2 if surf_kind == "railing" else 4.8
+
+			var out_dir: Vector3 = drive_dir if surf_kind == "railing" else surf_normal
+			if victim.has_method(&"receive_hit"):
+				victim.call(&"receive_hit", owner_body, slam_atk, out_dir, fx_pos)
+		)
 	)
 	return true
 
@@ -3039,6 +3241,8 @@ func receive_hit(
 	forced_body_part: int = -1
 ) -> bool:
 	if not is_alive() or attack_data == null:
+		return false
+	if _practice_revive_invuln_timer > 0.0:
 		return false
 	if current_state == CombatEnums.CombatState.COUNTERING:
 		return false
@@ -4693,8 +4897,49 @@ func _handle_death() -> void:
 	_cancel_active_attack()
 	_knockback_velocity = Vector3.ZERO
 	_wall_rebound_velocity = Vector3.ZERO
+	if auto_revive_in_practice:
+		revive_in_place(1.8)
+		practice_revive_requested.emit(owner_body)
+		return
 	_set_state(CombatEnums.CombatState.DEAD)
 	died.emit(owner_body)
+
+
+## Revive inmediatamente al personaje en Modo Práctica al 100% sin reiniciar la escena ni perder construcciones.
+func revive_in_place(invuln_duration: float = 1.8) -> void:
+	cancel_slip_approach()
+	_cancel_active_attack()
+	_knockback_velocity = Vector3.ZERO
+	_wall_rebound_velocity = Vector3.ZERO
+	_state_timer = 0.0
+	_stun_total_duration = 0.3
+	_is_exhausted_state = false
+	_pain_flank_bias = 0.0
+	_leg_instability_accum = 0.0
+	_practice_revive_invuln_timer = maxf(0.4, invuln_duration)
+
+	var old_state: CombatEnums.CombatState = current_state
+	current_state = CombatEnums.CombatState.IDLE
+	if old_state != CombatEnums.CombatState.IDLE:
+		state_changed.emit(old_state, CombatEnums.CombatState.IDLE)
+
+	for part: CombatEnums.BodyPart in [
+		CombatEnums.BodyPart.HEAD,
+		CombatEnums.BodyPart.TORSO,
+		CombatEnums.BodyPart.BACK,
+		CombatEnums.BodyPart.LEFT_ARM,
+		CombatEnums.BodyPart.RIGHT_ARM,
+		CombatEnums.BodyPart.LEGS,
+	]:
+		body_integrity[part] = 100.0
+		body_pain[part] = 0.0
+		body_part_damaged.emit(part, 100.0, 100.0, owner_body.global_position if owner_body != null else Vector3.ZERO)
+		pain_state_changed.emit(part, 0.0, CombatEnums.PainCategory.NONE, 0.0)
+
+	_set_hp(max_hp)
+	_set_stamina(max_stamina)
+	_set_structure(max_structure)
+	_refresh_damage_status()
 
 
 func _set_state(new_state: CombatEnums.CombatState) -> void:
