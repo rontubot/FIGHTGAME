@@ -370,6 +370,7 @@ func _on_main_menu_pressed() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if CombatDirector != null:
 		CombatDirector.reset_encounter()
+	CustomStageStorage.clear_pending()
 	if ResourceLoader.exists(main_menu_scene_path):
 		if SceneTransitionLoader != null:
 			SceneTransitionLoader.load_scene(main_menu_scene_path, "MENÚ PRINCIPAL", "Volviendo a selección de escenarios...", Color(0.55, 0.82, 0.92, 1.0), false)

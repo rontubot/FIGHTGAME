@@ -18,6 +18,7 @@ signal prop_shattered(prop: ThrowableProp)
 
 var is_thrown: bool = false
 var is_claimed: bool = false
+var is_held: bool = false
 var thrower: Node3D = null
 var remaining_uses: int = 2
 var _armed_timer: float = 0.0
@@ -108,7 +109,7 @@ func _physics_process(delta: float) -> void:
 
 ## True solo si el objeto está entero, apoyado y quieto en el suelo y fuera de cooldown (jamás relanzable en el aire).
 func can_be_thrown() -> bool:
-	if _is_broken or is_thrown or is_claimed or remaining_uses <= 0:
+	if _is_broken or is_thrown or is_claimed or is_held or remaining_uses <= 0:
 		return false
 	if _needs_ground_settle or _rethrow_cooldown > 0.0:
 		return false
@@ -117,11 +118,59 @@ func can_be_thrown() -> bool:
 	return true
 
 
+## Sujeta o suelta físicamente el objeto en la mano del personaje (sin colisionar ni empujar mientras se lleva).
+func set_held_in_hand(held: bool, holder: Node3D = null) -> void:
+	is_held = held
+	if held:
+		is_claimed = true
+		is_thrown = false
+		_needs_ground_settle = false
+		_ground_settle_timer = 0.0
+		_rethrow_cooldown = 0.0
+		freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		freeze = true
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		collision_layer = 0
+		collision_mask = 0
+		if _fighter_sensor != null:
+			_fighter_sensor.monitoring = false
+		if holder != null and holder is PhysicsBody3D:
+			add_collision_exception_with(holder as PhysicsBody3D)
+		set_interactive_highlight(false)
+	else:
+		collision_layer = 8
+		collision_mask = 9
+		if _fighter_sensor != null:
+			_fighter_sensor.monitoring = true
+		freeze = false
+		sleeping = false
+
+
+## Desplazamiento local desde el origen del prop al punto de agarre natural en la palma.
+func get_hand_hold_local_offset() -> Vector3:
+	var low: String = display_name.to_lower()
+	if low.contains("extintor") or low.contains("extinguisher"):
+		return Vector3(0.0, -0.22, 0.0)
+	if low.contains("microondas") or low.contains("microwave"):
+		return Vector3(0.0, -0.15, 0.0)
+	if low.contains("herramienta") or low.contains("toolbox"):
+		return Vector3(0.0, -0.24, 0.0)
+	if low.contains("bidón") or low.contains("bidon") or low.contains("drum"):
+		return Vector3(0.0, -0.24, 0.0)
+	if low.contains("caja") or low.contains("crate"):
+		return Vector3(0.0, -0.16, 0.0)
+	# Botella / ladrillo / objeto pequeño
+	return Vector3(0.0, -0.16, 0.0)
+
+
 func launch_toward(target_world_pos: Vector3, source_actor: Node3D, speed_multiplier: float = 1.0, is_kick_launch: bool = false, custom_origin: Vector3 = Vector3.ZERO) -> void:
 	if _is_broken or is_thrown or remaining_uses <= 0:
 		return
-	if _needs_ground_settle or _rethrow_cooldown > 0.0:
+	if not is_held and (_needs_ground_settle or _rethrow_cooldown > 0.0):
 		return
+	if is_held:
+		set_held_in_hand(false, source_actor)
 	_clear_evaded_exceptions()
 	_clear_projectile_notifications()
 	thrower = source_actor
@@ -135,24 +184,32 @@ func launch_toward(target_world_pos: Vector3, source_actor: Node3D, speed_multip
 	if source_actor is PhysicsBody3D:
 		add_collision_exception_with(source_actor)
 
+	var origin: Vector3
 	if custom_origin != Vector3.ZERO:
+		# Sale desde la posición exacta de la mano al final del latigazo (sin saltos ni teletransporte)
 		global_position = custom_origin
+		origin = custom_origin
 	else:
-		# Elevar levemente del suelo al lanzar/patear para evitar roce inmediato en el frame 0
+		# Elevar levemente del suelo al patear para evitar roce inmediato en el frame 0
 		global_position += Vector3(0.0, 0.16 if is_kick_launch else 0.14, 0.0)
-	var origin: Vector3 = global_position + Vector3(0.0, 0.14 if is_kick_launch else 0.24, 0.0)
+		origin = global_position + Vector3(0.0, 0.14 if is_kick_launch else 0.18, 0.0)
 	var target_h: float = 0.78 if is_kick_launch else 1.05
 	var to_target: Vector3 = (target_world_pos + Vector3(0.0, target_h, 0.0)) - origin
 	var dist: float = to_target.length()
 	var dir: Vector3 = to_target.normalized() if dist > 0.05 else (-source_actor.global_transform.basis.z if source_actor != null else Vector3.FORWARD)
-	var arc_lift: float = clampf(dist * (0.055 if is_kick_launch else 0.042), 0.10 if is_kick_launch else 0.07, 0.34)
+	# Compensación balística real de gravedad (g * t / (2 * v)) para que el objeto siga exactamente hacia donde se mandó
+	var launch_spd: float = throw_speed * speed_multiplier
+	var flight_t: float = clampf(dist / maxf(6.0, launch_spd), 0.04, 1.25)
+	var grav_comp: float = clampf(4.9 * flight_t / maxf(6.0, launch_spd), 0.02, 0.30)
+	var arc_lift: float = clampf(dist * 0.055, 0.10, 0.30) if is_kick_launch else grav_comp
 	var launch_dir: Vector3 = (dir + Vector3(0.0, arc_lift, 0.0)).normalized()
 
 	freeze = false
+	sleeping = false
 	continuous_cd = true
-	linear_damp = 0.12
+	linear_damp = 0.10
 	angular_damp = 0.25
-	linear_velocity = launch_dir * (throw_speed * speed_multiplier)
+	linear_velocity = launch_dir * launch_spd
 	if is_kick_launch:
 		angular_velocity = Vector3(randf_range(9.0, 15.0), randf_range(-5.0, 5.0), randf_range(-10.0, 10.0))
 	else:
@@ -566,23 +623,18 @@ func _spawn_shatter_debris() -> void:
 		if mat is StandardMaterial3D:
 			debris_col = (mat as StandardMaterial3D).albedo_color
 
-	var particles: GPUParticles3D = GPUParticles3D.new()
+	var particles: CPUParticles3D = CPUParticles3D.new()
 	particles.one_shot = true
 	particles.explosiveness = 0.96
-	particles.amount = 16
+	particles.amount = 14
 	particles.lifetime = 0.55
-
-	var pmat: ParticleProcessMaterial = ParticleProcessMaterial.new()
-	pmat.direction = Vector3(0.0, 0.55, 0.0)
-	pmat.spread = 140.0
-	pmat.initial_velocity_min = 2.2
-	pmat.initial_velocity_max = 5.4
-	pmat.gravity = Vector3(0.0, -11.5, 0.0)
-	pmat.angular_velocity_min = -320.0
-	pmat.angular_velocity_max = 320.0
-	pmat.scale_min = 0.65
-	pmat.scale_max = 1.35
-	particles.process_material = pmat
+	particles.direction = Vector3(0.0, 0.55, 0.0)
+	particles.spread = 140.0
+	particles.initial_velocity_min = 2.2
+	particles.initial_velocity_max = 5.4
+	particles.gravity = Vector3(0.0, -11.5, 0.0)
+	particles.scale_amount_min = 0.65
+	particles.scale_amount_max = 1.35
 
 	var shard: BoxMesh = BoxMesh.new()
 	shard.size = Vector3(0.07, 0.05, 0.09)
@@ -590,7 +642,7 @@ func _spawn_shatter_debris() -> void:
 	smat.albedo_color = debris_col
 	smat.roughness = 0.45
 	shard.material = smat
-	particles.draw_pass_1 = shard
+	particles.mesh = shard
 
 	tree.current_scene.add_child(particles)
 	particles.global_position = global_position + Vector3(0.0, 0.18, 0.0)

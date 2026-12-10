@@ -119,6 +119,9 @@ func _ready() -> void:
 				_blur_vignette *= 0.12
 				_show_feedback("★ LUCIDEZ — CONTRAATAQUE RÁPIDO", Color(0.40, 0.98, 0.84, 1.0), 1.6)
 			)
+			_player.combat_component.lucidity_focus_triggered.connect(func(_r: float, _i: float) -> void:
+				trigger_motion_blur_burst(Vector2.ZERO, 0.40, 0.52)
+			)
 			_player.combat_component.inspired_strike_executed.connect(func(atk: AttackData) -> void:
 				var sx: float = -1.0 if (atk != null and atk.hitbox_socket in [&"hand_l", &"foot_l"]) else 1.0
 				trigger_motion_blur_burst(Vector2(sx, -0.10), 0.48, 0.36)
@@ -372,6 +375,10 @@ func _update_impact_blur_overlay(delta: float) -> void:
 
 		var dir_strength: float = clampf(target_mb_vec.length() / 0.013, 0.0, 0.82)
 		target_mb_strength = clampf(maxf(maxf(spd_w * 0.52, dir_strength), _motion_burst_strength), 0.0, 0.78)
+		# Durante Inspiración / Lucidez: añadir desenfoque de movimiento radial leve y fluido en los bordes
+		if lucid_w > 0.02:
+			target_mb_radial = maxf(target_mb_radial, lucid_w * 0.44)
+			target_mb_strength = maxf(target_mb_strength, lucid_w * 0.38)
 	else:
 		_prev_cam_ready = false
 

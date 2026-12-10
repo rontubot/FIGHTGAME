@@ -44,6 +44,17 @@
       "scene_path": "res://scenes/stages/daredevil_stairwell_stage_04.tscn",
       "config_path": "res://data/stages/stage_04_stairwell.json",
       "unlocked": true
+    },
+    {
+      "stage_id": "stage_practice_sandbox",
+      "stage_number": 5,
+      "title": "Modo Práctica / Editor",
+      "subtitle": "Cuarto blanco infinito cuadriculado, sparring y editor de escenarios",
+      "description": "Entrena combos, esquives, agarres/lanzamientos e Inspiración en un espacio blanco infinito cuadriculado, o construye tus propios escenarios 3D con paredes, puertas, armas y enemigos para guardarlos en MIS CREACIONES.",
+      "difficulty": "PRÁCTICA",
+      "scene_path": "res://scenes/stages/practice_sandbox_stage.tscn",
+      "config_path": "",
+      "unlocked": true
     }
   ]
 }

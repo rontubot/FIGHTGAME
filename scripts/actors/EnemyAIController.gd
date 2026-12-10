@@ -26,6 +26,7 @@ enum NPCPersonality {
 @onready var status_label: Label3D = get_node_or_null("StatusLabel3D") as Label3D
 
 var is_combat_active: bool = false
+var is_practice_dummy: bool = false
 var is_boss_waiting: bool = false
 var alert_state: CombatEnums.NPCAlertState = CombatEnums.NPCAlertState.CONVERSING_IDLE
 var awareness: float = 0.0
@@ -396,6 +397,8 @@ func _process_boss_waiting(delta: float) -> void:
 
 
 func activate_combat(propagate_to_allies: bool = false) -> void:
+	if is_practice_dummy:
+		return
 	if is_combat_active:
 		return
 	is_combat_active = true
@@ -447,6 +450,21 @@ func _physics_process(delta: float) -> void:
 		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
 		move_and_slide()
+		return
+
+	if is_practice_dummy:
+		is_combat_active = false
+		is_unaware_for_stealth = false
+		velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
+		var p_ref: FighterBase = CombatDirector.player_target if CombatDirector != null else null
+		if p_ref != null and is_instance_valid(p_ref) and combat_component.can_move():
+			var to_p: Vector3 = p_ref.global_position - global_position
+			to_p.y = 0.0
+			if to_p.length_squared() > 0.04:
+				rotate_visual_toward(to_p, clampf(delta * 5.0, 0.0, 1.0))
+		move_and_slide()
+		update_locomotion_animation(velocity)
 		return
 
 	# MODO JEFE OBSERVANDO EN DUELO DE HONOR: estudia al jugador y espera hasta que acabe con todos (salvo que lo ataques)

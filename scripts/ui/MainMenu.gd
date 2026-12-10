@@ -47,9 +47,12 @@ class NeonCornerBrackets:
 
 
 var _stages: Array[Dictionary] = []
+var _custom_creations: Array[Dictionary] = []
 var _selected_stage_index: int = 0
 var _selected_menu_index: int = 0
 var _stage_drawer_open: bool = false
+var _showing_creations_tab: bool = false
+var _delete_confirm_path: String = ""
 
 var _alley_backdrop: MainMenuAlleyBackdrop3D = null
 var _menu_buttons: Array[Button] = []
@@ -61,6 +64,9 @@ var _bracket_ready: bool = false
 var _stage_drawer_root: Control = null
 var _stage_list_vbox: VBoxContainer = null
 var _stage_buttons: Array[Button] = []
+var _tab_official_btn: Button = null
+var _tab_creations_btn: Button = null
+var _list_heading_lbl: Label = null
 var _right_panel_style: StyleBoxFlat = null
 var _banner_strip: ColorRect = null
 var _detail_kicker: Label = null
@@ -68,6 +74,9 @@ var _detail_title: Label = null
 var _detail_subtitle: Label = null
 var _detail_desc: Label = null
 var _detail_diff_pill: Label = null
+var _creation_actions_row: HBoxContainer = null
+var _edit_creation_button: Button = null
+var _delete_creation_button: Button = null
 var _play_stage_button: Button = null
 var _status_label: Label = null
 
@@ -83,14 +92,14 @@ func _ready() -> void:
 		CombatDirector.reset_encounter()
 	if SoundManager != null:
 		SoundManager.stop_alley_ambience()
+	CustomStageStorage.clear_pending()
 
 	_load_stages_catalog()
+	_load_custom_creations()
 	_build_3d_backdrop()
 	_build_main_overlay_ui()
 	_build_stage_selector_drawer()
-	_populate_stage_cards()
-	if not _stages.is_empty():
-		_select_stage(0)
+	_set_drawer_category(false)
 	_select_menu_item(0)
 
 
@@ -142,14 +151,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if _stage_drawer_open:
+		var active_list: Array[Dictionary] = _get_active_stage_list()
 		if event.is_action_pressed(&"ui_cancel"):
 			_set_stage_drawer_open(false)
 			get_viewport().set_input_as_handled()
-		elif event.is_action_pressed(&"ui_down") and not _stages.is_empty():
-			_select_stage((_selected_stage_index + 1) % _stages.size())
+		elif event.is_action_pressed(&"ui_left") and _showing_creations_tab:
+			_set_drawer_category(false)
 			get_viewport().set_input_as_handled()
-		elif event.is_action_pressed(&"ui_up") and not _stages.is_empty():
-			_select_stage((_selected_stage_index - 1 + _stages.size()) % _stages.size())
+		elif event.is_action_pressed(&"ui_right") and not _showing_creations_tab:
+			_set_drawer_category(true)
+			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed(&"ui_down") and not active_list.is_empty():
+			_select_stage((_selected_stage_index + 1) % active_list.size())
+			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed(&"ui_up") and not active_list.is_empty():
+			_select_stage((_selected_stage_index - 1 + active_list.size()) % active_list.size())
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed(&"ui_accept") and _play_stage_button != null and not _play_stage_button.disabled:
 			_on_play_selected_stage()
@@ -194,6 +210,14 @@ func _load_stages_catalog() -> void:
 			"scene_path": "res://scenes/stages/alley_stage_01.tscn",
 			"unlocked": true,
 		})
+
+
+func _load_custom_creations() -> void:
+	_custom_creations = CustomStageStorage.list_creations()
+
+
+func _get_active_stage_list() -> Array[Dictionary]:
+	return _custom_creations if _showing_creations_tab else _stages
 
 
 func _build_3d_backdrop() -> void:
@@ -247,8 +271,9 @@ func _build_main_overlay_ui() -> void:
 	menu_anchor.add_child(menu_vbox)
 
 	var entries: Array[Dictionary] = [
-		{"label": "JUGAR", "action": Callable(self, "_on_play_selected_stage")},
+		{"label": "JUGAR", "action": Callable(self, "_on_quick_play_pressed")},
 		{"label": "ESCENARIOS", "action": Callable(self, "_on_open_stage_drawer")},
+		{"label": "MODO PRÁCTICA", "action": Callable(self, "_on_open_practice_mode")},
 		{"label": "OPCIONES", "action": Callable(self, "_on_open_settings")},
 	]
 	if not OS.has_feature("web"):
@@ -399,11 +424,31 @@ func _build_stage_selector_drawer() -> void:
 	left_vbox.add_theme_constant_override("separation", 10)
 	left_panel.add_child(left_vbox)
 
-	var list_heading: Label = Label.new()
-	list_heading.text = "ESCENARIOS (%d)" % _stages.size()
-	list_heading.add_theme_font_size_override("font_size", 13)
-	list_heading.modulate = Color(0.72, 0.88, 0.80, 0.92)
-	left_vbox.add_child(list_heading)
+	var tab_row: HBoxContainer = HBoxContainer.new()
+	tab_row.add_theme_constant_override("separation", 8)
+	left_vbox.add_child(tab_row)
+
+	_tab_official_btn = Button.new()
+	_tab_official_btn.text = "ESCENARIOS"
+	_tab_official_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_official_btn.custom_minimum_size = Vector2(0, 36)
+	_tab_official_btn.add_theme_font_size_override("font_size", 12)
+	_tab_official_btn.pressed.connect(func() -> void: _set_drawer_category(false))
+	tab_row.add_child(_tab_official_btn)
+
+	_tab_creations_btn = Button.new()
+	_tab_creations_btn.text = "MIS CREACIONES"
+	_tab_creations_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_creations_btn.custom_minimum_size = Vector2(0, 36)
+	_tab_creations_btn.add_theme_font_size_override("font_size", 12)
+	_tab_creations_btn.pressed.connect(func() -> void: _set_drawer_category(true))
+	tab_row.add_child(_tab_creations_btn)
+
+	_list_heading_lbl = Label.new()
+	_list_heading_lbl.text = "ESCENARIOS (%d)" % _stages.size()
+	_list_heading_lbl.add_theme_font_size_override("font_size", 12)
+	_list_heading_lbl.modulate = Color(0.72, 0.88, 0.80, 0.92)
+	left_vbox.add_child(_list_heading_lbl)
 
 	var scroll: ScrollContainer = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -498,6 +543,28 @@ func _build_stage_selector_drawer() -> void:
 	_status_label.modulate = Color(1.0, 0.48, 0.36, 0.95)
 	right_vbox.add_child(_status_label)
 
+	_creation_actions_row = HBoxContainer.new()
+	_creation_actions_row.add_theme_constant_override("separation", 10)
+	_creation_actions_row.visible = false
+	right_vbox.add_child(_creation_actions_row)
+
+	_edit_creation_button = Button.new()
+	_edit_creation_button.text = "EDITAR EN EDITOR 3D"
+	_edit_creation_button.custom_minimum_size = Vector2(0, 40)
+	_edit_creation_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_edit_creation_button.add_theme_font_size_override("font_size", 13)
+	_style_sleek_button(_edit_creation_button, Color(0.08, 0.16, 0.24, 0.92), Color(0.32, 0.78, 1.0, 0.78))
+	_edit_creation_button.pressed.connect(_on_edit_selected_creation)
+	_creation_actions_row.add_child(_edit_creation_button)
+
+	_delete_creation_button = Button.new()
+	_delete_creation_button.text = "ELIMINAR"
+	_delete_creation_button.custom_minimum_size = Vector2(140, 40)
+	_delete_creation_button.add_theme_font_size_override("font_size", 13)
+	_style_sleek_button(_delete_creation_button, Color(0.24, 0.08, 0.10, 0.92), Color(0.95, 0.36, 0.36, 0.78))
+	_delete_creation_button.pressed.connect(_on_delete_selected_creation)
+	_creation_actions_row.add_child(_delete_creation_button)
+
 	_play_stage_button = Button.new()
 	_play_stage_button.text = "INICIAR STAGE"
 	_play_stage_button.custom_minimum_size = Vector2(240, 52)
@@ -516,7 +583,35 @@ func _set_stage_drawer_open(open_state: bool) -> void:
 
 
 func _on_open_stage_drawer() -> void:
+	_load_custom_creations()
+	_set_drawer_category(_showing_creations_tab)
 	_set_stage_drawer_open(true)
+
+
+func _on_open_practice_mode() -> void:
+	CustomStageStorage.clear_pending()
+	_launch_scene(
+		CustomStageStorage.PRACTICE_SCENE_PATH,
+		"Modo Práctica / Editor",
+		"Cuarto blanco cuadriculado infinito y editor de escenarios 3D...",
+		Color(0.28, 0.86, 1.0, 1.0)
+	)
+
+
+func _on_quick_play_pressed() -> void:
+	if _stages.is_empty():
+		return
+	var stage: Dictionary = _stages[0]
+	var scene_path: String = str(stage.get("scene_path", ""))
+	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
+		return
+	CustomStageStorage.clear_pending()
+	_launch_scene(
+		scene_path,
+		str(stage.get("title", "Escenario")),
+		str(stage.get("subtitle", "Cargando mapa y combatientes...")),
+		Color(0.18, 0.96, 0.50, 1.0)
+	)
 
 
 func _on_open_settings() -> void:
@@ -528,6 +623,43 @@ func _on_quit_pressed() -> void:
 	get_tree().quit()
 
 
+func _set_drawer_category(show_creations: bool) -> void:
+	_showing_creations_tab = show_creations
+	_delete_confirm_path = ""
+	_update_drawer_tab_styles()
+	_populate_stage_cards()
+	var active_list: Array[Dictionary] = _get_active_stage_list()
+	if active_list.is_empty():
+		_selected_stage_index = -1
+		_show_empty_creations_dossier()
+	else:
+		_select_stage(clampi(_selected_stage_index, 0, active_list.size() - 1))
+
+
+func _update_drawer_tab_styles() -> void:
+	if _tab_official_btn != null:
+		_tab_official_btn.text = "ESCENARIOS (%d)" % _stages.size()
+		var off_active: bool = not _showing_creations_tab
+		_style_sleek_button(
+			_tab_official_btn,
+			Color(0.08, 0.22, 0.16, 0.95) if off_active else Color(0.05, 0.07, 0.09, 0.78),
+			Color(0.18, 0.96, 0.50, 0.90) if off_active else Color(0.24, 0.34, 0.38, 0.40)
+		)
+	if _tab_creations_btn != null:
+		_tab_creations_btn.text = "MIS CREACIONES (%d)" % _custom_creations.size()
+		var cre_active: bool = _showing_creations_tab
+		_style_sleek_button(
+			_tab_creations_btn,
+			Color(0.08, 0.18, 0.26, 0.95) if cre_active else Color(0.05, 0.07, 0.09, 0.78),
+			Color(0.28, 0.86, 1.0, 0.92) if cre_active else Color(0.24, 0.34, 0.38, 0.40)
+		)
+	if _list_heading_lbl != null:
+		if _showing_creations_tab:
+			_list_heading_lbl.text = "MIS CREACIONES GUARDADAS (%d)" % _custom_creations.size()
+		else:
+			_list_heading_lbl.text = "ESCENARIOS OFICIALES (%d)" % _stages.size()
+
+
 func _populate_stage_cards() -> void:
 	_stage_buttons.clear()
 	if _stage_list_vbox == null:
@@ -535,8 +667,19 @@ func _populate_stage_cards() -> void:
 	for child: Node in _stage_list_vbox.get_children():
 		child.queue_free()
 
-	for i: int in range(_stages.size()):
-		var stage: Dictionary = _stages[i]
+	var active_list: Array[Dictionary] = _get_active_stage_list()
+	if active_list.is_empty():
+		var empty_lbl: Label = Label.new()
+		empty_lbl.text = "Aún no tienes escenarios guardados.\n\nEntra a MODO PRÁCTICA, construye o prueba tu arena en el Editor 3D ([TAB]) y guárdala para verla aquí."
+		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty_lbl.add_theme_font_size_override("font_size", 13)
+		empty_lbl.modulate = Color(0.72, 0.84, 0.90, 0.85)
+		_stage_list_vbox.add_child(empty_lbl)
+		return
+
+	for i: int in range(active_list.size()):
+		var stage: Dictionary = active_list[i]
+		var is_custom: bool = bool(stage.get("is_custom_creation", false))
 		var num: int = int(stage.get("stage_number", i + 1))
 		var title: String = str(stage.get("title", "Stage %d" % num))
 		var diff: String = str(stage.get("difficulty", "NORMAL"))
@@ -549,19 +692,54 @@ func _populate_stage_cards() -> void:
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.add_theme_font_size_override("font_size", 14)
-		var state_tag: String = "● LISTO" if playable else "○ PRÓXIMAMENTE"
-		btn.text = "  0%d  |  %s\n  %s   •   %s" % [num, title.to_upper(), state_tag, diff]
+		if is_custom:
+			var obj_cnt: int = int(stage.get("object_count", 0))
+			var ene_cnt: int = int(stage.get("enemy_count", 0))
+			btn.text = "  ★  |  %s\n  %d OBJETOS  •  %d ENEMIGOS  •  %s" % [title.to_upper(), obj_cnt, ene_cnt, diff]
+		else:
+			var state_tag: String = "● LISTO" if playable else "○ PRÓXIMAMENTE"
+			btn.text = "  0%d  |  %s\n  %s   •   %s" % [num, title.to_upper(), state_tag, diff]
 		var idx: int = i
 		btn.pressed.connect(func() -> void: _select_stage(idx))
 		_stage_list_vbox.add_child(btn)
 		_stage_buttons.append(btn)
 
 
+func _show_empty_creations_dossier() -> void:
+	_target_accent = Color(0.28, 0.86, 1.0, 1.0)
+	if _detail_kicker != null:
+		_detail_kicker.text = "MIS CREACIONES  //  SIN NIVELES GUARDADOS"
+		_detail_kicker.modulate = _target_accent.lightened(0.25)
+	if _detail_title != null:
+		_detail_title.text = "CREA TU PRIMER ESCENARIO"
+	if _detail_subtitle != null:
+		_detail_subtitle.text = "Cuarto blanco cuadriculado infinito + Editor de Escenarios 3D"
+	if _detail_desc != null:
+		_detail_desc.text = "Entra al Modo Práctica, coloca muros, plataformas, puertas, objetos arrojadizos y enemigos, y guárdalo en la pestaña GUARDAR. Todas tus creaciones aparecerán aquí listas para jugar o volver a editar."
+	if _detail_diff_pill != null:
+		_detail_diff_pill.text = "[ SANDBOX ]"
+		_detail_diff_pill.modulate = _target_accent
+	if _creation_actions_row != null:
+		_creation_actions_row.visible = false
+	if _play_stage_button != null:
+		_play_stage_button.disabled = false
+		_play_stage_button.text = "ABRIR MODO PRÁCTICA / EDITOR"
+		_style_sleek_button(_play_stage_button, _target_accent.darkened(0.32), _target_accent)
+	if _status_label != null:
+		_status_label.text = ""
+
+
 func _select_stage(index: int) -> void:
-	if index < 0 or index >= _stages.size():
+	var active_list: Array[Dictionary] = _get_active_stage_list()
+	if index < 0 or index >= active_list.size():
 		return
 	_selected_stage_index = index
-	var stage: Dictionary = _stages[index]
+	_delete_confirm_path = ""
+	if _delete_creation_button != null:
+		_delete_creation_button.text = "ELIMINAR"
+
+	var stage: Dictionary = active_list[index]
+	var is_custom: bool = bool(stage.get("is_custom_creation", false))
 	var stage_id: String = str(stage.get("stage_id", ""))
 	var num: int = int(stage.get("stage_number", index + 1))
 	var title: String = str(stage.get("title", "Stage"))
@@ -572,7 +750,17 @@ func _select_stage(index: int) -> void:
 	var scene_path: String = str(stage.get("scene_path", ""))
 	var playable: bool = unlocked and not scene_path.is_empty() and ResourceLoader.exists(scene_path)
 
-	if stage_id.contains("stairwell"):
+	if is_custom:
+		var theme_id: String = str(stage.get("theme", "white_grid"))
+		if theme_id == "night_studio":
+			_target_accent = Color(0.22, 0.96, 0.62, 1.0)
+		elif theme_id == "warm_hall":
+			_target_accent = Color(1.0, 0.68, 0.24, 1.0)
+		else:
+			_target_accent = Color(0.28, 0.86, 1.0, 1.0)
+	elif stage_id.contains("practice"):
+		_target_accent = Color(0.28, 0.86, 1.0, 1.0)
+	elif stage_id.contains("stairwell"):
 		_target_accent = Color(0.96, 0.24, 0.18, 1.0)
 	elif stage_id.contains("daredevil"):
 		_target_accent = Color(1.0, 0.66, 0.22, 1.0)
@@ -582,7 +770,10 @@ func _select_stage(index: int) -> void:
 		_target_accent = Color(0.32, 0.72, 0.96, 1.0)
 
 	if _detail_kicker != null:
-		_detail_kicker.text = "OPERACIÓN 0%d  //  %s" % [num, "DISPONIBLE" if playable else "BLOQUEADO"]
+		if is_custom:
+			_detail_kicker.text = "MIS CREACIONES  //  NIVEL PERSONALIZADO"
+		else:
+			_detail_kicker.text = "OPERACIÓN 0%d  //  %s" % [num, "DISPONIBLE" if playable else "BLOQUEADO"]
 		_detail_kicker.modulate = _target_accent.lightened(0.25)
 	if _detail_title != null:
 		_detail_title.text = title.to_upper()
@@ -593,9 +784,14 @@ func _select_stage(index: int) -> void:
 	if _detail_diff_pill != null:
 		_detail_diff_pill.text = "[ %s ]" % diff
 		_detail_diff_pill.modulate = _target_accent
+	if _creation_actions_row != null:
+		_creation_actions_row.visible = is_custom
 	if _play_stage_button != null:
 		_play_stage_button.disabled = not playable
-		_play_stage_button.text = "INICIAR  —  %s" % title.to_upper() if playable else "ESCENARIO EN DESARROLLO"
+		if is_custom:
+			_play_stage_button.text = "JUGAR CREACIÓN  —  %s" % title.to_upper()
+		else:
+			_play_stage_button.text = "INICIAR  —  %s" % title.to_upper() if playable else "ESCENARIO EN DESARROLLO"
 		_style_sleek_button(_play_stage_button, _target_accent.darkened(0.28) if playable else Color(0.12, 0.14, 0.18, 0.7), _target_accent)
 	if _status_label != null:
 		_status_label.text = "" if playable else "Añade la escena en stages_catalog.json para desbloquear este stage."
@@ -603,27 +799,87 @@ func _select_stage(index: int) -> void:
 	for i: int in range(_stage_buttons.size()):
 		var b: Button = _stage_buttons[i]
 		var is_sel: bool = (i == _selected_stage_index)
-		var st_unlocked: bool = bool(_stages[i].get("unlocked", false))
+		var st_unlocked: bool = bool(active_list[i].get("unlocked", false))
 		var bg_c: Color = Color(0.08, 0.13, 0.15, 0.94) if is_sel else (Color(0.045, 0.065, 0.08, 0.78) if st_unlocked else Color(0.035, 0.045, 0.06, 0.55))
 		var brd_c: Color = _target_accent if is_sel else Color(0.26, 0.36, 0.40, 0.38)
 		_style_stage_card_button(b, bg_c, brd_c, is_sel)
 
 
 func _on_play_selected_stage() -> void:
-	if _selected_stage_index < 0 or _selected_stage_index >= _stages.size():
+	var active_list: Array[Dictionary] = _get_active_stage_list()
+	if _showing_creations_tab and active_list.is_empty():
+		CustomStageStorage.pending_stage_path = ""
+		CustomStageStorage.pending_open_editor = true
+		_launch_scene(
+			CustomStageStorage.PRACTICE_SCENE_PATH,
+			"Modo Práctica / Editor",
+			"Abriendo cuarto blanco cuadriculado infinito y editor 3D...",
+			Color(0.28, 0.86, 1.0, 1.0)
+		)
 		return
-	var stage: Dictionary = _stages[_selected_stage_index]
+	if _selected_stage_index < 0 or _selected_stage_index >= active_list.size():
+		return
+	var stage: Dictionary = active_list[_selected_stage_index]
 	var scene_path: String = str(stage.get("scene_path", ""))
 	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
 		if _status_label != null:
 			_status_label.text = "No se encontró la escena del stage: %s" % scene_path
 		return
-	get_tree().paused = false
-	Engine.time_scale = 1.0
+	if bool(stage.get("is_custom_creation", false)):
+		CustomStageStorage.pending_stage_path = str(stage.get("file_path", ""))
+		CustomStageStorage.pending_open_editor = false
+	else:
+		CustomStageStorage.clear_pending()
 	var title_txt: String = str(stage.get("title", "Escenario"))
 	var sub_txt: String = str(stage.get("subtitle", "Cargando mapa y combatientes..."))
+	_launch_scene(scene_path, title_txt, sub_txt, _target_accent)
+
+
+func _on_edit_selected_creation() -> void:
+	if not _showing_creations_tab:
+		return
+	if _selected_stage_index < 0 or _selected_stage_index >= _custom_creations.size():
+		return
+	var stage: Dictionary = _custom_creations[_selected_stage_index]
+	CustomStageStorage.pending_stage_path = str(stage.get("file_path", ""))
+	CustomStageStorage.pending_open_editor = true
+	_launch_scene(
+		CustomStageStorage.PRACTICE_SCENE_PATH,
+		str(stage.get("title", "Mi Creación")),
+		"Abriendo escenario en el Editor 3D...",
+		_target_accent
+	)
+
+
+func _on_delete_selected_creation() -> void:
+	if not _showing_creations_tab:
+		return
+	if _selected_stage_index < 0 or _selected_stage_index >= _custom_creations.size():
+		return
+	var stage: Dictionary = _custom_creations[_selected_stage_index]
+	var fpath: String = str(stage.get("file_path", ""))
+	if fpath.is_empty():
+		return
+	if _delete_confirm_path != fpath:
+		_delete_confirm_path = fpath
+		if _delete_creation_button != null:
+			_delete_creation_button.text = "¿CONFIRMAR?"
+		if _status_label != null:
+			_status_label.text = "Pulsa nuevamente ELIMINAR para borrar '%s'." % str(stage.get("title", ""))
+		return
+	if CustomStageStorage.delete_creation(fpath):
+		_delete_confirm_path = ""
+		_load_custom_creations()
+		_set_drawer_category(true)
+		if _status_label != null:
+			_status_label.text = "Creación eliminada."
+
+
+func _launch_scene(scene_path: String, title_txt: String, sub_txt: String, accent: Color) -> void:
+	get_tree().paused = false
+	Engine.time_scale = 1.0
 	if SceneTransitionLoader != null:
-		SceneTransitionLoader.load_scene(scene_path, title_txt, sub_txt, _target_accent, true)
+		SceneTransitionLoader.load_scene(scene_path, title_txt, sub_txt, accent, true)
 	else:
 		if OS.has_feature("web"):
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

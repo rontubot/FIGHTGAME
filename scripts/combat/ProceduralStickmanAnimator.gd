@@ -233,6 +233,8 @@ var _env_brace_dir_local: Vector3 = Vector3.ZERO
 var _env_action_type: StringName = &""
 var _env_action_elapsed: float = 0.0
 var _env_action_duration: float = 0.28
+## Mano que lleva sujetado un objeto pequeño (-1 = izq, 0 = ninguna, 1 = der)
+var _held_prop_hand_side: int = 0
 ## Cinemática viva de locomoción real (empuje de arranque, giro en el sitio con pasos, vuelo y compresión de aterrizaje)
 var _start_push_weight: float = 0.0
 var _turn_step_weight: float = 0.0
@@ -553,6 +555,10 @@ func play_env_interaction(action_type: StringName, duration: float = 0.28) -> vo
 	_begin_state_crossfade(0.06)
 
 
+func set_held_prop_hand(hand_side: int) -> void:
+	_held_prop_hand_side = clampi(hand_side, -1, 1)
+
+
 func get_door_push_weight() -> float:
 	return _door_push_weight
 
@@ -579,7 +585,7 @@ func get_hand_grip_target(is_left: bool) -> float:
 		if (_env_action_type == &"pickup_ground" or _env_action_type == &"pickup_mid") and not is_left:
 			return 0.12 if eu < 0.48 else 0.96
 		if (_env_action_type == &"prop_throw_r" and not is_left) or (_env_action_type == &"prop_throw_l" and is_left):
-			return 0.84 if eu < 0.50 else 0.06
+			return 0.92 if eu < 0.62 else 0.05
 		if _env_action_type == &"parkour_kong_vault" or _env_action_type == &"parkour_back_vault" or _env_action_type == &"env_obstacle_bump":
 			return 0.04 if eu < 0.78 else 0.72
 		if (_env_action_type == &"parkour_speed_vault_r" or _env_action_type == &"parkour_side_slide_r") and not is_left:
@@ -588,6 +594,9 @@ func get_hand_grip_target(is_left: bool) -> float:
 			return 0.04 if eu < 0.75 else 0.72
 		if _env_action_type == &"parkour_combat_roll":
 			return 0.18 if eu < 0.75 else 0.85
+	# Si lleva un objeto pequeño agarrado en esta mano: dedos cerrados sujetándolo con firmeza
+	if (_held_prop_hand_side < 0 and is_left) or (_held_prop_hand_side > 0 and not is_left):
+		return 0.92
 	# Muerto -> dedos relajados ligeramente curvados (nunca mano tiesa abierta); derribado -> semi-relajados
 	if _combat_state == CombatEnums.CombatState.DEAD:
 		return 0.34
@@ -1723,10 +1732,12 @@ func _compute_target_pose(move_ratio: float, delta: float) -> Dictionary:
 	if _is_sprinting and move_ratio > 0.25 and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
 		var sprint_pose: Dictionary = _pose_athletic_sprint(move_ratio)
 		_apply_door_push_overlay(sprint_pose)
+		_apply_held_prop_carry_overlay(sprint_pose)
 		_apply_vital_condition_overlay(sprint_pose)
 		return sprint_pose
 
 	_apply_door_push_overlay(base_pose)
+	_apply_held_prop_carry_overlay(base_pose)
 	_apply_vital_condition_overlay(base_pose)
 	return base_pose
 
@@ -1810,7 +1821,10 @@ func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: fl
 			return p
 
 		&"prop_throw_r", &"prop_throw_l":
-			# Lanzamiento atlético con UNA sola mano (armado lateral/hombro -> latigazo hacia el objetivo)
+			# Lanzamiento atlético en 3 fases claras:
+			# 1) Armado atrás sobre el hombro (u: 0..0.40) con el objeto viajando en la mano
+			# 2) Latigazo explosivo hacia adelante hasta el punto exacto de suelta (u: 0.40..0.64 -> release en u=0.62)
+			# 3) Acompañamiento / follow-through natural tras soltar (u: 0.64..1.0)
 			var is_left_throw: bool = (action_type == &"prop_throw_l")
 			var sgn: float = -1.0 if is_left_throw else 1.0
 			var t_clav: String = "clavicle_l" if is_left_throw else "clavicle_r"
@@ -1819,32 +1833,45 @@ func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: fl
 			var t_wr: String = "wrist_l" if is_left_throw else "wrist_r"
 			var o_sh: String = "shoulder_r" if is_left_throw else "shoulder_l"
 			var o_el: String = "elbow_r" if is_left_throw else "elbow_l"
-			if u < 0.44:
-				var w: float = smoothstep(0.0, 1.0, u / 0.44)
-				p["pelvis_pos"] = Vector3(sgn * 0.05 * w, 0.87 - 0.03 * w, 0.05 * w)
-				p["pelvis"] = Vector3(0.0, -sgn * 30.0 * w, -sgn * 4.0 * w)
-				p["waist"] = Vector3(-4.0 * w, -sgn * 22.0 * w, -sgn * 6.0 * w)
-				p["chest"] = Vector3(-2.0 * w, -sgn * 26.0 * w, -sgn * 6.0 * w)
-				p["head"] = Vector3(0.0, sgn * 26.0 * w, 0.0)
-				p[t_clav] = Vector3(4.0 * w, -sgn * 16.0 * w, sgn * 10.0 * w)
-				p[t_sh] = Vector3(lerpf(48.0, 108.0, w), -sgn * 28.0 * w, sgn * 42.0 * w)
-				p[t_el] = Vector3(lerpf(92.0, 106.0, w), 0.0, 0.0)
-				p[t_wr] = Vector3(18.0 * w, -sgn * 12.0 * w, 0.0)
-				p[o_sh] = Vector3(68.0, sgn * 14.0, -sgn * 10.0)
-				p[o_el] = Vector3(62.0, 0.0, 0.0)
+			if u < 0.40:
+				var w: float = smoothstep(0.0, 1.0, u / 0.40)
+				p["pelvis_pos"] = Vector3(sgn * 0.06 * w, 0.88 - 0.04 * w, 0.08 * w)
+				p["pelvis"] = Vector3(2.0 * w, -sgn * 34.0 * w, -sgn * 5.0 * w)
+				p["waist"] = Vector3(4.0 * w, -sgn * 26.0 * w, -sgn * 6.0 * w)
+				p["chest"] = Vector3(6.0 * w, -sgn * 30.0 * w, -sgn * 7.0 * w)
+				p["head"] = Vector3(-4.0 * w, sgn * 32.0 * w, 0.0)
+				p[t_clav] = Vector3(6.0 * w, -sgn * 20.0 * w, sgn * 14.0 * w)
+				p[t_sh] = Vector3(lerpf(36.0, 128.0, w), -sgn * 36.0 * w, sgn * 56.0 * w)
+				p[t_el] = Vector3(lerpf(74.0, 108.0, w), 0.0, 0.0)
+				p[t_wr] = Vector3(24.0 * w, -sgn * 14.0 * w, 0.0)
+				p[o_sh] = Vector3(lerpf(28.0, 74.0, w), sgn * 16.0 * w, -sgn * 12.0 * w)
+				p[o_el] = Vector3(lerpf(42.0, 48.0, w), 0.0, 0.0)
+			elif u < 0.64:
+				var f: float = smoothstep(0.0, 1.0, (u - 0.40) / 0.24)
+				p["pelvis_pos"] = Vector3(lerpf(sgn * 0.06, -sgn * 0.06, f), lerpf(0.84, 0.83, f), lerpf(0.08, -0.14, f))
+				p["pelvis"] = Vector3(lerpf(2.0, -6.0, f), lerpf(-sgn * 34.0, sgn * 28.0, f), lerpf(-sgn * 5.0, sgn * 5.0, f))
+				p["waist"] = Vector3(lerpf(4.0, -14.0, f), lerpf(-sgn * 26.0, sgn * 26.0, f), lerpf(-sgn * 6.0, sgn * 6.0, f))
+				p["chest"] = Vector3(lerpf(6.0, -18.0, f), lerpf(-sgn * 30.0, sgn * 32.0, f), lerpf(-sgn * 7.0, sgn * 7.0, f))
+				p["head"] = Vector3(lerpf(-4.0, 8.0, f), lerpf(sgn * 32.0, -sgn * 28.0, f), 0.0)
+				p[t_clav] = Vector3(lerpf(6.0, -4.0, f), lerpf(-sgn * 20.0, sgn * 28.0, f), lerpf(sgn * 14.0, sgn * 6.0, f))
+				p[t_sh] = Vector3(lerpf(128.0, 92.0, f), lerpf(-sgn * 36.0, sgn * 20.0, f), lerpf(sgn * 56.0, -sgn * 6.0, f))
+				p[t_el] = Vector3(lerpf(108.0, 10.0, f), 0.0, 0.0)
+				p[t_wr] = Vector3(lerpf(24.0, -38.0, f), lerpf(-sgn * 14.0, sgn * 18.0, f), 0.0)
+				p[o_sh] = Vector3(lerpf(74.0, 18.0, f), lerpf(sgn * 16.0, -sgn * 18.0, f), -sgn * 22.0)
+				p[o_el] = Vector3(lerpf(48.0, 102.0, f), 0.0, 0.0)
 			else:
-				var whip: float = sin(clampf((u - 0.44) / 0.56, 0.0, 1.0) * PI)
-				p["pelvis_pos"] = Vector3(-sgn * 0.05 * whip, 0.86 - 0.04 * whip, -0.10 * whip)
-				p["pelvis"] = Vector3(-4.0 * whip, sgn * 26.0 * whip, sgn * 4.0 * whip)
-				p["waist"] = Vector3(-14.0 * whip, sgn * 24.0 * whip, sgn * 6.0 * whip)
-				p["chest"] = Vector3(-16.0 * whip, sgn * 28.0 * whip, sgn * 6.0 * whip)
-				p["head"] = Vector3(6.0 * whip, -sgn * 26.0 * whip, 0.0)
-				p[t_clav] = Vector3(-2.0 * whip, sgn * 26.0 * whip, sgn * 8.0 * whip)
-				p[t_sh] = Vector3(lerpf(56.0, 96.0, whip), sgn * 20.0 * whip, -sgn * 8.0 * whip)
-				p[t_el] = Vector3(lerpf(88.0, 14.0, whip), 0.0, 0.0)
-				p[t_wr] = Vector3(-34.0 * whip, sgn * 18.0 * whip, 0.0)
-				p[o_sh] = Vector3(24.0, -sgn * 16.0, -sgn * 24.0)
-				p[o_el] = Vector3(104.0, 0.0, 0.0)
+				var ft: float = smoothstep(0.0, 1.0, (u - 0.64) / 0.36)
+				p["pelvis_pos"] = Vector3(lerpf(-sgn * 0.06, 0.0, ft), lerpf(0.83, 0.90, ft), lerpf(-0.14, 0.0, ft))
+				p["pelvis"] = Vector3(lerpf(-6.0, 0.0, ft), lerpf(sgn * 28.0, 0.0, ft), lerpf(sgn * 5.0, 0.0, ft))
+				p["waist"] = Vector3(lerpf(-14.0, 0.0, ft), lerpf(sgn * 26.0, 0.0, ft), lerpf(sgn * 6.0, 0.0, ft))
+				p["chest"] = Vector3(lerpf(-18.0, 0.0, ft), lerpf(sgn * 32.0, 0.0, ft), lerpf(sgn * 7.0, 0.0, ft))
+				p["head"] = Vector3(lerpf(8.0, 0.0, ft), lerpf(-sgn * 28.0, 0.0, ft), 0.0)
+				p[t_clav] = Vector3(lerpf(-4.0, 0.0, ft), lerpf(sgn * 28.0, 0.0, ft), lerpf(sgn * 6.0, 0.0, ft))
+				p[t_sh] = Vector3(lerpf(92.0, 26.0, ft), lerpf(sgn * 20.0, -sgn * 12.0, ft), lerpf(-sgn * 6.0, -sgn * 10.0, ft))
+				p[t_el] = Vector3(lerpf(10.0, 56.0, ft), 0.0, 0.0)
+				p[t_wr] = Vector3(lerpf(-38.0, 0.0, ft), lerpf(sgn * 18.0, 0.0, ft), 0.0)
+				p[o_sh] = Vector3(lerpf(18.0, 24.0, ft), lerpf(-sgn * 18.0, 0.0, ft), lerpf(-sgn * 22.0, -sgn * 6.0, ft))
+				p[o_el] = Vector3(lerpf(102.0, 48.0, ft), 0.0, 0.0)
 			return p
 
 		&"parkour_speed_vault_r", &"parkour_speed_vault_l":
@@ -2034,6 +2061,29 @@ func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: fl
 			p["ankle_r"] = Vector3(18.0 * drop_w, 0.0, 0.0)
 			return p
 	return p
+
+
+## Postura natural de llevar un objeto pequeño sujetado en la mano (sin clipear la pierna).
+func _apply_held_prop_carry_overlay(p: Dictionary) -> void:
+	if _held_prop_hand_side == 0 or _env_action_type != &"":
+		return
+	if _combat_state not in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+		return
+	var is_left: bool = (_held_prop_hand_side < 0)
+	var sgn: float = -1.0 if is_left else 1.0
+	var sh_k: String = "shoulder_l" if is_left else "shoulder_r"
+	var el_k: String = "elbow_l" if is_left else "elbow_r"
+	var wr_k: String = "wrist_l" if is_left else "wrist_r"
+	var cur_sh: Vector3 = p.get(sh_k, Vector3.ZERO) as Vector3
+	var cur_el: Vector3 = p.get(el_k, Vector3.ZERO) as Vector3
+	var cur_wr: Vector3 = p.get(wr_k, Vector3.ZERO) as Vector3
+	var carry_sh: Vector3 = Vector3(34.0 if _combat_readiness > 0.35 else 24.0, -sgn * 10.0, sgn * 15.0)
+	var carry_el: Vector3 = Vector3(82.0 if _combat_readiness > 0.35 else 66.0, 0.0, 0.0)
+	var carry_wr: Vector3 = Vector3(8.0, -sgn * 6.0, 0.0)
+	var blend_w: float = 0.78 if not _is_sprinting else 0.62
+	p[sh_k] = cur_sh.lerp(carry_sh, blend_w)
+	p[el_k] = cur_el.lerp(carry_el, blend_w)
+	p[wr_k] = cur_wr.lerp(carry_wr, blend_w)
 
 
 func _apply_door_push_overlay(p: Dictionary) -> void:

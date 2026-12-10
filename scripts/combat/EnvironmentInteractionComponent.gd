@@ -67,6 +67,30 @@ var _vault_style_cycle: int = 0
 var _vault_push_reacted: bool = false
 
 
+func _ready() -> void:
+	# Ejecutar después de ProceduralStickmanAnimator (0) y HumanoidSkeletonDriver (10) para que el objeto
+	# sujetado viaje pegado al milímetro con la mano real durante todo el movimiento y el lanzamiento.
+	process_priority = 20
+
+
+func _process(_delta: float) -> void:
+	if _active_grabbed_prop != null:
+		if is_instance_valid(_active_grabbed_prop) and owner_body != null and not _active_grabbed_prop.is_thrown:
+			_snap_prop_to_hand(_active_grabbed_prop, _active_grab_socket)
+		else:
+			_active_grabbed_prop = null
+	if _held_small_prop != null:
+		if is_instance_valid(_held_small_prop) and owner_body != null and not _held_small_prop.is_thrown:
+			var cc: CombatComponent = owner_body.get_node_or_null("Components/CombatComponent") as CombatComponent
+			if cc != null and (not cc.is_alive() or cc.current_state in [CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.WALL_SLAMMED, CombatEnums.CombatState.GRAPPLED_VICTIM]):
+				drop_held_small_prop()
+			else:
+				_snap_prop_to_hand(_held_small_prop, _held_small_socket)
+		else:
+			_held_small_prop = null
+			_sync_held_prop_anim(0)
+
+
 func _physics_process(delta: float) -> void:
 	if _throw_cooldown > 0.0:
 		_throw_cooldown = maxf(0.0, _throw_cooldown - delta)
@@ -78,20 +102,6 @@ func _physics_process(delta: float) -> void:
 			is_interacting_env = false
 	if is_vaulting:
 		_step_active_vault(delta)
-	if _active_grabbed_prop != null:
-		if is_instance_valid(_active_grabbed_prop) and owner_body != null:
-			var hand_pos: Vector3 = _get_hand_socket_world_pos(_active_grab_socket)
-			_active_grabbed_prop.global_position = _active_grabbed_prop.global_position.lerp(hand_pos, clampf(26.0 * delta, 0.0, 1.0))
-		else:
-			_active_grabbed_prop = null
-	if _held_small_prop != null:
-		if is_instance_valid(_held_small_prop) and owner_body != null and not _held_small_prop.is_thrown:
-			var hold_pos: Vector3 = _get_hand_socket_world_pos(_held_small_socket)
-			_held_small_prop.global_position = _held_small_prop.global_position.lerp(hold_pos, clampf(28.0 * delta, 0.0, 1.0))
-			_held_small_prop.linear_velocity = Vector3.ZERO
-			_held_small_prop.angular_velocity = Vector3.ZERO
-		else:
-			_held_small_prop = null
 
 
 func setup(body: CharacterBody3D, visual: Node3D) -> void:
@@ -151,9 +161,26 @@ func has_held_small_prop() -> bool:
 
 func drop_held_small_prop() -> void:
 	if _held_small_prop != null and is_instance_valid(_held_small_prop):
-		_held_small_prop.freeze = false
+		_held_small_prop.set_held_in_hand(false, owner_body)
 		_held_small_prop.is_claimed = false
 	_held_small_prop = null
+	_sync_held_prop_anim(0)
+
+
+func _sync_held_prop_anim(hand_side: int) -> void:
+	var anim: ProceduralStickmanAnimator = _get_stickman_animator()
+	if anim != null:
+		anim.set_held_prop_hand(hand_side)
+
+
+func _snap_prop_to_hand(prop: ThrowableProp, socket_name: StringName) -> void:
+	var hand_xf: Transform3D = _get_hand_socket_transform(socket_name)
+	var hand_basis: Basis = hand_xf.basis.orthonormalized()
+	var hold_off: Vector3 = prop.get_hand_hold_local_offset()
+	# Colocar el punto de agarre justo en el centro de la palma siguiendo posición y rotación real de la mano
+	prop.global_transform = Transform3D(hand_basis, hand_xf.origin + hand_basis * hold_off)
+	prop.linear_velocity = Vector3.ZERO
+	prop.angular_velocity = Vector3.ZERO
 
 
 ## Agarra un objeto pequeño con la mano al apuntarle y pulsar `[E]` (listo para lanzar con `[LMB]`, `[Rueda]` o `[E]`).
@@ -165,8 +192,8 @@ func try_grab_small_prop(prop: ThrowableProp) -> bool:
 
 	var rel_y: float = prop.global_position.y - owner_body.global_position.y
 	var is_ground: bool = rel_y < 0.48
-	var total_dur: float = 0.24 if is_ground else 0.19
-	var grab_delay: float = 0.11 if is_ground else 0.08
+	var total_dur: float = 0.26 if is_ground else 0.20
+	var grab_delay: float = 0.12 if is_ground else 0.08
 	var use_left: bool = has_weapon_equipped()
 	var hand_sock: StringName = &"hand_l" if use_left else &"hand_r"
 
@@ -192,30 +219,34 @@ func try_grab_small_prop(prop: ThrowableProp) -> bool:
 		if combat_c != null and (not combat_c.is_alive() or combat_c.current_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.WALL_SLAMMED]):
 			prop.is_claimed = false
 			return
-		prop.freeze = true
-		prop.linear_velocity = Vector3.ZERO
-		prop.angular_velocity = Vector3.ZERO
+		prop.set_held_in_hand(true, owner_body)
 		_held_small_socket = hand_sock
 		_held_small_prop = prop
+		_sync_held_prop_anim(-1 if use_left else 1)
+		_snap_prop_to_hand(prop, hand_sock)
 		SoundManager.play_sfx_3d(&"whoosh_light", owner_body.global_position + Vector3(0.0, 1.0, 0.0), -2.5, 1.28, 70)
 	)
 	return true
 
 
-## Lanza el objeto pequeño que el personaje lleva agarrado en la mano hacia el punto exacto donde apunta el mouse.
+## Lanza el objeto pequeño que el personaje lleva agarrado en la mano:
+## hace el armado y latigazo completo mientras el objeto viaja pegado a la mano y sale disparado justo en el punto de vuelo.
 func try_throw_held_small_prop(target_world_pos: Vector3) -> bool:
 	if not has_held_small_prop() or owner_body == null or is_interacting_env:
 		return false
 	var prop: ThrowableProp = _held_small_prop
 	var use_left: bool = (_held_small_socket == &"hand_l")
+	var hand_sock: StringName = _held_small_socket
 	_held_small_prop = null
-	_active_grab_socket = _held_small_socket
+	_sync_held_prop_anim(0)
+	_active_grab_socket = hand_sock
 	_active_grabbed_prop = prop
 
-	var total_dur: float = 0.26
-	var release_delay: float = 0.11
+	var total_dur: float = 0.42
+	# u = 0.62 -> pico exacto de extensión del brazo hacia adelante (punto de vuelo)
+	var release_delay: float = 0.26
 	_consume_throw_stamina(6.0)
-	_throw_cooldown = 0.45
+	_throw_cooldown = 0.50
 	is_interacting_env = true
 	_env_action_timer = total_dur
 	_face_world_position(target_world_pos)
@@ -227,7 +258,7 @@ func try_throw_held_small_prop(target_world_pos: Vector3) -> bool:
 	var tree: SceneTree = get_tree()
 	if tree == null:
 		_active_grabbed_prop = null
-		prop.freeze = false
+		prop.set_held_in_hand(false, owner_body)
 		prop.is_claimed = false
 		is_interacting_env = false
 		return false
@@ -236,13 +267,26 @@ func try_throw_held_small_prop(target_world_pos: Vector3) -> bool:
 		if not is_instance_valid(self) or not is_instance_valid(owner_body):
 			_active_grabbed_prop = null
 			return
-		var released_from: Vector3 = _get_hand_socket_world_pos(&"hand_l" if use_left else &"hand_r")
+		var combat_c: CombatComponent = owner_body.get_node_or_null("Components/CombatComponent") as CombatComponent
+		if combat_c != null and (not combat_c.is_alive() or combat_c.current_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.WALL_SLAMMED]):
+			_active_grabbed_prop = null
+			if is_instance_valid(prop):
+				prop.set_held_in_hand(false, owner_body)
+				prop.is_claimed = false
+			return
+		var released_from: Vector3 = _get_hand_socket_world_pos(hand_sock)
 		_active_grabbed_prop = null
 		if not is_instance_valid(prop) or prop.is_thrown:
 			return
-		SoundManager.play_sfx_3d(&"whoosh_heavy", owner_body.global_position + Vector3(0.0, 1.38, 0.0), 0.2, 1.08, 80)
-		prop.launch_toward(target_world_pos, owner_body, 1.12, false, released_from)
-		throwable_launched.emit(prop, target_world_pos)
+		# Si el jugador movió la cámara durante el armado, respetar el destino actualizado hacia donde manda el tiro
+		var final_target: Vector3 = target_world_pos
+		if owner_body.has_method(&"_get_aim_target_world_position"):
+			var live_t: Variant = owner_body.call(&"_get_aim_target_world_position")
+			if live_t is Vector3:
+				final_target = live_t as Vector3
+		SoundManager.play_sfx_3d(&"whoosh_heavy", released_from, 0.2, 1.08, 80)
+		prop.launch_toward(final_target, owner_body, 1.15, false, released_from)
+		throwable_launched.emit(prop, final_target)
 	)
 	return true
 
@@ -470,8 +514,8 @@ func _execute_contextual_prop_launch(prop: ThrowableProp, target_world_pos: Vect
 	else:
 		anim_action = &"prop_throw_l" if use_left else &"prop_throw_r"
 
-	var total_dur: float = 0.30 if should_kick else 0.32
-	var release_delay: float = 0.13 if should_kick else 0.16
+	var total_dur: float = 0.30 if should_kick else 0.42
+	var release_delay: float = 0.13 if should_kick else 0.26
 
 	prop.is_claimed = true
 	_consume_throw_stamina(8.0)
@@ -491,16 +535,15 @@ func _execute_contextual_prop_launch(prop: ThrowableProp, target_world_pos: Vect
 		return false
 
 	if not should_kick:
-		# Fase de agarre con una mano: levanta físicamente el objeto hacia la mano durante el armado del tiro
+		# Fase de agarre con una mano: levanta físicamente el objeto a la mano durante todo el armado y latigazo
 		var hand_sock: StringName = &"hand_l" if use_left else &"hand_r"
-		tree.create_timer(0.05).timeout.connect(func() -> void:
+		tree.create_timer(0.04).timeout.connect(func() -> void:
 			if not is_instance_valid(self) or not is_instance_valid(prop) or prop.is_thrown:
 				return
-			prop.freeze = true
-			prop.linear_velocity = Vector3.ZERO
-			prop.angular_velocity = Vector3.ZERO
+			prop.set_held_in_hand(true, owner_body)
 			_active_grab_socket = hand_sock
 			_active_grabbed_prop = prop
+			_snap_prop_to_hand(prop, hand_sock)
 		)
 
 	tree.create_timer(release_delay).timeout.connect(func() -> void:
@@ -538,21 +581,21 @@ func try_throw_equipped_weapon(target_world_pos: Vector3) -> bool:
 	var prev_durability: int = equipped_weapon_durability
 
 	_consume_throw_stamina(10.0)
-	_throw_cooldown = 0.60
+	_throw_cooldown = 0.62
 	is_interacting_env = true
-	_env_action_timer = 0.30
+	_env_action_timer = 0.42
 	_face_world_position(target_world_pos)
 
 	var anim: ProceduralStickmanAnimator = _get_stickman_animator()
 	if anim != null:
-		anim.play_env_interaction(&"prop_throw_r", 0.30)
+		anim.play_env_interaction(&"prop_throw_r", 0.42)
 
 	var tree: SceneTree = get_tree()
 	if tree == null:
 		is_interacting_env = false
 		return false
 
-	tree.create_timer(0.14).timeout.connect(func() -> void:
+	tree.create_timer(0.26).timeout.connect(func() -> void:
 		if not is_instance_valid(self) or not is_instance_valid(owner_body) or not has_weapon_equipped():
 			return
 		var combat_c: CombatComponent = owner_body.get_node_or_null("Components/CombatComponent") as CombatComponent
@@ -629,12 +672,26 @@ func _get_stickman_animator() -> ProceduralStickmanAnimator:
 
 
 func _get_hand_socket_world_pos(socket_name: StringName) -> Vector3:
-	if owner_body != null and owner_body.has_method(&"get_socket_world_position"):
-		var pos_v: Variant = owner_body.call(&"get_socket_world_position", socket_name)
-		if pos_v is Vector3:
-			return pos_v as Vector3
+	if owner_body != null:
+		if owner_body.has_method(&"get_socket_global_position"):
+			var pos_v: Variant = owner_body.call(&"get_socket_global_position", socket_name)
+			if pos_v is Vector3:
+				return pos_v as Vector3
+		elif owner_body.has_method(&"get_socket_world_position"):
+			var pos_v2: Variant = owner_body.call(&"get_socket_world_position", socket_name)
+			if pos_v2 is Vector3:
+				return pos_v2 as Vector3
 	var fwd: Vector3 = _get_forward_dir()
 	return owner_body.global_position + fwd * 0.45 + Vector3(0.0, 1.28, 0.0) if owner_body != null else Vector3.ZERO
+
+
+func _get_hand_socket_transform(socket_name: StringName) -> Transform3D:
+	if owner_body != null and owner_body.has_method(&"get_socket_global_transform"):
+		var xf_v: Variant = owner_body.call(&"get_socket_global_transform", socket_name)
+		if xf_v is Transform3D:
+			return xf_v as Transform3D
+	var basis_fb: Basis = visual_root.global_transform.basis.orthonormalized() if visual_root != null else (owner_body.global_transform.basis.orthonormalized() if owner_body != null else Basis.IDENTITY)
+	return Transform3D(basis_fb, _get_hand_socket_world_pos(socket_name))
 
 
 func _face_world_position(world_pos: Vector3) -> void:

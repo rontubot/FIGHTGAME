@@ -1,0 +1,91 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/actors/Player.tscn" id="1_player_scene"]
+[ext_resource type="Script" path="res://scripts/ui/CombatHUD.gd" id="2_combat_hud"]
+[ext_resource type="Script" path="res://scripts/ui/StagePauseMenu.gd" id="3_pause_menu"]
+[ext_resource type="Script" path="res://scripts/stage/PracticeSandboxManager.gd" id="4_practice_mgr"]
+[ext_resource type="Shader" path="res://shaders/infinite_white_grid.gdshader" id="5_grid_shader"]
+
+[sub_resource type="Environment" id="Environment_white_studio"]
+background_mode = 1
+background_color = Color(0.94, 0.955, 0.975, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.92, 0.95, 0.98, 1)
+ambient_light_energy = 0.88
+tonemap_mode = 2
+tonemap_exposure = 1.0
+fog_enabled = true
+fog_light_color = Color(0.94, 0.955, 0.975, 1)
+fog_density = 0.0082
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_infinite_floor"]
+size = Vector3(260, 1, 260)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_white_grid"]
+render_priority = 0
+shader = ExtResource("5_grid_shader")
+shader_parameter/base_color = Color(0.955, 0.962, 0.974, 1)
+shader_parameter/minor_line_color = Color(0.8, 0.83, 0.87, 1)
+shader_parameter/major_line_color = Color(0.6, 0.65, 0.72, 1)
+shader_parameter/origin_axis_color = Color(0.24, 0.68, 0.84, 1)
+shader_parameter/minor_spacing = 1.0
+shader_parameter/major_spacing = 5.0
+shader_parameter/fade_start = 42.0
+shader_parameter/fade_end = 105.0
+
+[sub_resource type="BoxMesh" id="BoxMesh_infinite_floor"]
+material = SubResource("ShaderMaterial_white_grid")
+size = Vector3(260, 1, 260)
+
+[node name="PracticeSandboxStage" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_white_studio")
+
+[node name="StudioDirectionalLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, -0.353553, 0.353553, 0, 0.707107, 0.707107, -0.5, -0.612372, 0.612372, 0, 22, 0)
+light_color = Color(1, 0.99, 0.97, 1)
+light_energy = 1.15
+shadow_enabled = true
+
+[node name="Environment" type="Node3D" parent="."]
+
+[node name="InfiniteFloor" type="StaticBody3D" parent="Environment"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+collision_layer = 1
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Environment/InfiniteFloor"]
+shape = SubResource("BoxShape3D_infinite_floor")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Environment/InfiniteFloor"]
+mesh = SubResource("BoxMesh_infinite_floor")
+
+[node name="CustomArchitecture" type="Node3D" parent="Environment"]
+
+[node name="InteractiveProps" type="Node3D" parent="."]
+
+[node name="Actors" type="Node3D" parent="."]
+
+[node name="Player" parent="Actors" instance=ExtResource("1_player_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0)
+
+[node name="Enemies" type="Node3D" parent="Actors"]
+
+[node name="PracticeSandboxManager" type="CanvasLayer" parent="."]
+script = ExtResource("4_practice_mgr")
+player_path = NodePath("../Actors/Player")
+floor_body_path = NodePath("../Environment/InfiniteFloor")
+world_env_path = NodePath("../WorldEnvironment")
+sun_light_path = NodePath("../StudioDirectionalLight")
+arch_container_path = NodePath("../Environment/CustomArchitecture")
+props_container_path = NodePath("../InteractiveProps")
+enemies_container_path = NodePath("../Actors/Enemies")
+
+[node name="CombatHUD" type="CanvasLayer" parent="."]
+script = ExtResource("2_combat_hud")
+player_path = NodePath("../Actors/Player")
+
+[node name="StagePauseMenu" type="CanvasLayer" parent="."]
+script = ExtResource("3_pause_menu")
+player_path = NodePath("../Actors/Player")

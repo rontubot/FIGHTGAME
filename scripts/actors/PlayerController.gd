@@ -69,6 +69,8 @@ var _combat_dash_world_dir: Vector3 = Vector3.ZERO
 var _combat_dash_local_dir: Vector2 = Vector2.ZERO
 var _combat_dash_lead_step_done: bool = false
 var _combat_dash_trail_step_done: bool = false
+var input_blocked_by_ui: bool = false
+var suppress_combat_actions: bool = false
 
 
 func _ready() -> void:
@@ -94,7 +96,7 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if get_tree().paused:
+	if get_tree().paused or input_blocked_by_ui:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
@@ -115,6 +117,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 
 	if combat_component == null or not combat_component.is_alive():
+		return
+	if suppress_combat_actions:
 		return
 
 	var aim_dir: Vector3 = _get_mouse_look_forward()
@@ -211,6 +215,15 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		return
 
+	if input_blocked_by_ui:
+		combat_component.set_guarding(false, false)
+		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		apply_gravity(delta)
+		move_and_slide()
+		update_locomotion_animation(velocity)
+		return
+
 	# Si el combate se activó (nos detectaron), salir de sigilo automáticamente
 	if is_stealthing and CombatDirector.get_active_enemy_count() > 0:
 		_exit_stealth()
@@ -240,8 +253,8 @@ func _physics_process(delta: float) -> void:
 		CombatEnums.CombatState.COUNTER_WHIFF,
 		CombatEnums.CombatState.GRAPPLED_VICTIM,
 	]:
-		var guard_pressed: bool = Input.is_action_pressed(&"guard") and not plant_pressed
-		var guard_just_pressed: bool = Input.is_action_just_pressed(&"guard") and not plant_pressed
+		var guard_pressed: bool = (not suppress_combat_actions) and Input.is_action_pressed(&"guard") and not plant_pressed
+		var guard_just_pressed: bool = (not suppress_combat_actions) and Input.is_action_just_pressed(&"guard") and not plant_pressed
 		if guard_just_pressed and env_component != null and (dodge_component == null or not dodge_component.has_active_incoming_threat()):
 			var aim_fwd_q: Vector3 = _get_mouse_look_forward()
 			var lock_t_q: Node3D = combat_component.find_soft_lock_target(aim_fwd_q, 7.5)
@@ -532,6 +545,8 @@ func _try_start_combat_dash() -> bool:
 	if _combat_dash_cooldown_timer > 0.0 or _combat_dash_timer > 0.0:
 		return false
 	if combat_component == null or not combat_component.is_alive():
+		return false
+	if suppress_combat_actions:
 		return false
 	if env_component != null and env_component.is_vaulting:
 		return false
@@ -965,7 +980,7 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 
 	# En Momento de Lucidez, el mareo y el audio amortiguado se despejan para dar claridad mental total
 	var real_dt: float = delta / maxf(0.05, Engine.time_scale)
-	var target_lucid: float = combat_component.get_lucidity_focus_weight() if combat_component != null else 0.0
+	var target_lucid: float = combat_component.get_inspiration_visual_weight() if combat_component != null else 0.0
 	_lucidity_weight = lerpf(_lucidity_weight, target_lucid, clampf(real_dt * (12.0 if target_lucid > _lucidity_weight else 5.5), 0.0, 1.0))
 	if target_lucid <= 0.001 and _lucidity_weight < 0.006:
 		_lucidity_weight = 0.0

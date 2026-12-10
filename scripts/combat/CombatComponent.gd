@@ -4283,6 +4283,28 @@ func has_inspired_strike_ready() -> bool:
 	return _inspired_strike_timer > 0.0
 
 
+func get_inspiration_visual_weight() -> float:
+	var focus_w: float = get_lucidity_focus_weight()
+	var strike_w: float = 0.0
+	if _inspired_strike_timer > 0.0:
+		strike_w = clampf(_inspired_strike_timer / 0.55, 0.0, 1.0) * 0.62
+	return clampf(maxf(focus_w, strike_w), 0.0, 1.0)
+
+
+func trigger_practice_inspiration() -> void:
+	if not is_alive():
+		return
+	_lucidity_cooldown_timer = 1.5
+	_lucidity_focus_duration = 2.60
+	_lucidity_focus_timer = _lucidity_focus_duration
+	_inspired_strike_timer = 3.60
+	_set_structure(current_structure + max_structure * 0.34)
+	restore_stamina(30.0)
+	_trigger_lucidity_slowmo(0.34, 1.45)
+	lucidity_focus_triggered.emit(1.45, 3.60)
+	camera_impact_impulse.emit(0.14)
+
+
 func _try_trigger_critical_lucidity(had_threat: bool) -> bool:
 	if target_group != &"enemies" or not is_alive():
 		return false

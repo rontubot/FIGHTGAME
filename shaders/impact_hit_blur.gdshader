@@ -24,9 +24,10 @@ void fragment() {
 		float dist = length(from_center);
 		vec2 dir = dist > 0.0001 ? (from_center / dist) : vec2(0.0);
 
-		// Vector de desenfoque de movimiento por píxel (sutil en el centro para mantener nitidez del luchador y más marcado en bordes/esquives)
+		// Vector de desenfoque de movimiento por píxel (sutil en el centro para mantener nitidez del luchador y más marcado en bordes/esquives/inspiración)
 		float edge_mask = smoothstep(0.14, 0.72, dist);
-		vec2 pixel_mb = motion_blur_vec * mix(0.32, 1.0, edge_mask) + dir * (motion_blur_radial * edge_mask * 0.0135);
+		float lucid_mb_boost = lucidity_focus * edge_mask * 0.0085;
+		vec2 pixel_mb = motion_blur_vec * mix(0.32, 1.0, edge_mask) + dir * (motion_blur_radial * edge_mask * 0.0135 + lucid_mb_boost);
 		float mb_len = length(pixel_mb);
 		if (mb_len > 0.024) {
 			pixel_mb = (pixel_mb / mb_len) * 0.024;
@@ -86,12 +87,27 @@ void fragment() {
 			float desat = clamp(eff_injury * 0.78 + heartbeat_pulse * eff_injury * 0.20, 0.0, 0.86);
 			acc = mix(acc, vec3(noir_luma), desat);
 
-			// Momento de Lucidez: micro-contraste cristalino en el centro y halo periférico frío de concentración
+			// Estado de Inspiración / Lucidez: colores notablemente aclarados/luminosos, aireado y desenfoque de movimiento leve
 			if (lucidity_focus > 0.002) {
-				vec3 crisp = clamp((acc - vec3(0.46)) * (1.0 + lucidity_focus * 0.12) + vec3(0.48), vec3(0.0), vec3(1.0));
-				acc = mix(acc, crisp, lucidity_focus * 0.72);
-				float focus_rim = smoothstep(0.38, 0.84, dist) * lucidity_focus;
-				acc = mix(acc, acc * vec3(0.84, 0.98, 1.02) + vec3(0.02, 0.07, 0.08), focus_rim * 0.34);
+				// Mezcla suave direccional/radial de movimiento inspirado (centro nítido, periferia cinética)
+				vec3 mb_s1 = textureLod(screen_texture, clamp(uv_shifted + pixel_mb * 0.72, vec2(0.001), vec2(0.999)), 0.45 * lucidity_focus).rgb;
+				vec3 mb_s2 = textureLod(screen_texture, clamp(uv_shifted - pixel_mb * 0.72, vec2(0.001), vec2(0.999)), 0.45 * lucidity_focus).rgb;
+				vec3 kinetic_col = acc * 0.54 + (mb_s1 + mb_s2) * 0.23;
+				acc = mix(acc, kinetic_col, lucidity_focus * mix(0.28, 0.82, edge_mask));
+
+				// Aclarado luminoso de colores (sombras levantadas + tono claro/etéreo + brillo limpio)
+				float breathe = 0.92 + 0.08 * sin(time_sec * 4.2);
+				float lw = lucidity_focus * breathe;
+				vec3 lifted = acc * (1.0 + lw * 0.20) + vec3(0.055, 0.070, 0.082) * lw;
+				// Tinte sutil aclarado hacia tonos pastel-celeste/marfil para sensación inmediata de inspiración
+				float luma_l = dot(lifted, vec3(0.299, 0.587, 0.114));
+				vec3 pastel_lift = mix(vec3(luma_l), lifted, 1.08) * vec3(1.01, 1.05, 1.09) + vec3(0.035, 0.048, 0.055) * lw;
+				acc = clamp(mix(acc, pastel_lift, lw * 0.85), vec3(0.0), vec3(1.0));
+
+				// Halo luminoso suave en bordes (en lugar de viñeta oscura)
+				float focus_rim = smoothstep(0.30, 0.86, dist) * lw;
+				vec3 aura_tint = vec3(0.74, 0.91, 1.0);
+				acc = mix(acc, clamp(acc * 0.82 + aura_tint * 0.36, vec3(0.0), vec3(1.0)), focus_rim * 0.48);
 			}
 
 			// Titileo / micro-desmayo sincronizado con latidos
@@ -108,8 +124,8 @@ void fragment() {
 
 			float injury_alpha = clamp(eff_injury * 0.86, 0.0, 0.86);
 			float mb_alpha = smoothstep(0.002, 0.08, motion_blur_strength) * 0.94;
-			float lucid_alpha = lucidity_focus * 0.78;
-			float alpha = clamp(max(max(max(max(total_blur * 1.08, vig * 0.90), injury_alpha), mb_alpha), lucid_alpha), 0.0, 0.94);
+			float lucid_alpha = clamp(lucidity_focus * 0.95, 0.0, 0.95);
+			float alpha = clamp(max(max(max(max(total_blur * 1.08, vig * 0.90), injury_alpha), mb_alpha), lucid_alpha), 0.0, 0.96);
 			COLOR = vec4(final_rgb, alpha);
 		}
 	}

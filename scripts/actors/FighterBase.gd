@@ -248,6 +248,19 @@ func get_socket_global_position(socket_name: StringName) -> Vector3:
 	return global_position + Vector3(0.0, 1.05, 0.0)
 
 
+func get_socket_world_position(socket_name: StringName) -> Vector3:
+	return get_socket_global_position(socket_name)
+
+
+func get_socket_global_transform(socket_name: StringName) -> Transform3D:
+	if _sockets.has(socket_name):
+		var marker: Variant = _sockets[socket_name]
+		if marker is Node3D and is_instance_valid(marker):
+			var xf: Transform3D = (marker as Node3D).global_transform
+			return Transform3D(xf.basis.orthonormalized(), xf.origin)
+	return Transform3D(visual_root.global_transform.basis.orthonormalized() if visual_root != null else global_transform.basis.orthonormalized(), get_socket_global_position(socket_name))
+
+
 func apply_gravity(delta: float) -> void:
 	var on_floor_now: bool = is_on_floor()
 	if not on_floor_now:
