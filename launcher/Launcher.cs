@@ -242,6 +242,101 @@ namespace TheLastManStandingLauncher
     /// Botón tipográfico derecho al estilo Bethesda Launcher (PLAY / OPTIONS / SUPPORT / EXIT),
     /// fusionado con los corchetes vectoriales verde neón de THE LAST MAN STANDING.
     /// </summary>
+    public enum CaptionIconKind
+    {
+        Minimize,
+        Maximize,
+        Restore,
+        Close
+    }
+
+    /// <summary>
+    /// Botón vectorial minimalista para la barra superior (Minimizar, Maximizar/Restaurar y Cerrar).
+    /// </summary>
+    public class CaptionIconButton : Control
+    {
+        public CaptionIconKind Kind;
+        private bool _hover = false;
+        private bool _pressed = false;
+
+        public CaptionIconButton(CaptionIconKind kind)
+        {
+            Kind = kind;
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.UserPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw |
+                ControlStyles.SupportsTransparentBackColor,
+                true
+            );
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = false; _pressed = false; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); } }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            if (_hover || _pressed)
+            {
+                Color bg = (Kind == CaptionIconKind.Close)
+                    ? (_pressed ? Color.FromArgb(220, 150, 26, 34) : Color.FromArgb(205, 192, 38, 46))
+                    : (_pressed ? Color.FromArgb(190, 26, 48, 38) : Color.FromArgb(150, 22, 34, 30));
+                using (GraphicsPath p = BrandStyle.RoundedRect(new Rectangle(1, 1, Width - 3, Height - 3), 4))
+                using (SolidBrush br = new SolidBrush(bg))
+                {
+                    g.FillPath(br, p);
+                }
+            }
+
+            Color fg = _hover
+                ? (Kind == CaptionIconKind.Close ? Color.White : BrandStyle.NeonCore)
+                : Color.FromArgb(152, 166, 162);
+
+            int cx = Width / 2;
+            int cy = Height / 2;
+
+            using (Pen pen = new Pen(fg, 1.55f))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                if (Kind == CaptionIconKind.Minimize)
+                {
+                    g.DrawLine(pen, cx - 6, cy + 3, cx + 6, cy + 3);
+                }
+                else if (Kind == CaptionIconKind.Maximize)
+                {
+                    g.SmoothingMode = SmoothingMode.None;
+                    g.DrawRectangle(pen, cx - 5, cy - 5, 10, 10);
+                }
+                else if (Kind == CaptionIconKind.Restore)
+                {
+                    g.SmoothingMode = SmoothingMode.None;
+                    g.DrawRectangle(pen, cx - 6, cy - 3, 8, 8);
+                    g.DrawLines(pen, new Point[] {
+                        new Point(cx - 3, cy - 3),
+                        new Point(cx - 3, cy - 6),
+                        new Point(cx + 5, cy - 6),
+                        new Point(cx + 5, cy + 2),
+                        new Point(cx + 2, cy + 2)
+                    });
+                }
+                else if (Kind == CaptionIconKind.Close)
+                {
+                    g.DrawLine(pen, cx - 5, cy - 5, cx + 5, cy + 5);
+                    g.DrawLine(pen, cx + 5, cy - 5, cx - 5, cy + 5);
+                }
+            }
+        }
+    }
+
     public class BethesdaActionItem : Control
     {
         public bool IsPrimary = false;
@@ -909,11 +1004,16 @@ namespace TheLastManStandingLauncher
         private float _progressValue = 0f;
         private bool _showProgressBar = false;
 
-        // Menú vertical derecho estilo Bethesda
+        // Menú vertical derecho estilo Bethesda + controles de ventana (minimizar, maximizar/restaurar, cerrar)
         private BethesdaActionItem _btnPlay;
         private BethesdaActionItem _btnOptions;
         private BethesdaActionItem _btnNews;
         private BethesdaActionItem _btnExit;
+        private CaptionIconButton _btnMin;
+        private CaptionIconButton _btnMax;
+        private CaptionIconButton _btnClose;
+        private bool _isCustomMaximized = false;
+        private Rectangle _restoreBounds = Rectangle.Empty;
 
         [DllImport("user32.dll")]
         private static extern bool ReleaseCapture();
@@ -982,7 +1082,12 @@ namespace TheLastManStandingLauncher
             Text = "THE LAST MAN STANDING";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(860, 440);
+
+            Rectangle workArea = Screen.PrimaryScreen.WorkingArea;
+            int initW = Math.Min(1160, (int)(workArea.Width * 0.88));
+            int initH = Math.Min(610, (int)(workArea.Height * 0.84));
+            ClientSize = new Size(initW, initH);
+            MinimumSize = new Size(860, 460);
             BackColor = BrandStyle.Obsidian;
             ForeColor = BrandStyle.TextPrimary;
             DoubleBuffered = true;
@@ -990,40 +1095,120 @@ namespace TheLastManStandingLauncher
             try { Icon = Icon.ExtractAssociatedIcon(_launcherExePath); } catch { }
 
             MouseDown += OnDragMouseDown;
+            DoubleClick += delegate { ToggleMaximizeRestore(); };
+            Resize += delegate { LayoutResponsiveControls(); Invalidate(); };
             Paint += OnCanvasPaint;
 
-            // Columna vertical derecha limpia estilo Bethesda: JUGAR / OPCIONES / NOVEDADES / SALIR
-            int colX = ClientSize.Width - 268;
-            int colW = 240;
+            // Botones superiores derechos de ventana: Minimizar, Maximizar/Restaurar y Cerrar
+            _btnMin = new CaptionIconButton(CaptionIconKind.Minimize);
+            _btnMin.Click += delegate { WindowState = FormWindowState.Minimized; };
+            Controls.Add(_btnMin);
 
+            _btnMax = new CaptionIconButton(CaptionIconKind.Maximize);
+            _btnMax.Click += delegate { ToggleMaximizeRestore(); };
+            Controls.Add(_btnMax);
+
+            _btnClose = new CaptionIconButton(CaptionIconKind.Close);
+            _btnClose.Click += delegate { Close(); };
+            Controls.Add(_btnClose);
+
+            // Columna vertical derecha limpia estilo Bethesda: JUGAR / OPCIONES / NOVEDADES / SALIR
             _btnPlay = new BethesdaActionItem();
             _btnPlay.IsPrimary = true;
             _btnPlay.Text = "JUGAR";
-            _btnPlay.Font = BrandStyle.MakeDisplayFont(23.5F, FontStyle.Bold);
-            _btnPlay.Bounds = new Rectangle(colX, 34, colW, 58);
             _btnPlay.Click += OnPlayButtonClick;
             Controls.Add(_btnPlay);
 
             _btnOptions = new BethesdaActionItem();
             _btnOptions.Text = "OPCIONES";
-            _btnOptions.Font = BrandStyle.MakeDisplayFont(17.5F, FontStyle.Regular);
-            _btnOptions.Bounds = new Rectangle(colX, 98, colW, 40);
             _btnOptions.Click += OnOpenOptionsClick;
             Controls.Add(_btnOptions);
 
             _btnNews = new BethesdaActionItem();
             _btnNews.Text = "NOVEDADES";
-            _btnNews.Font = BrandStyle.MakeDisplayFont(17.5F, FontStyle.Regular);
-            _btnNews.Bounds = new Rectangle(colX, 144, colW, 40);
             _btnNews.Click += OnOpenChangelogClick;
             Controls.Add(_btnNews);
 
             _btnExit = new BethesdaActionItem();
             _btnExit.Text = "SALIR";
-            _btnExit.Font = BrandStyle.MakeDisplayFont(17.5F, FontStyle.Regular);
-            _btnExit.Bounds = new Rectangle(colX, 190, colW, 40);
             _btnExit.Click += delegate { Close(); };
             Controls.Add(_btnExit);
+
+            LayoutResponsiveControls();
+        }
+
+        private void ToggleMaximizeRestore()
+        {
+            if (!_isCustomMaximized)
+            {
+                _restoreBounds = Bounds;
+                Rectangle wa = Screen.FromControl(this).WorkingArea;
+                Bounds = wa;
+                _isCustomMaximized = true;
+                if (_btnMax != null) { _btnMax.Kind = CaptionIconKind.Restore; _btnMax.Invalidate(); }
+            }
+            else
+            {
+                if (_restoreBounds.Width >= 860 && _restoreBounds.Height >= 460)
+                {
+                    Bounds = _restoreBounds;
+                }
+                else
+                {
+                    ClientSize = new Size(1160, 610);
+                    CenterToScreen();
+                }
+                _isCustomMaximized = false;
+                if (_btnMax != null) { _btnMax.Kind = CaptionIconKind.Maximize; _btnMax.Invalidate(); }
+            }
+            LayoutResponsiveControls();
+            Invalidate();
+        }
+
+        private void LayoutResponsiveControls()
+        {
+            if (_btnPlay == null) return;
+
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+
+            // Botones superiores derechos de ventana (38x32 cada uno)
+            int capW = 40;
+            int capH = 32;
+            int topPad = 8;
+            int rightPad = 10;
+            _btnClose.Bounds = new Rectangle(w - rightPad - capW, topPad, capW, capH);
+            _btnMax.Bounds = new Rectangle(w - rightPad - capW * 2 - 2, topPad, capW, capH);
+            _btnMin.Bounds = new Rectangle(w - rightPad - capW * 3 - 4, topPad, capW, capH);
+
+            // Escala tipográfica proporcional al tamaño de ventana (grande y elegante tanto en normal como maximizado)
+            float scale = Math.Max(0.95f, Math.Min(1.55f, h / 560f));
+            float primaryFontSize = 27.5f * scale;
+            float itemFontSize = 20.0f * scale;
+
+            if (_btnPlay.Font != null) _btnPlay.Font.Dispose();
+            if (_btnOptions.Font != null) _btnOptions.Font.Dispose();
+            if (_btnNews.Font != null) _btnNews.Font.Dispose();
+            if (_btnExit.Font != null) _btnExit.Font.Dispose();
+
+            _btnPlay.Font = BrandStyle.MakeDisplayFont(primaryFontSize, FontStyle.Bold);
+            _btnOptions.Font = BrandStyle.MakeDisplayFont(itemFontSize, FontStyle.Regular);
+            _btnNews.Font = BrandStyle.MakeDisplayFont(itemFontSize, FontStyle.Regular);
+            _btnExit.Font = BrandStyle.MakeDisplayFont(itemFontSize, FontStyle.Regular);
+
+            int colW = Math.Max(260, (int)(w * 0.28f));
+            int colRightMargin = Math.Max(28, (int)(w * 0.032f));
+            int colX = w - colRightMargin - colW;
+
+            int primaryH = (int)(66 * scale);
+            int itemH = (int)(48 * scale);
+            int gap = (int)(8 * scale);
+            int startY = Math.Max(68, (int)(h * 0.135f));
+
+            _btnPlay.Bounds = new Rectangle(colX, startY, colW, primaryH);
+            _btnOptions.Bounds = new Rectangle(colX, startY + primaryH + gap + 6, colW, itemH);
+            _btnNews.Bounds = new Rectangle(colX, startY + primaryH + gap + 6 + (itemH + gap), colW, itemH);
+            _btnExit.Bounds = new Rectangle(colX, startY + primaryH + gap + 6 + (itemH + gap) * 2, colW, itemH);
         }
 
         private void OnCanvasPaint(object sender, PaintEventArgs e)
@@ -1033,26 +1218,29 @@ namespace TheLastManStandingLauncher
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            float uiScale = Math.Max(0.95f, Math.Min(1.50f, h / 560f));
+
             g.Clear(BrandStyle.Obsidian);
 
             // 1. Escena 3D del lobby (callejón nocturno lluvioso + protagonista + letrero neón del logo)
-            // Encuadrada ocupando el lado izquierdo y central, fundiéndose a negro puro a la derecha como Bethesda
             if (_backdropImg != null)
             {
-                int artAreaW = 735;
+                int artAreaW = (int)(w * 0.84f);
                 float scaleX = (float)artAreaW / _backdropImg.Width;
-                float scaleY = (float)ClientSize.Height / _backdropImg.Height;
+                float scaleY = (float)h / _backdropImg.Height;
                 float scale = Math.Max(scaleX, scaleY);
                 int dw = (int)(_backdropImg.Width * scale);
                 int dh = (int)(_backdropImg.Height * scale);
-                // Alinear ligeramente hacia la izquierda para que el neón "THE LAST MAN STANDING" y el protagonista brillen al 100%
-                int dx = -16;
-                int dy = (ClientSize.Height - dh) / 2;
+                int dx = -(int)(w * 0.015f);
+                int dy = (h - dh) / 2;
                 g.DrawImage(_backdropImg, dx, dy, dw, dh);
             }
 
             // 2. Fundido cinematográfico horizontal estilo Bethesda (izquierda viva -> derecha negro obsidiana puro)
-            Rectangle fadeRect = new Rectangle(390, 0, ClientSize.Width - 388, ClientSize.Height);
+            int fadeX = (int)(w * 0.45f);
+            Rectangle fadeRect = new Rectangle(fadeX, 0, w - fadeX + 2, h);
             using (LinearGradientBrush fade = new LinearGradientBrush(fadeRect, Color.FromArgb(0, 4, 6, 8), Color.FromArgb(255, 4, 6, 8), LinearGradientMode.Horizontal))
             {
                 fade.WrapMode = WrapMode.TileFlipXY;
@@ -1066,57 +1254,64 @@ namespace TheLastManStandingLauncher
                     Color.FromArgb(255, 4, 6, 8)
                 };
                 fade.InterpolationColors = cb;
-                g.FillRectangle(fade, 392, 0, ClientSize.Width - 392, ClientSize.Height);
+                g.FillRectangle(fade, fadeX + 2, 0, w - fadeX - 2, h);
             }
 
-            // Viñeta inferior y superior muy sutil para enmarcar la escena
-            using (LinearGradientBrush botVig = new LinearGradientBrush(new Rectangle(0, ClientSize.Height - 78, ClientSize.Width, 80), Color.FromArgb(0, 4, 6, 8), Color.FromArgb(195, 4, 6, 8), LinearGradientMode.Vertical))
+            // Viñeta inferior sutil para enmarcar la escena
+            int vigH = (int)(h * 0.16f);
+            using (LinearGradientBrush botVig = new LinearGradientBrush(new Rectangle(0, h - vigH - 2, w, vigH + 4), Color.FromArgb(0, 4, 6, 8), Color.FromArgb(195, 4, 6, 8), LinearGradientMode.Vertical))
             {
                 botVig.WrapMode = WrapMode.TileFlipXY;
-                g.FillRectangle(botVig, 0, ClientSize.Height - 76, ClientSize.Width, 76);
+                g.FillRectangle(botVig, 0, h - vigH, w, vigH);
             }
 
             // 3. Textura de micro-grano noir táctil sobre el bloque derecho
             if (_grainOverlay != null)
             {
+                int grainX = (int)(w * 0.58f);
                 using (TextureBrush tb = new TextureBrush(_grainOverlay))
                 {
-                    g.FillRectangle(tb, 520, 0, ClientSize.Width - 520, ClientSize.Height);
+                    g.FillRectangle(tb, grainX, 0, w - grainX, h);
                 }
             }
 
             // 4. Sello vectorial inferior derecho al estilo Bethesda Game Studios (Rombo TLMS + tipografía de marca + build)
-            int emblemCenterX = ClientSize.Width - 208;
-            int emblemCenterY = ClientSize.Height - 58;
-            BrandStyle.DrawBrandDiamondEmblem(g, emblemCenterX, emblemCenterY, 20f);
+            float emblemRadius = 22f * uiScale;
+            int rightMargin = Math.Max(28, (int)(w * 0.032f));
+            int brandBlockW = (int)(228 * uiScale);
+            int emblemCenterX = w - rightMargin - brandBlockW + (int)emblemRadius;
+            int emblemCenterY = h - (int)(66 * uiScale);
+            BrandStyle.DrawBrandDiamondEmblem(g, emblemCenterX, emblemCenterY, emblemRadius);
 
-            using (Font fBrandTop = BrandStyle.MakeDisplayFont(11.0F, FontStyle.Bold))
-            using (Font fBrandSub = BrandStyle.MakeDisplayFont(8.8F, FontStyle.Regular))
-            using (Font fMeta = new Font("Consolas", 7.2F, FontStyle.Regular))
+            using (Font fBrandTop = BrandStyle.MakeDisplayFont(12.2F * uiScale, FontStyle.Bold))
+            using (Font fBrandSub = BrandStyle.MakeDisplayFont(9.6F * uiScale, FontStyle.Regular))
+            using (Font fMeta = new Font("Consolas", 8.0F * Math.Min(1.22f, uiScale), FontStyle.Regular))
             {
+                int txtX = emblemCenterX + (int)(emblemRadius + 10 * uiScale);
+                int txtW = w - rightMargin - txtX + 6;
                 TextRenderer.DrawText(
                     g,
                     "THE LAST MAN",
                     fBrandTop,
-                    new Rectangle(emblemCenterX + 26, emblemCenterY - 21, 174, 24),
-                    Color.FromArgb(222, 234, 228),
+                    new Rectangle(txtX, emblemCenterY - (int)(23 * uiScale), txtW, (int)(26 * uiScale)),
+                    Color.FromArgb(224, 236, 230),
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
                 );
                 TextRenderer.DrawText(
                     g,
                     "S T A N D I N G",
                     fBrandSub,
-                    new Rectangle(emblemCenterX + 27, emblemCenterY + 1, 174, 20),
+                    new Rectangle(txtX + 1, emblemCenterY + (int)(2 * uiScale), txtW, (int)(22 * uiScale)),
                     BrandStyle.NeonGreen,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
                 );
 
-                // Línea discreta de estado / versión justo debajo del sello
+                int metaW = Math.Max(320, (int)(w * 0.34f));
                 TextRenderer.DrawText(
                     g,
                     _brandStatusLine,
                     fMeta,
-                    new Rectangle(ClientSize.Width - 320, ClientSize.Height - 24, 294, 16),
+                    new Rectangle(w - rightMargin - metaW, h - (int)(28 * uiScale), metaW, (int)(20 * uiScale)),
                     _brandStatusColor,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
                 );
@@ -1127,13 +1322,13 @@ namespace TheLastManStandingLauncher
             {
                 if (!string.IsNullOrEmpty(_downloadStatusText))
                 {
-                    using (Font fDl = new Font("Consolas", 7.8F, FontStyle.Bold))
+                    using (Font fDl = new Font("Consolas", 8.4F, FontStyle.Bold))
                     {
                         TextRenderer.DrawText(
                             g,
                             _downloadStatusText,
                             fDl,
-                            new Rectangle(18, ClientSize.Height - 26, 440, 18),
+                            new Rectangle(22, h - 30, Math.Max(420, w / 2), 20),
                             BrandStyle.NeonCore,
                             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
                         );
@@ -1141,22 +1336,25 @@ namespace TheLastManStandingLauncher
                 }
                 using (SolidBrush track = new SolidBrush(Color.FromArgb(180, 16, 24, 24)))
                 {
-                    g.FillRectangle(track, 0, ClientSize.Height - 4, ClientSize.Width, 4);
+                    g.FillRectangle(track, 0, h - 4, w, 4);
                 }
-                int barW = (int)(ClientSize.Width * Math.Max(0f, Math.Min(100f, _progressValue)) / 100f);
+                int barW = (int)(w * Math.Max(0f, Math.Min(100f, _progressValue)) / 100f);
                 if (barW > 2)
                 {
-                    using (LinearGradientBrush bar = new LinearGradientBrush(new Rectangle(0, ClientSize.Height - 4, Math.Max(4, barW), 4), Color.FromArgb(18, 178, 92), BrandStyle.NeonGreen, LinearGradientMode.Horizontal))
+                    using (LinearGradientBrush bar = new LinearGradientBrush(new Rectangle(0, h - 4, Math.Max(4, barW), 4), Color.FromArgb(18, 178, 92), BrandStyle.NeonGreen, LinearGradientMode.Horizontal))
                     {
-                        g.FillRectangle(bar, 0, ClientSize.Height - 4, barW, 4);
+                        g.FillRectangle(bar, 0, h - 4, barW, 4);
                     }
                 }
             }
 
-            // 6. Borde exterior fino y limpio (obsidiana con sutil reflejo esmeralda)
-            using (Pen outer = new Pen(Color.FromArgb(72, 34, 210, 118), 1.0f))
+            // 6. Borde exterior fino y limpio (oculto cuando está maximizado)
+            if (!_isCustomMaximized)
             {
-                g.DrawRectangle(outer, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+                using (Pen outer = new Pen(Color.FromArgb(78, 34, 210, 118), 1.0f))
+                {
+                    g.DrawRectangle(outer, 0, 0, w - 1, h - 1);
+                }
             }
         }
 
@@ -1164,6 +1362,15 @@ namespace TheLastManStandingLauncher
         {
             if (e.Button == MouseButtons.Left)
             {
+                if (e.Clicks == 2)
+                {
+                    ToggleMaximizeRestore();
+                    return;
+                }
+                if (_isCustomMaximized)
+                {
+                    ToggleMaximizeRestore();
+                }
                 ReleaseCapture();
                 SendMessage(Handle, 0xA1, 0x2, 0);
             }
