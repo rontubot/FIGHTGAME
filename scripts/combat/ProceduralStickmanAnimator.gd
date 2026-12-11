@@ -594,6 +594,12 @@ func get_hand_grip_target(is_left: bool) -> float:
 			return 0.04 if eu < 0.75 else 0.72
 		if _env_action_type == &"parkour_combat_roll":
 			return 0.18 if eu < 0.75 else 0.85
+		if _env_action_type in [&"parkour_mantle_low", &"parkour_mantle_high", &"parkour_cornice_climb"]:
+			if eu < 0.14:
+				return 0.08 # Dedos abiertos alcanzando el borde de la cornisa
+			if eu < 0.68:
+				return 0.94 # Agarre firme enganchando los dedos sobre la cornisa durante la dominada
+			return lerpf(0.14, lerpf(0.18, 0.88, _combat_readiness), smoothstep(0.68, 1.0, eu))
 	# Si lleva un objeto pequeño agarrado en esta mano: dedos cerrados sujetándolo con firmeza
 	if (_held_prop_hand_side < 0 and is_left) or (_held_prop_hand_side > 0 and not is_left):
 		return 0.92
@@ -645,6 +651,13 @@ func get_hand_splay_target(is_left: bool) -> float:
 	if brace_sw > 0.14 and _combat_readiness < 0.44 and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
 		return lerpf(0.16, 0.62, brace_sw)
 	if is_parkour_airborne() or _env_action_type == &"env_obstacle_bump":
+		if _env_action_type in [&"parkour_mantle_low", &"parkour_mantle_high", &"parkour_cornice_climb"]:
+			var eu_s: float = clampf(_env_action_elapsed / maxf(0.10, _env_action_duration), 0.0, 1.0)
+			if eu_s < 0.15:
+				return 0.72
+			if eu_s < 0.68:
+				return 0.08
+			return 0.34
 		return 0.78
 	if _active_attack_state == &"npc_chest_shove" and _combat_state in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE]:
 		return 0.80
@@ -708,6 +721,7 @@ func is_parkour_airborne() -> bool:
 		&"parkour_step_up",
 		&"parkour_mantle_low",
 		&"parkour_mantle_high",
+		&"parkour_cornice_climb",
 	]
 
 
@@ -757,32 +771,33 @@ func get_foot_plant_weight(is_left: bool) -> float:
 	var u_l: float = u_base if fwd_comp >= 0.0 else fposmod(1.0 - u_base, 1.0)
 	var u: float = u_l if is_left else fposmod(u_l + 0.5, 1.0)
 
-	# Fase de apoyo (0.00..0.44 = 100% plantado, 0.44..0.56 = despegue/quiebre de rodilla, 0.56..0.88 = vuelo libre con rodilla flexionada, 0.88..0.99 = ataque de talón)
-	var stance_end: float = 0.36 if _is_sprinting else 0.44
-	var liftoff_end: float = 0.50 if _is_sprinting else 0.56
+	# Fase de apoyo (0.00..0.34 en sprint / 0.00..0.44 en caminata).
+	# IMPORTANTE: No activar plant antes de u=0.98 para que el pie en vuelo extienda completamente al frente!
+	var stance_end: float = 0.30 if _is_sprinting else 0.44
+	var liftoff_end: float = 0.44 if _is_sprinting else 0.56
 	var plant_cycle: float = 1.0
 	if u < stance_end:
 		plant_cycle = 1.0
 	elif u < liftoff_end:
 		plant_cycle = 1.0 - smoothstep(stance_end, liftoff_end, u)
-	elif u < 0.88:
+	elif u < 0.94:
 		plant_cycle = 0.0
 	else:
-		plant_cycle = smoothstep(0.88, 0.99, u)
+		plant_cycle = smoothstep(0.94, 1.0, u)
 
 	var move_blend: float = smoothstep(0.06, 0.28, speed)
 	return lerpf(1.0, plant_cycle, move_blend)
 
 
 func can_pin_stance_feet() -> bool:
-	if not is_upright_grounded() or _is_airborne:
+	if not is_upright_grounded() or _is_airborne or _is_sprinting:
 		return false
 	if _combat_state not in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
 		return false
-	# Activo en toda caminata, strafe, retroceso y paso de combate (el pie apoyado se clava al piso sin patinar;
-	# el límite de ángulo y carril lateral en HumanoidSkeletonDriver evita cualquier torcedura al girar).
+	# Solo fijar pies en caminata lenta/media o giro en el sitio (en sprint jamás frenar ni acortar la zancada!)
 	var planar_v: Vector2 = Vector2(_smoothed_local_vel.x, _smoothed_local_vel.z)
-	return planar_v.length() >= 0.14 or _turn_step_weight > 0.12
+	var spd: float = planar_v.length()
+	return (spd >= 0.14 and spd <= 2.35) or _turn_step_weight > 0.12
 
 
 ## Oculta las mallas geométricas placeholder cuando hay un modelo 3D real (`HumanoidSkeletonDriver`),
@@ -1198,15 +1213,15 @@ func _process(delta: float) -> void:
 
 	# Detectar arranque explosivo y frenada brusca para transmitir inercia real por toda la columna y piernas
 	var speed_delta: float = planar_speed - _prev_planar_speed
-	if speed_delta > 0.16 and _prev_planar_speed < 1.2:
-		_start_push_weight = clampf(_start_push_weight + speed_delta * 0.85, 0.0, 1.0)
-	_start_push_weight = move_toward(_start_push_weight, 0.0, 3.4 * dt)
+	if speed_delta > 0.12 and _prev_planar_speed < 1.6:
+		_start_push_weight = clampf(_start_push_weight + speed_delta * 1.15, 0.0, 1.0)
+	_start_push_weight = move_toward(_start_push_weight, 0.0, 2.8 * dt)
 
 	var decel_drop: float = _prev_planar_speed - planar_speed
-	if decel_drop > 0.26 and _prev_planar_speed > 1.65:
-		_brake_recoil = clampf(_brake_recoil + decel_drop * 0.52, 0.0, 1.0)
-	_brake_recoil = move_toward(_brake_recoil, 0.0, 2.6 * dt)
-	_landing_squash = move_toward(_landing_squash, 0.0, 3.2 * dt)
+	if decel_drop > 0.20 and _prev_planar_speed > 1.35:
+		_brake_recoil = clampf(_brake_recoil + decel_drop * 0.72, 0.0, 1.0)
+	_brake_recoil = move_toward(_brake_recoil, 0.0, 2.3 * dt)
+	_landing_squash = move_toward(_landing_squash, 0.0, 3.0 * dt)
 	_prev_planar_speed = planar_speed
 
 	var abs_yaw_rate: float = absf(_smoothed_angular_vel)
@@ -1214,9 +1229,9 @@ func _process(delta: float) -> void:
 
 	if planar_speed > 0.07:
 		_turn_step_weight = move_toward(_turn_step_weight, 0.0, 6.5 * dt)
-		# Sincronización 1:1 de zancada con la distancia real recorrida para que el pie clavado no patine ni salte al despegar
+		# Sincronización de zancada con la distancia real recorrida (pasos amplios y poderosos, cero micro-pasos!)
 		var w_stride: float = _get_wounded_loco_weight()
-		var stride_len: float = lerpf(1.78, 1.20, w_stride) if _is_sprinting else (0.82 if _is_stealth_mode else lerpf(lerpf(1.28, 0.92, w_stride), 1.08, _combat_readiness))
+		var stride_len: float = lerpf(2.55, 1.55, w_stride) if _is_sprinting else (0.94 if _is_stealth_mode else lerpf(lerpf(1.56, 1.04, w_stride), 1.24, _combat_readiness))
 		_step_phase = fposmod(_step_phase + (planar_speed * dt / stride_len) * TAU, TAU)
 		var cur_u_l: float = fposmod(_step_phase / TAU, 1.0)
 		var cur_u_r: float = fposmod(cur_u_l + 0.5, 1.0)
@@ -1442,26 +1457,43 @@ func _apply_gta6_environment_motion_overlay(p: Dictionary, move_ratio: float) ->
 			var slope_roll_deg: float = clampf(rad_to_deg(sr) * 0.55, -12.0, 12.0)
 			p["ankle_l"] = (p["ankle_l"] as Vector3) + Vector3(slope_pitch_deg, 0.0, slope_roll_deg)
 			p["ankle_r"] = (p["ankle_r"] as Vector3) + Vector3(slope_pitch_deg, 0.0, slope_roll_deg)
-		# Subiendo escalera: tronco se inclina hacia la pendiente, rodillas suben más alto
+		# Subiendo escalera: fuerte impulso del tronco hacia la pendiente, rodillas altas, mirada arriba y braceo rítmico
+		var free_arms_stairs: float = (1.0 - _combat_readiness) * clampf(move_ratio * 1.4, 0.0, 1.0)
+		var stair_cyc: float = cos(_step_phase)
+		var stair_step_bounce: float = absf(sin(_step_phase)) * clampf(move_ratio * 1.2, 0.0, 1.0)
 		if up_w > 0.02:
-			p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.045 * up_w, -0.032 * up_w)
-			p["waist"] = (p["waist"] as Vector3) + Vector3(-12.5 * up_w, 0.0, 0.0)
-			p["chest"] = (p["chest"] as Vector3) + Vector3(-9.5 * up_w, 0.0, 0.0)
-			p["neck"] = (p["neck"] as Vector3) + Vector3(11.0 * up_w, 0.0, 0.0)
-			p["head"] = (p["head"] as Vector3) + Vector3(8.5 * up_w, 0.0, 0.0)
-			p["hip_l"] = (p["hip_l"] as Vector3) + Vector3(16.0 * up_w, 0.0, 0.0)
-			p["hip_r"] = (p["hip_r"] as Vector3) + Vector3(16.0 * up_w, 0.0, 0.0)
-			p["knee_l"] = (p["knee_l"] as Vector3) + Vector3(-20.0 * up_w, 0.0, 0.0)
-			p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-20.0 * up_w, 0.0, 0.0)
-		# Bajando escalera: tronco compensa ligeramente atrás, rodillas amortiguan cada escalón
+			p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.072 * up_w + 0.022 * stair_step_bounce * up_w, -0.056 * up_w)
+			p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(-8.0 * up_w, -stair_cyc * 6.0 * up_w * move_ratio, sin(_step_phase) * 4.0 * up_w * move_ratio)
+			p["waist"] = (p["waist"] as Vector3) + Vector3(-21.5 * up_w, stair_cyc * 5.0 * up_w * move_ratio, 0.0)
+			p["chest"] = (p["chest"] as Vector3) + Vector3(-15.5 * up_w, stair_cyc * 7.5 * up_w * move_ratio, 0.0)
+			p["neck"] = (p["neck"] as Vector3) + Vector3(17.5 * up_w, 0.0, 0.0)
+			p["head"] = (p["head"] as Vector3) + Vector3(14.0 * up_w, 0.0, 0.0)
+			p["hip_l"] = (p["hip_l"] as Vector3) + Vector3(26.0 * up_w, 0.0, 0.0)
+			p["hip_r"] = (p["hip_r"] as Vector3) + Vector3(26.0 * up_w, 0.0, 0.0)
+			p["knee_l"] = (p["knee_l"] as Vector3) + Vector3(-32.0 * up_w, 0.0, 0.0)
+			p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-32.0 * up_w, 0.0, 0.0)
+			if free_arms_stairs > 0.08:
+				p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3((16.0 - stair_cyc * 22.0) * up_w * free_arms_stairs, 0.0, -4.0 * up_w * free_arms_stairs)
+				p["elbow_l"] = (p["elbow_l"] as Vector3) + Vector3(32.0 * up_w * free_arms_stairs, 0.0, 0.0)
+				if not _has_weapon:
+					p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3((16.0 + stair_cyc * 22.0) * up_w * free_arms_stairs, 0.0, 4.0 * up_w * free_arms_stairs)
+					p["elbow_r"] = (p["elbow_r"] as Vector3) + Vector3(32.0 * up_w * free_arms_stairs, 0.0, 0.0)
+		# Bajando escalera: cuerpo echado atrás con control, rodillas amortiguando con resorte y brazos equilibrando afuera
 		if dn_w > 0.02:
-			p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.055 * dn_w, 0.028 * dn_w)
-			p["waist"] = (p["waist"] as Vector3) + Vector3(8.5 * dn_w, 0.0, 0.0)
-			p["chest"] = (p["chest"] as Vector3) + Vector3(6.5 * dn_w, 0.0, 0.0)
-			p["neck"] = (p["neck"] as Vector3) + Vector3(-12.0 * dn_w, 0.0, 0.0)
-			p["head"] = (p["head"] as Vector3) + Vector3(-10.0 * dn_w, 0.0, 0.0)
-			p["knee_l"] = (p["knee_l"] as Vector3) + Vector3(-18.0 * dn_w, 0.0, 0.0)
-			p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-18.0 * dn_w, 0.0, 0.0)
+			p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.082 * dn_w - 0.024 * stair_step_bounce * dn_w, 0.048 * dn_w)
+			p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(6.0 * dn_w, 0.0, sin(_step_phase) * 3.5 * dn_w * move_ratio)
+			p["waist"] = (p["waist"] as Vector3) + Vector3(14.5 * dn_w, 0.0, 0.0)
+			p["chest"] = (p["chest"] as Vector3) + Vector3(10.5 * dn_w, 0.0, 0.0)
+			p["neck"] = (p["neck"] as Vector3) + Vector3(-17.0 * dn_w, 0.0, 0.0)
+			p["head"] = (p["head"] as Vector3) + Vector3(-15.0 * dn_w, 0.0, 0.0)
+			p["knee_l"] = (p["knee_l"] as Vector3) + Vector3((-30.0 - 12.0 * stair_step_bounce) * dn_w, 0.0, 0.0)
+			p["knee_r"] = (p["knee_r"] as Vector3) + Vector3((-30.0 - 12.0 * stair_step_bounce) * dn_w, 0.0, 0.0)
+			if free_arms_stairs > 0.08:
+				p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3(-6.0 * dn_w * free_arms_stairs, 0.0, -14.0 * dn_w * free_arms_stairs)
+				p["elbow_l"] = (p["elbow_l"] as Vector3) + Vector3(20.0 * dn_w * free_arms_stairs, 0.0, 0.0)
+				if not _has_weapon:
+					p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(-6.0 * dn_w * free_arms_stairs, 0.0, 14.0 * dn_w * free_arms_stairs)
+					p["elbow_r"] = (p["elbow_r"] as Vector3) + Vector3(20.0 * dn_w * free_arms_stairs, 0.0, 0.0)
 
 	# 4. CONCIENCIA DE PAREDES Y PASILLOS ESTRECHOS (evita clipping de brazos cuando no está apoyado fuera de combate)
 	var wall_diff: float = _env_wall_r - _env_wall_l # +1 pared derecha, -1 pared izquierda
@@ -1532,10 +1564,10 @@ func _apply_stair_foot_step_ik(p: Dictionary, move_ratio: float) -> void:
 	if _on_stair_steps and move_ratio > 0.12 and _env_slope_pitch > 0.08:
 		var u_l: float = fposmod(_step_phase / TAU, 1.0)
 		var u_r: float = fposmod(u_l + 0.5, 1.0)
-		if u_l >= 0.56 and u_l <= 0.94:
-			climb_clear_l = sin(((u_l - 0.56) / 0.38) * PI) * 0.14 * move_ratio
-		if u_r >= 0.56 and u_r <= 0.94:
-			climb_clear_r = sin(((u_r - 0.56) / 0.38) * PI) * 0.14 * move_ratio
+		if u_l >= 0.54 and u_l <= 0.95:
+			climb_clear_l = sin(((u_l - 0.54) / 0.41) * PI) * 0.22 * move_ratio
+		if u_r >= 0.54 and u_r <= 0.95:
+			climb_clear_r = sin(((u_r - 0.54) / 0.41) * PI) * 0.22 * move_ratio
 
 	var tot_l: float = clampf(lift_l + climb_clear_l, 0.0, 0.46)
 	var tot_r: float = clampf(lift_r + climb_clear_r, 0.0, 0.46)
@@ -2055,53 +2087,117 @@ func _pose_env_interaction(base_pose: Dictionary, action_type: StringName, u: fl
 			return p
 
 		&"parkour_mantle_low":
-			# Trepado ágil sobre plataforma baja/media: manos presionan el borde, rodilla sube y el torso se impulsa arriba
-			var reach_w: float = sin(clampf(u, 0.0, 0.55) / 0.55 * PI)
-			var hoist_w: float = smoothstep(0.24, 0.78, u) * (1.0 - smoothstep(0.80, 1.0, u))
-			var stand_w: float = smoothstep(0.72, 1.0, u)
-			p["pelvis_pos"] = Vector3(0.0, lerpf(0.74, 0.88, stand_w) - 0.14 * hoist_w, -0.06 * reach_w)
-			p["pelvis"] = Vector3(-24.0 * reach_w - 16.0 * hoist_w, 8.0 * hoist_w, 0.0)
-			p["waist"] = Vector3(-32.0 * reach_w - 22.0 * hoist_w, 0.0, 0.0)
-			p["chest"] = Vector3(-20.0 * reach_w - 14.0 * hoist_w, 0.0, 0.0)
-			p["head"] = Vector3(24.0 * reach_w + 12.0 * hoist_w, 0.0, 0.0)
-			p["shoulder_l"] = Vector3(lerpf(98.0, 26.0, smoothstep(0.30, 0.92, u)), 14.0, -16.0)
-			p["elbow_l"] = Vector3(lerpf(28.0, 88.0, hoist_w), 0.0, 0.0)
-			p["wrist_l"] = Vector3(-52.0 * (1.0 - stand_w), 0.0, 0.0)
-			p["shoulder_r"] = Vector3(lerpf(92.0, 22.0, smoothstep(0.32, 0.92, u)), -14.0, 16.0)
-			p["elbow_r"] = Vector3(lerpf(32.0, 84.0, hoist_w), 0.0, 0.0)
-			p["wrist_r"] = Vector3(-52.0 * (1.0 - stand_w), 0.0, 0.0)
-			p["hip_l"] = Vector3(lerpf(98.0, 18.0, stand_w), 10.0, -8.0)
-			p["knee_l"] = Vector3(lerpf(-112.0, -24.0, stand_w), 0.0, 0.0)
-			p["hip_r"] = Vector3(lerpf(-18.0, 74.0, smoothstep(0.36, 0.78, u)) * (1.0 - stand_w * 0.75), -8.0, 8.0)
-			p["knee_r"] = Vector3(lerpf(-32.0, -96.0, hoist_w), 0.0, 0.0)
+			# Trepado rápido sobre borde bajo/medio (0.62..1.15m): manos clavan en el borde, rodilla sube y acomoda firme
+			var reach_w: float = sin(clampf(u, 0.0, 0.50) / 0.50 * PI)
+			var hoist_w: float = smoothstep(0.20, 0.72, u) * (1.0 - smoothstep(0.76, 1.0, u))
+			var land_dip: float = sin(clampf((u - 0.74) / 0.22, 0.0, 1.0) * PI) if (u >= 0.74 and u <= 0.96) else 0.0
+			var stand_w: float = smoothstep(0.74, 1.0, u)
+			p["pelvis_pos"] = Vector3(0.0, lerpf(0.72, 0.89, stand_w) - 0.15 * hoist_w - 0.09 * land_dip, -0.08 * reach_w)
+			p["pelvis"] = Vector3(-26.0 * reach_w - 18.0 * hoist_w - 10.0 * land_dip, 10.0 * hoist_w, 0.0)
+			p["waist"] = Vector3(-36.0 * reach_w - 24.0 * hoist_w - 14.0 * land_dip, -6.0 * hoist_w, 0.0)
+			p["chest"] = Vector3(-22.0 * reach_w - 16.0 * hoist_w - 8.0 * land_dip, 0.0, 0.0)
+			p["head"] = Vector3(26.0 * reach_w + 14.0 * hoist_w + 8.0 * land_dip, 0.0, 0.0)
+			p["shoulder_l"] = Vector3(lerpf(108.0, 22.0, smoothstep(0.28, 0.92, u)), 14.0, -16.0 - 10.0 * land_dip)
+			p["elbow_l"] = Vector3(lerpf(26.0, 96.0, hoist_w) + 22.0 * land_dip, 0.0, 0.0)
+			p["wrist_l"] = Vector3(-56.0 * (1.0 - stand_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(lerpf(104.0, 20.0, smoothstep(0.30, 0.92, u)), -14.0, 16.0 + 10.0 * land_dip)
+			p["elbow_r"] = Vector3(lerpf(28.0, 92.0, hoist_w) + 22.0 * land_dip, 0.0, 0.0)
+			p["wrist_r"] = Vector3(-56.0 * (1.0 - stand_w), 0.0, 0.0)
+			p["hip_l"] = Vector3(lerpf(106.0, 18.0, stand_w) + 22.0 * land_dip, 10.0, -8.0)
+			p["knee_l"] = Vector3(lerpf(-118.0, -20.0, stand_w) - 34.0 * land_dip, 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(-20.0, 82.0, smoothstep(0.32, 0.76, u)) * (1.0 - stand_w * 0.78) + 18.0 * land_dip, -8.0, 8.0)
+			p["knee_r"] = Vector3(lerpf(-32.0, -104.0, hoist_w) - 30.0 * land_dip, 0.0, 0.0)
 			return p
 
 		&"parkour_mantle_high":
-			# Escalada pesada de plataforma alta con [Shift]: agarre alto a 2 manos, dominada con esfuerzo y montaje
-			var grab_w: float = smoothstep(0.0, 0.24, u) * (1.0 - smoothstep(0.44, 0.74, u))
-			var pull_w: float = smoothstep(0.28, 0.66, u) * (1.0 - smoothstep(0.72, 1.0, u))
-			var mount_w: float = smoothstep(0.62, 0.90, u)
-			var stand_w: float = smoothstep(0.84, 1.0, u)
-			var scramble: float = sin(u * PI * 4.0) * pull_w
-			p["pelvis_pos"] = Vector3(0.04 * scramble, lerpf(0.78, 0.62, pull_w) + 0.24 * stand_w, -0.10 * grab_w)
-			p["pelvis"] = Vector3(lerpf(-10.0, -34.0, mount_w) * (1.0 - stand_w), 12.0 * scramble, 6.0 * scramble)
-			p["waist"] = Vector3(lerpf(12.0, -44.0, mount_w) * (1.0 - stand_w), -8.0 * scramble, 0.0)
-			p["chest"] = Vector3(lerpf(16.0, -28.0, mount_w) * (1.0 - stand_w), 0.0, 0.0)
-			p["head"] = Vector3(lerpf(32.0, 14.0, mount_w) * (1.0 - stand_w), 0.0, 0.0)
-			# Brazos: arriba agarrando el borde (158°), tirón fuerte doblando codos (112°) y empuje final hacia abajo
-			var arm_pitch: float = lerpf(156.0, 48.0, smoothstep(0.26, 0.82, u))
-			var elbow_bend: float = lerpf(24.0, 118.0, pull_w) * (1.0 - stand_w * 0.4) + 34.0 * mount_w
-			p["shoulder_l"] = Vector3(arm_pitch, 16.0, -18.0 * grab_w)
+			# Agarre rápido de borde alto (1.15..1.72m): salto explosivo, manos clavadas al borde, dominada y acomodo arriba
+			var grab_w: float = smoothstep(0.0, 0.22, u) * (1.0 - smoothstep(0.42, 0.70, u))
+			var pull_w: float = smoothstep(0.24, 0.62, u) * (1.0 - smoothstep(0.68, 0.96, u))
+			var mount_w: float = smoothstep(0.58, 0.86, u)
+			var land_dip: float = sin(clampf((u - 0.76) / 0.22, 0.0, 1.0) * PI) if (u >= 0.76 and u <= 0.98) else 0.0
+			var stand_w: float = smoothstep(0.82, 1.0, u)
+			var scramble: float = sin(u * PI * 4.5) * pull_w
+			p["pelvis_pos"] = Vector3(0.04 * scramble, lerpf(0.78, 0.62, pull_w) + 0.26 * stand_w - 0.11 * land_dip, -0.10 * grab_w)
+			p["pelvis"] = Vector3(lerpf(-10.0, -36.0, mount_w) * (1.0 - stand_w) - 12.0 * land_dip, 14.0 * scramble, 7.0 * scramble)
+			p["waist"] = Vector3(lerpf(12.0, -48.0, mount_w) * (1.0 - stand_w) - 16.0 * land_dip, -10.0 * scramble, 0.0)
+			p["chest"] = Vector3(lerpf(16.0, -30.0, mount_w) * (1.0 - stand_w) - 10.0 * land_dip, 0.0, 0.0)
+			p["head"] = Vector3(lerpf(36.0, 14.0, mount_w) * (1.0 - stand_w) + 12.0 * land_dip, 0.0, 0.0)
+			# Brazos: alcance rápido arriba (162°), tirón fuerte doblando codos (122°) y empuje final + equilibrio al aterrizar
+			var arm_pitch: float = lerpf(162.0, 42.0, smoothstep(0.24, 0.80, u))
+			var elbow_bend: float = lerpf(20.0, 122.0, pull_w) * (1.0 - stand_w * 0.45) + 34.0 * mount_w + 26.0 * land_dip
+			p["shoulder_l"] = Vector3(arm_pitch, 16.0, -18.0 * grab_w - 16.0 * land_dip)
 			p["elbow_l"] = Vector3(elbow_bend, 0.0, 0.0)
-			p["wrist_l"] = Vector3(-48.0 * (grab_w + mount_w), 0.0, 0.0)
-			p["shoulder_r"] = Vector3(arm_pitch, -16.0, 18.0 * grab_w)
+			p["wrist_l"] = Vector3(-52.0 * (grab_w + mount_w), 0.0, 0.0)
+			p["shoulder_r"] = Vector3(arm_pitch, -16.0, 18.0 * grab_w + 16.0 * land_dip)
 			p["elbow_r"] = Vector3(elbow_bend, 0.0, 0.0)
-			p["wrist_r"] = Vector3(-48.0 * (grab_w + mount_w), 0.0, 0.0)
-			# Piernas: pataleo/empuje contra la pared y subida de rodilla sobre el borde
-			p["hip_l"] = Vector3(lerpf(22.0, 108.0, smoothstep(0.45, 0.80, u)) * (1.0 - stand_w * 0.8) + 18.0 * scramble, 10.0, -10.0)
-			p["knee_l"] = Vector3(lerpf(-42.0, -120.0, mount_w) - 24.0 * maxf(0.0, scramble), 0.0, 0.0)
-			p["hip_r"] = Vector3(lerpf(-10.0, 88.0, smoothstep(0.58, 0.88, u)) * (1.0 - stand_w * 0.8) - 18.0 * scramble, -10.0, 10.0)
-			p["knee_r"] = Vector3(lerpf(-32.0, -106.0, mount_w) - 24.0 * maxf(0.0, -scramble), 0.0, 0.0)
+			p["wrist_r"] = Vector3(-52.0 * (grab_w + mount_w), 0.0, 0.0)
+			# Piernas: empuje contra pared, montaje de rodilla y recepción amortiguada arriba
+			p["hip_l"] = Vector3(lerpf(22.0, 112.0, smoothstep(0.42, 0.78, u)) * (1.0 - stand_w * 0.82) + 18.0 * scramble + 28.0 * land_dip, 10.0, -10.0)
+			p["knee_l"] = Vector3(lerpf(-42.0, -124.0, mount_w) - 24.0 * maxf(0.0, scramble) - 42.0 * land_dip, 0.0, 0.0)
+			p["hip_r"] = Vector3(lerpf(-10.0, 92.0, smoothstep(0.54, 0.84, u)) * (1.0 - stand_w * 0.82) - 18.0 * scramble + 22.0 * land_dip, -10.0, 10.0)
+			p["knee_r"] = Vector3(lerpf(-32.0, -110.0, mount_w) - 24.0 * maxf(0.0, -scramble) - 36.0 * land_dip, 0.0, 0.0)
+			return p
+
+		&"parkour_cornice_climb":
+			# ESCALADA EXPLOSIVA DE CORNISA / MURO ALTO (1.72m .. 3.20m):
+			# 0.00..0.24 Patada de muro + alcance veloz arriba a 2 manos sobre la cornisa
+			# 0.24..0.64 Agarre firme con IK real en la cornisa + dominada potente (muscle-up) con empuje de pies contra pared
+			# 0.64..0.84 Empuje de palmas, gancho de rodilla sobre el borde y paso del centro de gravedad arriba
+			# 0.84..1.00 Caída controlada en cuclillas, balance de brazos y acomodo erguido listo para correr/pelear!
+			var kick_w: float = sin(clampf(u / 0.26, 0.0, 1.0) * PI) if u <= 0.26 else 0.0
+			var hang_w: float = smoothstep(0.10, 0.24, u) * (1.0 - smoothstep(0.46, 0.72, u))
+			var pull_w: float = smoothstep(0.24, 0.62, u) * (1.0 - smoothstep(0.68, 0.92, u))
+			var press_w: float = smoothstep(0.56, 0.82, u) * (1.0 - smoothstep(0.84, 1.0, u))
+			var settle_dip: float = sin(clampf((u - 0.76) / 0.22, 0.0, 1.0) * PI) if (u >= 0.76 and u <= 0.98) else 0.0
+			var stand_w: float = smoothstep(0.84, 1.0, u)
+			var wall_steps: float = sin(u * PI * 5.5) * pull_w
+
+			p["pelvis_pos"] = Vector3(
+				0.045 * wall_steps,
+				lerpf(0.84, 0.60, pull_w) + 0.28 * stand_w - 0.14 * settle_dip,
+				-0.12 * hang_w - 0.06 * press_w
+			)
+			p["pelvis"] = Vector3(
+				10.0 * kick_w - 14.0 * hang_w - 40.0 * press_w - 14.0 * settle_dip,
+				16.0 * wall_steps - 14.0 * kick_w,
+				8.0 * wall_steps
+			)
+			p["waist"] = Vector3(
+				18.0 * kick_w + 10.0 * hang_w - 50.0 * press_w - 18.0 * settle_dip,
+				-12.0 * wall_steps + 10.0 * kick_w,
+				-5.0 * wall_steps
+			)
+			p["chest"] = Vector3(
+				14.0 * kick_w + 14.0 * hang_w - 34.0 * press_w - 12.0 * settle_dip,
+				-8.0 * wall_steps,
+				0.0
+			)
+			p["neck"] = Vector3(22.0 * (kick_w + hang_w) + 12.0 * press_w + 8.0 * settle_dip, 0.0, 0.0)
+			p["head"] = Vector3(20.0 * (kick_w + hang_w) + 14.0 * press_w + 10.0 * settle_dip, 0.0, 0.0)
+
+			# Brazos: disparo veloz sobre la cabeza (168°), dominada explosiva (codos 126°), empuje sobre borde y balanceo de acomodo
+			var arm_p: float = lerpf(168.0, 32.0, smoothstep(0.24, 0.84, u))
+			var el_b: float = lerpf(14.0, 126.0, pull_w) * (1.0 - stand_w * 0.55) + 38.0 * press_w + 34.0 * settle_dip
+			p["clavicle_l"] = Vector3(10.0 * hang_w, -14.0 * pull_w, -18.0 * hang_w - 8.0 * settle_dip)
+			p["shoulder_l"] = Vector3(arm_p, 18.0 * hang_w, -20.0 * hang_w - 22.0 * settle_dip)
+			p["elbow_l"] = Vector3(el_b, 0.0, 0.0)
+			p["wrist_l"] = Vector3(-54.0 * (hang_w + press_w), 0.0, 0.0)
+			p["clavicle_r"] = Vector3(10.0 * hang_w, 14.0 * pull_w, 18.0 * hang_w + 8.0 * settle_dip)
+			p["shoulder_r"] = Vector3(arm_p, -18.0 * hang_w, 20.0 * hang_w + 22.0 * settle_dip)
+			p["elbow_r"] = Vector3(el_b, 0.0, 0.0)
+			p["wrist_r"] = Vector3(-54.0 * (hang_w + press_w), 0.0, 0.0)
+
+			# Piernas: patada derecha potente contra el muro -> pasos rápidos escalando -> rodilla izq monta el borde -> caída firme y acomodo
+			var hip_l_val: float = lerpf(-18.0, 114.0, smoothstep(0.46, 0.78, u)) * (1.0 - stand_w * 0.84) + 24.0 * wall_steps + 34.0 * settle_dip
+			var knee_l_val: float = lerpf(-28.0, -126.0, press_w) - 32.0 * maxf(0.0, wall_steps) - 52.0 * settle_dip
+			var hip_r_val: float = 76.0 * kick_w + lerpf(8.0, 96.0, smoothstep(0.56, 0.84, u)) * (1.0 - stand_w * 0.84) - 24.0 * wall_steps + 28.0 * settle_dip
+			var knee_r_val: float = -96.0 * kick_w + lerpf(-26.0, -112.0, press_w) - 32.0 * maxf(0.0, -wall_steps) - 46.0 * settle_dip
+			p["hip_l"] = Vector3(clampf(hip_l_val, -28.0, 116.0), 10.0, -10.0)
+			p["knee_l"] = Vector3(clampf(knee_l_val, -128.0, -12.0), 0.0, 0.0)
+			p["ankle_l"] = Vector3(24.0 * settle_dip - 16.0 * kick_w, 0.0, 0.0)
+			p["hip_r"] = Vector3(clampf(hip_r_val, -28.0, 112.0), -10.0, 10.0)
+			p["knee_r"] = Vector3(clampf(knee_r_val, -128.0, -12.0), 0.0, 0.0)
+			p["ankle_r"] = Vector3(24.0 * settle_dip + 18.0 * kick_w, 0.0, 0.0)
 			return p
 
 		&"env_obstacle_bump":
@@ -2498,118 +2594,165 @@ func _blend_combat_readiness_staggered(relaxed_p: Dictionary, boxing_p: Dictiona
 ## - Si está herido (< 60% HP): corre/trota encorvado sujetándose las costillas/estómago con cojera pesada.
 func _pose_athletic_sprint(move_ratio: float) -> Dictionary:
 	var planar_speed: float = Vector2(_smoothed_local_vel.x, _smoothed_local_vel.z).length()
-	var run_presence: float = clampf(planar_speed / 2.95, 0.38, 1.0)
+	var run_presence: float = clampf(planar_speed / 3.95, 0.42, 1.0)
 	var w_loco: float = _get_wounded_loco_weight()
-	# cos(_step_phase) = +1 cuando el PIE IZQUIERDO entra adelante -> BRAZO DERECHO va adelante y BRAZO IZQUIERDO atrás
+	# cos(_step_phase) = +1 cuando el PIE IZQUIERDO entra adelante -> BRAZO DERECHO adelante y BRAZO IZQUIERDO atrás
 	var run_c: float = cos(_step_phase) * run_presence
-	var waist_lag: float = cos(_step_phase - 0.18) * run_presence
-	var chest_lag: float = cos(_step_phase - 0.34) * run_presence
-	var elbow_lag: float = cos(_step_phase - 0.52) * run_presence
-	var wrist_lag: float = cos(_step_phase - 0.80) * run_presence
+	var waist_lag: float = cos(_step_phase - 0.20) * run_presence
+	var chest_lag: float = cos(_step_phase - 0.36) * run_presence
+	var elbow_lag: float = cos(_step_phase - 0.54) * run_presence
+	var wrist_lag: float = cos(_step_phase - 0.82) * run_presence
 	var hip_roll: float = sin(_step_phase) * run_presence
-	var bounce_y: float = (absf(sin(_step_phase)) - 0.48) * 0.056 * run_presence * lerpf(1.0, 0.65, w_loco)
+	var bounce_y: float = (absf(sin(_step_phase)) - 0.46) * 0.084 * run_presence * lerpf(1.0, 0.62, w_loco)
 	var lat_norm: float = clampf(_smoothed_local_vel.x / maxf(1.0, _max_move_speed), -1.0, 1.0)
-	var yaw_bank: float = clampf(_smoothed_angular_vel * 3.8, -12.0, 12.0)
-	var acc_lean: float = clampf(-_local_accel.z * 0.72, -5.0, 7.5)
+	var yaw_bank: float = clampf(_smoothed_angular_vel * 6.0, -22.0, 22.0)
+	var acc_lean: float = clampf(-_local_accel.z * 1.15 + _start_push_weight * 8.5, -7.5, 13.0)
 
 	var l_fwd_drive: float = clampf(-run_c, 0.0, 1.0)
 	var r_fwd_drive: float = clampf(run_c, 0.0, 1.0)
 
-	# Inclinación natural de carrera atlética (tronco firme y zancada limpia al frente sin abrir rodillas)
+	# Carrera explosiva y exagerada con peso real: torso inclinado al frente, bombeo potente de brazos y peralte agresivo en curvas
 	var p: Dictionary = {
-		"pelvis_pos": Vector3(-hip_roll * 0.026, 0.865 + bounce_y - _brake_recoil * 0.045, -0.072),
-		"pelvis": Vector3(-5.5, -run_c * 14.5, hip_roll * 4.5 - lat_norm * 4.5 - yaw_bank * 0.42),
-		"waist": Vector3(-16.5 - acc_lean * 0.50 + _brake_recoil * 12.0, waist_lag * 11.5, -hip_roll * 3.8 - lat_norm * 3.8 - yaw_bank * 0.34),
-		"chest": Vector3(-13.5 - acc_lean * 0.40 + bounce_y * 24.0 + _brake_recoil * 9.5, chest_lag * 16.5, -hip_roll * 2.5 - lat_norm * 2.4 - yaw_bank * 0.24),
-		"neck": Vector3(15.0 + acc_lean * 0.32 - _brake_recoil * 8.0, -chest_lag * 8.0 + yaw_bank * 0.60, yaw_bank * 0.24),
-		"head": Vector3(12.5 + acc_lean * 0.22 - _brake_recoil * 7.0, -chest_lag * 8.0 + yaw_bank * 0.85, yaw_bank * 0.28),
-		"clavicle_l": Vector3(2.0, -chest_lag * 8.5, -2.0 - hip_roll * 2.2),
-		"shoulder_l": Vector3(20.0 - run_c * 48.0, 6.0 + l_fwd_drive * 11.0, -6.5 - r_fwd_drive * 4.0),
-		"elbow_l": Vector3(92.0 + maxf(0.0, -elbow_lag) * 18.0 - maxf(0.0, elbow_lag) * 12.0, 0.0, 0.0),
-		"wrist_l": Vector3(-wrist_lag * 7.0, 10.0 - wrist_lag * 7.0, 0.0),
-		"clavicle_r": Vector3(2.0, chest_lag * 8.5, 2.0 + hip_roll * 2.2),
-		"shoulder_r": Vector3(20.0 + run_c * 48.0, -6.0 - r_fwd_drive * 11.0, 6.5 + l_fwd_drive * 4.0),
-		"elbow_r": Vector3(92.0 + maxf(0.0, elbow_lag) * 18.0 - maxf(0.0, -elbow_lag) * 12.0, 0.0, 0.0),
-		"wrist_r": Vector3(wrist_lag * 7.0, -10.0 + wrist_lag * 7.0, 0.0),
-		"hip_l": Vector3(6.0, 1.5, -1.5),
-		"knee_l": Vector3(-12.0, 0.0, 0.0),
-		"ankle_l": Vector3(5.0, 0.0, 0.0),
-		"hip_r": Vector3(-6.0, -1.5, 1.5),
-		"knee_r": Vector3(-12.0, 0.0, 0.0),
+		"pelvis_pos": Vector3(-hip_roll * 0.042, 0.850 + bounce_y - _brake_recoil * 0.068, -0.095),
+		"pelvis": Vector3(-9.5 - _start_push_weight * 5.0, -run_c * 20.5, hip_roll * 7.8 - lat_norm * 6.5 - yaw_bank * 0.58),
+		"waist": Vector3(-23.5 - acc_lean * 0.62 + _brake_recoil * 18.0, waist_lag * 16.5, -hip_roll * 6.4 - lat_norm * 5.2 - yaw_bank * 0.48),
+		"chest": Vector3(-19.5 - acc_lean * 0.48 + bounce_y * 32.0 + _brake_recoil * 14.0, chest_lag * 22.5, -hip_roll * 4.2 - lat_norm * 3.4 - yaw_bank * 0.34),
+		"neck": Vector3(21.0 + acc_lean * 0.42 - _brake_recoil * 12.0, -chest_lag * 11.5 + yaw_bank * 0.78, yaw_bank * 0.34),
+		"head": Vector3(17.5 + acc_lean * 0.30 - _brake_recoil * 10.0, -chest_lag * 10.5 + yaw_bank * 1.05, yaw_bank * 0.38),
+		"clavicle_l": Vector3(4.0, -chest_lag * 13.5, -3.5 - hip_roll * 4.0),
+		"shoulder_l": Vector3(24.0 - run_c * 68.0, 8.0 + l_fwd_drive * 14.0, -8.5 - r_fwd_drive * 5.5),
+		"elbow_l": Vector3(94.0 + maxf(0.0, -elbow_lag) * 28.0 - maxf(0.0, elbow_lag) * 18.0, 0.0, 0.0),
+		"wrist_l": Vector3(-wrist_lag * 12.0, 12.0 - wrist_lag * 10.0, 0.0),
+		"clavicle_r": Vector3(4.0, chest_lag * 13.5, 3.5 + hip_roll * 4.0),
+		"shoulder_r": Vector3(24.0 + run_c * 68.0, -8.0 - r_fwd_drive * 14.0, 8.5 + l_fwd_drive * 5.5),
+		"elbow_r": Vector3(94.0 + maxf(0.0, elbow_lag) * 28.0 - maxf(0.0, -elbow_lag) * 18.0, 0.0, 0.0),
+		"wrist_r": Vector3(wrist_lag * 12.0, -12.0 + wrist_lag * 10.0, 0.0),
+		"hip_l": Vector3(8.0, 1.5, -1.5),
+		"knee_l": Vector3(-16.0, 0.0, 0.0),
+		"ankle_l": Vector3(6.0, 0.0, 0.0),
+		"hip_r": Vector3(-8.0, -1.5, 1.5),
+		"knee_r": Vector3(-16.0, 0.0, 0.0),
 		"ankle_r": Vector3(6.0, 0.0, 0.0),
 	}
 
-	var eff_stride: float = lerpf(48.0, 32.0, w_loco)
-	var eff_lift: float = lerpf(96.0, 64.0, w_loco)
-	_apply_true_directional_legs(p, maxf(move_ratio, run_presence), 6.0, -6.0, -12.0, -12.0, eff_stride, eff_lift, 9.0, true)
+	var eff_stride: float = lerpf(74.0, 42.0, w_loco)
+	var eff_lift: float = lerpf(118.0, 74.0, w_loco)
+	_apply_true_directional_legs(p, maxf(move_ratio, run_presence), 8.0, -8.0, -14.0, -14.0, eff_stride, eff_lift, 9.5, true)
 	# Al correr con tubo/arma en mano derecha: brazo armado firme a un costado sin atravesar el pecho
 	if _has_weapon:
-		p["shoulder_r"] = Vector3(8.0 + run_c * 16.0, -6.0, 9.0)
-		p["elbow_r"] = Vector3(60.0 + maxf(0.0, elbow_lag) * 14.0, 0.0, 0.0)
-		p["wrist_r"] = Vector3(-12.0, 4.0, 0.0)
+		p["shoulder_r"] = Vector3(12.0 + run_c * 24.0, -7.0, 11.0)
+		p["elbow_r"] = Vector3(66.0 + maxf(0.0, elbow_lag) * 18.0, 0.0, 0.0)
+		p["wrist_r"] = Vector3(-14.0, 4.0, 0.0)
 	# Al correr estando HERIDO: se encorva más protegiendo el abdomen con una mano mientras trota cojeando
 	if w_loco > 0.05:
 		_apply_wounded_clutch_pose(p, w_loco * 0.92, run_presence, true)
 	return p
 
 
-## Ciclo biomecánico humano real en 5 fases anatómicas (doble flexión real de rodilla, amortiguación de talón,
-## bóveda pélvica, empuje real de metatarsos/punta y despegue limpio en vuelo).
+## Ciclo biomecánico humano de zancada AMPLIA (apertura y extensión real de piernas en caminata y sprint):
+## - En sprint: rodilla delantera sube alta y adelantada (+82°), pantorrilla se extiende al frente antes del contacto,
+##   y la pierna trasera empuja completamente estirada detrás del cuerpo (-58°) creando una tijera atlética real.
+## - En caminata: paso abierto talón-punta (+48° adelante / -44° atrás) con extensión limpia de pierna.
 ## Devuelve Vector4(hip_x_deg, knee_x_deg, ankle_x_deg, pelvis_vault_y_meters).
 func _sample_human_leg_cycle(u: float, stride_deg: float, swing_knee_deg: float, is_sprint: bool) -> Vector4:
 	var uc: float = fposmod(u, 1.0)
 	var hip_x: float = 0.0
-	var knee_x: float = -7.0
+	var knee_x: float = -8.0
 	var ankle_x: float = 0.0
 	var vault_y: float = 0.0
 
-	# Caminata humana real con doble flexión biomecánica de rodilla (Perry & Burnfield):
-	# 1) Amortiguación clara al apoyar talón (-21°) -> 2) Extensión erguida en apoyo medio (-7°)
-	# -> 3) Quiebre rápido de rodilla trasera al despegar (-46°) -> 4) Pico limpio en vuelo (-68°) -> 5) Péndulo de tibia al talón (-6°).
-	var load_knee: float = -36.0 if is_sprint else -21.0
-	var mid_knee: float = -13.0 if is_sprint else -7.0
-	var break_knee: float = -58.0 if is_sprint else -46.0
-	var peak_swing_knee: float = maxf(swing_knee_deg, 102.0 if is_sprint else 68.0)
-	var load_vault: float = -0.038 if is_sprint else -0.025
-	var peak_vault: float = 0.028 if is_sprint else 0.014
-	var mid_end_vault: float = lerpf(load_vault, peak_vault, sin(0.65 * PI))
-	var toe_off_ankle: float = -34.0 if is_sprint else -24.0
+	if is_sprint:
+		# SPRINT ATLÉTICO REAL DE TIJERA ABIERTA (frente +78° extendido / atrás -54° real tras resorte):
+		var peak_front_hip: float = stride_deg * 1.15 # ~85° muslo muy arriba y adelante!
+		var strike_hip: float = stride_deg * 0.96     # ~71° pierna abierta bien adelantada al pisar
+		var back_push_hip: float = -stride_deg * 0.95 # ~-70° objetivo -> alcanza -52° real estirado atrás!
+		var peak_swing_knee: float = maxf(swing_knee_deg, 114.0)
+		if uc < 0.12:
+			# 1. CONTACTO FRONTAL -> CARGA: pierna entra ABIERTA y extendida al frente y absorbe el impacto
+			var t: float = smoothstep(0.0, 1.0, uc / 0.12)
+			hip_x = lerpf(strike_hip, stride_deg * 0.24, t)
+			knee_x = lerpf(-12.0, -34.0, t)
+			ankle_x = lerpf(16.0, -6.0, t)
+			vault_y = lerpf(0.0, -0.056, t)
+		elif uc < 0.42:
+			# 2. EMPUJE TRASERO POTENTE: la pierna barre rápido atrás y se estira completa detrás del cuerpo!
+			var t: float = clampf((uc - 0.12) / 0.30, 0.0, 1.0)
+			var push_t: float = pow(t, 0.72)
+			hip_x = lerpf(stride_deg * 0.24, back_push_hip, push_t)
+			knee_x = lerpf(-34.0, -10.0, smoothstep(0.0, 0.70, t))
+			ankle_x = lerpf(-6.0, -42.0, smoothstep(0.28, 1.0, t))
+			vault_y = lerpf(-0.056, 0.048, sin(t * PI * 0.72))
+		elif uc < 0.52:
+			# 3. MESETA DE EXTENSIÓN TRASERA + DESPEGUE: sostiene el empuje estirado atrás para que el resorte abra toda la tijera
+			var t: float = smoothstep(0.0, 1.0, (uc - 0.42) / 0.10)
+			hip_x = lerpf(back_push_hip, back_push_hip * 0.82, t)
+			knee_x = lerpf(-10.0, -68.0, t)
+			ankle_x = lerpf(-42.0, -16.0, t)
+			vault_y = lerpf(0.036, 0.0, t)
+		elif uc < 0.74:
+			# 4. IMPULSO ALTO DE RODILLA AL FRENTE (HIGH-KNEE DRIVE): el muslo sube explosivo adelante!
+			var t: float = clampf((uc - 0.52) / 0.22, 0.0, 1.0)
+			var drive_t: float = pow(t, 0.54)
+			hip_x = lerpf(back_push_hip * 0.82, peak_front_hip, drive_t)
+			knee_x = lerpf(-68.0, -peak_swing_knee, sin(t * PI * 0.65))
+			ankle_x = lerpf(-16.0, 8.0, t)
+			vault_y = 0.0
+		else:
+			# 5. EXTENSIÓN FRONTAL TEMPRANA (u=0.74..1.00): la pantorrilla se despliega al frente con tiempo real
+			# para que la pierna completa llegue ABIERTA Y EXTENDIDA antes de pisar el suelo!
+			var t: float = clampf((uc - 0.74) / 0.26, 0.0, 1.0)
+			var whip_t: float = pow(t, 0.65)
+			hip_x = lerpf(peak_front_hip, strike_hip, smoothstep(0.0, 1.0, t))
+			knee_x = lerpf(-peak_swing_knee * 0.92, -12.0, whip_t)
+			ankle_x = lerpf(8.0, 16.0, t)
+			vault_y = 0.0
+		return Vector4(hip_x, knee_x, ankle_x, vault_y)
 
-	if uc < 0.15:
-		# 1. HEEL-STRIKE -> LOADING RESPONSE: talón entra extendido y la rodilla cede suavemente absorbiendo el peso
-		var t: float = smoothstep(0.0, 1.0, uc / 0.15)
-		hip_x = lerpf(stride_deg * 0.98, stride_deg * 0.58, t)
-		knee_x = lerpf(-6.0, load_knee, t)
-		ankle_x = lerpf(15.0 if not is_sprint else 18.0, -3.5, t)
+	# CAMINATA ABIERTA Y HUMANA (zancada amplia talón-punta, rodilla limpia y extensión trasera completa):
+	var load_knee: float = -24.0
+	var mid_knee: float = -7.0
+	var break_knee: float = -48.0
+	var peak_swing_knee_w: float = maxf(swing_knee_deg, 76.0)
+	var load_vault: float = -0.042
+	var peak_vault: float = 0.026
+	var mid_end_vault: float = lerpf(load_vault, peak_vault, sin(0.65 * PI))
+	var toe_off_ankle: float = -30.0
+
+	if uc < 0.14:
+		# 1. HEEL-STRIKE -> CARGA: pierna entra bien extendida adelante (+48°) y la rodilla absorbe el paso
+		var t: float = smoothstep(0.0, 1.0, uc / 0.14)
+		hip_x = lerpf(stride_deg * 1.04, stride_deg * 0.52, t)
+		knee_x = lerpf(-5.0, load_knee, t)
+		ankle_x = lerpf(20.0, -4.0, t)
 		vault_y = lerpf(0.0, load_vault, t)
-	elif uc < 0.44:
-		# 2. MID-STANCE VAULT: rodilla se extiende limpia mientras el cuerpo rueda sobre el pie fijo en el suelo
-		var t: float = smoothstep(0.0, 1.0, (uc - 0.15) / 0.29)
-		hip_x = lerpf(stride_deg * 0.58, -stride_deg * 0.56, t)
+	elif uc < 0.45:
+		# 2. APOYO MEDIO -> EXTENSIÓN TRASERA: el cuerpo pasa sobre la pierna y la extiende firme hacia atrás
+		var t: float = smoothstep(0.0, 1.0, (uc - 0.14) / 0.31)
+		hip_x = lerpf(stride_deg * 0.52, -stride_deg * 0.88, t)
 		knee_x = lerpf(load_knee, mid_knee, t)
-		ankle_x = lerpf(-3.5, 11.0 if not is_sprint else 13.5, t)
+		ankle_x = lerpf(-4.0, 12.0, t)
 		vault_y = lerpf(load_vault, peak_vault, sin(t * PI * 0.65))
-	elif uc < 0.58:
-		# 3. PRE-SWING / TOE-OFF: la rodilla trasera se quiebra claramente hacia adelante mientras la punta empuja el piso
-		var t: float = smoothstep(0.0, 1.0, (uc - 0.44) / 0.14)
-		hip_x = lerpf(-stride_deg * 0.56, -stride_deg * 0.94, t)
+	elif uc < 0.57:
+		# 3. EMPUJE DE PUNTA (TOE-OFF): pierna trasera completamente atrás empuja y quiebra la rodilla
+		var t: float = smoothstep(0.0, 1.0, (uc - 0.45) / 0.12)
+		hip_x = lerpf(-stride_deg * 0.88, -stride_deg * 0.94, t)
 		knee_x = lerpf(mid_knee, break_knee, t)
-		ankle_x = lerpf(11.0 if not is_sprint else 13.5, toe_off_ankle, t)
+		ankle_x = lerpf(12.0, toe_off_ankle, t)
 		vault_y = lerpf(mid_end_vault, 0.0, t)
-	elif uc < 0.82:
-		# 4. INITIAL & MID-SWING: rodilla alcanza su flexión real óptima (-68° caminata / -102° sprint) mientras el muslo avanza
-		var t: float = smoothstep(0.0, 1.0, (uc - 0.58) / 0.24)
-		var peak_u: float = sin(t * PI)
-		hip_x = lerpf(-stride_deg * 0.94, stride_deg * 0.88, t)
-		knee_x = lerpf(break_knee, -peak_swing_knee, peak_u)
-		ankle_x = lerpf(toe_off_ankle, 4.0, t)
+	elif uc < 0.81:
+		# 4. VUELO DELANTERO TEMPRANO: el muslo cruza rápido hacia adelante para abrir claramente la zancada
+		var t: float = clampf((uc - 0.57) / 0.24, 0.0, 1.0)
+		var drive_w: float = pow(t, 0.68)
+		hip_x = lerpf(-stride_deg * 0.94, stride_deg * 0.98, drive_w)
+		knee_x = lerpf(break_knee, -peak_swing_knee_w, sin(t * PI))
+		ankle_x = lerpf(toe_off_ankle, 6.0, t)
 		vault_y = 0.0
 	else:
-		# 5. TERMINAL SWING: la pantorrilla se despliega en péndulo natural desde -68° hasta -6° preparando el apoyo del talón
-		var t: float = smoothstep(0.0, 1.0, (uc - 0.82) / 0.18)
-		hip_x = lerpf(stride_deg * 0.88, stride_deg * 0.98, t)
-		knee_x = lerpf(break_knee, -6.0, t)
-		ankle_x = lerpf(4.0, 15.0 if not is_sprint else 18.0, t)
+		# 5. EXTENSIÓN TERMINAL: la pantorrilla se estira al frente preparando el apoyo largo de talón
+		var t: float = smoothstep(0.0, 1.0, (uc - 0.81) / 0.19)
+		hip_x = lerpf(stride_deg * 0.98, stride_deg * 1.04, t)
+		knee_x = lerpf(break_knee * 0.85, -5.0, t)
+		ankle_x = lerpf(6.0, 20.0, t)
 		vault_y = 0.0
 
 	return Vector4(hip_x, knee_x, ankle_x, vault_y)
@@ -2689,10 +2832,12 @@ func _apply_true_directional_legs(
 	var weight_m: float = smoothstep(0.04, 0.72, move_ratio)
 	var fwd_sign: float = 1.0 if fwd_comp >= 0.0 else -0.82
 
-	# Mezclar limpio hacia el ciclo de caminata tradicional (piernas estrechas y naturales bajo los hombros, cero paso de cangrejo)
+	# Mezclar limpio hacia el ciclo de zancada abierta y compensar la inclinación frontal de la pelvis
+	# (si la pelvis inclina -10° adelante, sin compensación las piernas quedarían 10° atrás!)
+	var pelvis_pitch_comp: float = clampf(-(p["pelvis"] as Vector3).x, 0.0, 18.0) * weight_m
 	var lat_abs: float = absf(lat_comp)
-	var hip_l_x: float = lerpf(base_hip_l_x, base_hip_l_x * 0.14 + leg_l.x * fwd_sign, weight_m * clampf(fwd_abs + 0.42, 0.0, 1.0))
-	var hip_r_x: float = lerpf(base_hip_r_x, base_hip_r_x * 0.14 + leg_r.x * fwd_sign, weight_m * clampf(fwd_abs + 0.42, 0.0, 1.0))
+	var hip_l_x: float = lerpf(base_hip_l_x, base_hip_l_x * 0.10 + leg_l.x * fwd_sign, weight_m * clampf(fwd_abs + 0.45, 0.0, 1.0)) + pelvis_pitch_comp
+	var hip_r_x: float = lerpf(base_hip_r_x, base_hip_r_x * 0.10 + leg_r.x * fwd_sign, weight_m * clampf(fwd_abs + 0.45, 0.0, 1.0)) + pelvis_pitch_comp
 
 	# En paso lateral (A/D): elevación discreta y limpia de rodilla sin abrir piernas de más
 	var lat_lift_l: float = (sin(clampf((u_l - 0.55) / 0.45, 0.0, 1.0) * PI) if u_l >= 0.55 else 0.0) * lat_abs * weight_m
@@ -2721,9 +2866,9 @@ func _apply_true_directional_legs(
 	var ankle_l_x: float = lerpf(-(hip_l_x + knee_l_x) * 0.88, leg_l.z, weight_m * clampf(fwd_abs + 0.30, 0.0, 1.0))
 	var ankle_r_x: float = lerpf(-(hip_r_x + knee_r_x) * 0.88, leg_r.z, weight_m * clampf(fwd_abs + 0.30, 0.0, 1.0))
 
-	# Bóveda vertical y transferencia lateral natural de peso sobre la pierna de apoyo
+	# Bóveda vertical y transferencia lateral expresiva de peso sobre la pierna de apoyo (elimina caminata robótica!)
 	var vault_sum: float = (leg_l.w + leg_r.w) * weight_m
-	var stance_shift_x: float = (-cos(_step_phase) * 0.024 * weight_m) * clampf(fwd_abs, 0.35, 1.0)
+	var stance_shift_x: float = (-cos(_step_phase) * 0.044 * weight_m) * clampf(fwd_abs, 0.40, 1.0)
 	var limp_dip: float = 0.0
 	if leg_limp > 0.04:
 		var injured_stance: float = sin(clampf(u_r / 0.58, 0.0, 1.0) * PI) if u_r < 0.58 else 0.0
@@ -2774,59 +2919,59 @@ func _pose_stealth_crouch(move_ratio: float) -> Dictionary:
 	return p
 
 
-## Postura y caminata humana natural con sincronía exacta pie izq <-> brazo der (`cos(_step_phase)`),
-## transferencia de peso real de cadera, contra-rotación orgánica de torso y soltura fluida de codos y muñecas.
+## Postura y caminata humana expresiva (adiós rigidez robótica):
+## fuerte caída pélvica y transferencia de peso, onda espinal con contra-rotación marcada de hombros,
+## braceo pendular amplio con codos sueltos y cabeza estabilizada hacia donde miras.
 func _pose_relaxed_street(move_ratio: float) -> Dictionary:
 	var breath: float = sin(_time * 1.95) * 0.65 + sin(_time * 3.18) * 0.35
 	var planar_speed: float = Vector2(_smoothed_local_vel.x, _smoothed_local_vel.z).length()
-	# Normalizar presencia de caminata contra la velocidad real de caminar (~1.55 m/s) para que se sienta cada paso con peso
-	var walk_presence: float = clampf(planar_speed / 1.50, 0.0, 1.0)
+	# Normalizar presencia de caminata contra la velocidad real de caminar (~1.45 m/s) para que cada paso respire peso
+	var walk_presence: float = clampf(planar_speed / 1.42, 0.0, 1.0)
 	var fwd_comp: float = clampf(-_smoothed_local_vel.z / maxf(1.2, planar_speed), -1.0, 1.0) if planar_speed > 0.08 else 0.0
 	var lat_comp: float = clampf(_smoothed_local_vel.x / maxf(1.2, planar_speed), -1.0, 1.0) if planar_speed > 0.08 else 0.0
-	var dir_sign: float = 1.0 if fwd_comp >= -0.15 else -0.68
+	var dir_sign: float = 1.0 if fwd_comp >= -0.15 else -0.72
 
 	# cos(_step_phase) = +1 en apoyo del PIE IZQUIERDO adelante -> BRAZO DERECHO adelante, BRAZO IZQUIERDO atrás
 	var walk_c: float = cos(_step_phase) * walk_presence * dir_sign
-	var waist_lag_c: float = cos(_step_phase - 0.18) * walk_presence * dir_sign
-	var chest_lag_c: float = cos(_step_phase - 0.30) * walk_presence * dir_sign
-	var elbow_lag_c: float = cos(_step_phase - 0.45) * walk_presence * dir_sign
-	var wrist_lag_c: float = cos(_step_phase - 0.65) * walk_presence * dir_sign
-	var pelvic_drop: float = sin(_step_phase) * 3.8 * walk_presence
-	var yaw_bank: float = clampf(_smoothed_angular_vel * 3.6, -11.0, 11.0)
-	var acc_lean: float = clampf(-_local_accel.z * 0.58, -5.0, 6.0)
+	var waist_lag_c: float = cos(_step_phase - 0.20) * walk_presence * dir_sign
+	var chest_lag_c: float = cos(_step_phase - 0.34) * walk_presence * dir_sign
+	var elbow_lag_c: float = cos(_step_phase - 0.50) * walk_presence * dir_sign
+	var wrist_lag_c: float = cos(_step_phase - 0.72) * walk_presence * dir_sign
+	var pelvic_drop: float = sin(_step_phase) * 7.6 * walk_presence
+	var yaw_bank: float = clampf(_smoothed_angular_vel * 5.4, -18.0, 18.0)
+	var acc_lean: float = clampf(-_local_accel.z * 0.95 + _start_push_weight * 6.5, -7.0, 10.0)
 
 	var l_fwd_swing: float = clampf(-walk_c, 0.0, 1.0)
 	var r_fwd_swing: float = clampf(walk_c, 0.0, 1.0)
 	var w_loco: float = _get_wounded_loco_weight()
 
-	# Caminata Noir callejera real (referencia 00:00-00:01): zancada larga y segura talón-punta,
-	# ligera inclinación sombría hacia adelante y braceo pendular relajado y natural a los costados.
+	# Caminata callejera exagerada con swagger natural: caída de cadera clara, balanceo vivo de hombros y brazos pendulares
 	var p: Dictionary = {
-		"pelvis_pos": Vector3(0.0, 0.902 + breath * 0.005, -fwd_comp * 0.024 * walk_presence),
-		"pelvis": Vector3(0.0, -2.0 - walk_c * 9.5, pelvic_drop * 1.15 - lat_comp * 3.2 - yaw_bank * 0.30),
-		"waist": Vector3(-4.0 - acc_lean * 0.40 - walk_presence * 2.0 + _brake_recoil * 9.0, waist_lag_c * 7.0, -pelvic_drop * 0.90 - lat_comp * 3.0 - yaw_bank * 0.28),
-		"chest": Vector3(-3.4 - acc_lean * 0.30 + breath * 1.4 + _brake_recoil * 7.0, chest_lag_c * 10.5 - yaw_bank * 0.22, -pelvic_drop * 0.55 - yaw_bank * 0.20),
-		"neck": Vector3(3.4 - breath * 0.5, -chest_lag_c * 5.0 + yaw_bank * 0.65 + lat_comp * 3.2 * walk_presence, pelvic_drop * 0.28 + yaw_bank * 0.16),
-		"head": Vector3(-1.6 - breath * 0.7, -chest_lag_c * 5.0 + yaw_bank * 0.85 + lat_comp * 4.0 * walk_presence, -pelvic_drop * 0.20 + yaw_bank * 0.22),
-		"clavicle_l": Vector3(0.5, -chest_lag_c * 5.5, 1.2 - breath * 1.1 + pelvic_drop * 0.42),
-		"shoulder_l": Vector3(3.5 - walk_c * 26.0 + _brake_recoil * 7.0, 3.0 + l_fwd_swing * 6.0 - lat_comp * 2.5, -5.0 - absf(walk_c) * 2.0),
-		"elbow_l": Vector3(15.0 + maxf(0.0, -elbow_lag_c) * 16.0 + maxf(0.0, elbow_lag_c) * 3.0 + _brake_recoil * 12.0, 0.0, 0.0),
-		"wrist_l": Vector3(-wrist_lag_c * 5.5, -wrist_lag_c * 6.5, 0.0),
-		"clavicle_r": Vector3(0.5, chest_lag_c * 5.5, -1.2 + breath * 1.1 - pelvic_drop * 0.42),
-		"shoulder_r": Vector3(3.5 + walk_c * 26.0 + _brake_recoil * 7.0, -3.0 - r_fwd_swing * 6.0 - lat_comp * 2.5, 5.0 + absf(walk_c) * 2.0),
-		"elbow_r": Vector3(15.0 + maxf(0.0, elbow_lag_c) * 16.0 + maxf(0.0, -elbow_lag_c) * 3.0 + _brake_recoil * 12.0, 0.0, 0.0),
-		"wrist_r": Vector3(wrist_lag_c * 5.5, wrist_lag_c * 6.5, 0.0),
-		"hip_l": Vector3(2.0, 1.5, -1.5),
-		"knee_l": Vector3(-5.0, 0.0, 0.0),
-		"ankle_l": Vector3(3.0, 0.0, 0.0),
-		"hip_r": Vector3(-2.0, -1.5, 1.5),
-		"knee_r": Vector3(-5.0, 0.0, 0.0),
-		"ankle_r": Vector3(4.5, 0.0, 0.0),
+		"pelvis_pos": Vector3(0.0, 0.900 + breath * 0.007, -fwd_comp * 0.036 * walk_presence),
+		"pelvis": Vector3(-1.5 * walk_presence, -2.5 - walk_c * 15.5, pelvic_drop * 1.18 - lat_comp * 5.2 - yaw_bank * 0.42),
+		"waist": Vector3(-5.8 - acc_lean * 0.58 - walk_presence * 3.4 + _brake_recoil * 15.0, waist_lag_c * 11.5, -pelvic_drop * 1.02 - lat_comp * 4.8 - yaw_bank * 0.40),
+		"chest": Vector3(-4.5 - acc_lean * 0.42 + breath * 2.0 + _brake_recoil * 11.5, chest_lag_c * 16.5 - yaw_bank * 0.30, -pelvic_drop * 0.68 - yaw_bank * 0.28),
+		"neck": Vector3(4.8 - breath * 0.7, -chest_lag_c * 8.0 + yaw_bank * 0.82 + lat_comp * 4.8 * walk_presence, pelvic_drop * 0.36 + yaw_bank * 0.24),
+		"head": Vector3(-1.2 - breath * 0.9, -chest_lag_c * 7.5 + yaw_bank * 1.05 + lat_comp * 5.8 * walk_presence, -pelvic_drop * 0.26 + yaw_bank * 0.30),
+		"clavicle_l": Vector3(0.8, -chest_lag_c * 9.5, 1.8 - breath * 1.4 + pelvic_drop * 0.65),
+		"shoulder_l": Vector3(5.0 - walk_c * 39.0 + _brake_recoil * 11.0, 3.5 + l_fwd_swing * 8.0 - lat_comp * 3.2, -7.5 - absf(walk_c) * 3.5),
+		"elbow_l": Vector3(18.0 + maxf(0.0, -elbow_lag_c) * 32.0 - maxf(0.0, elbow_lag_c) * 6.0 + _brake_recoil * 18.0, 0.0, 0.0),
+		"wrist_l": Vector3(-wrist_lag_c * 10.5, -wrist_lag_c * 11.5, 0.0),
+		"clavicle_r": Vector3(0.8, chest_lag_c * 9.5, -1.8 + breath * 1.4 - pelvic_drop * 0.65),
+		"shoulder_r": Vector3(5.0 + walk_c * 39.0 + _brake_recoil * 11.0, -3.5 - r_fwd_swing * 8.0 - lat_comp * 3.2, 7.5 + absf(walk_c) * 3.5),
+		"elbow_r": Vector3(18.0 + maxf(0.0, elbow_lag_c) * 32.0 - maxf(0.0, -elbow_lag_c) * 6.0 + _brake_recoil * 18.0, 0.0, 0.0),
+		"wrist_r": Vector3(wrist_lag_c * 10.5, wrist_lag_c * 11.5, 0.0),
+		"hip_l": Vector3(2.5, 1.5, -1.5),
+		"knee_l": Vector3(-6.0, 0.0, 0.0),
+		"ankle_l": Vector3(3.5, 0.0, 0.0),
+		"hip_r": Vector3(-2.5, -1.5, 1.5),
+		"knee_r": Vector3(-6.0, 0.0, 0.0),
+		"ankle_r": Vector3(5.0, 0.0, 0.0),
 	}
 
-	var walk_stride: float = lerpf(32.5, 22.0, w_loco)
-	var walk_lift: float = lerpf(68.0, 44.0, w_loco)
-	_apply_true_directional_legs(p, maxf(move_ratio, walk_presence), 2.0, -2.0, -6.0, -6.0, walk_stride, walk_lift, 9.5, false)
+	var walk_stride: float = lerpf(42.5, 26.0, w_loco)
+	var walk_lift: float = lerpf(78.0, 48.0, w_loco)
+	_apply_true_directional_legs(p, maxf(move_ratio, walk_presence), 2.5, -2.5, -7.0, -7.0, walk_stride, walk_lift, 9.5, false)
 
 	# Si lleva un arma (tubo/palo) fuera de combate: brazo relajado cerca de la cadera acompañando el paso con naturalidad
 	if _has_weapon:
@@ -3674,24 +3819,24 @@ func _pose_combat_step_dash(dir_2d: Vector2, progress: float) -> Dictionary:
 	var trail_u: float = clampf((u - 0.46) / 0.46, 0.0, 1.0)
 	var trail_lift: float = sin(trail_u * PI) if (u >= 0.46 and u <= 0.92) else 0.0
 
-	# Oscilación vertical real de zancada: baja fuertemente al entrar en el slip-step y amortigua al plantar
-	var step_bob: float = (lead_lift * 0.022 + trail_lift * 0.015) - (lead_plant * 0.048 + push_off * 0.024)
-	var drop_y: float = (0.29 + fwd * 0.13 + side_amt * 0.11 - back * 0.06) * burst - step_bob
-	var slip_bias_x: float = dx if side_amt > 0.15 else (0.55 * fwd)
-	var shift_x: float = slip_bias_x * 0.28 * burst
-	var shift_z: float = (-fwd * 0.14 + back * 0.14) * burst
-	p["pelvis_pos"] = Vector3(shift_x, maxf(0.42, 0.85 - drop_y), shift_z)
+	# Oscilación vertical explosiva de zancada: caída baja potente al entrar en el dash-slip y amortiguación firme
+	var step_bob: float = (lead_lift * 0.030 + trail_lift * 0.020) - (lead_plant * 0.064 + push_off * 0.032)
+	var drop_y: float = (0.34 + fwd * 0.14 + side_amt * 0.13 - back * 0.06) * burst - step_bob
+	var slip_bias_x: float = dx if side_amt > 0.15 else (0.58 * fwd)
+	var shift_x: float = slip_bias_x * 0.34 * burst
+	var shift_z: float = (-fwd * 0.19 + back * 0.18) * burst
+	p["pelvis_pos"] = Vector3(shift_x, maxf(0.39, 0.85 - drop_y), shift_z)
 
-	# Pelvis, cintura y pecho: auténtico SLIP profundo de boxeo acompañado por la transferencia de peso entre pasos
-	var weight_roll: float = (lead_lift * 5.0 - trail_lift * 4.0) * (-1.0 if lead_is_left else 1.0)
-	var pelvis_yaw: float = -24.0 - slip_bias_x * 20.0 * burst + fwd * 6.0 * burst + (lead_reach - trail_lift) * (7.0 if lead_is_left else -7.0)
-	var pelvis_roll: float = -slip_bias_x * 15.0 * burst + weight_roll
-	p["pelvis"] = Vector3((-12.0 * fwd - 10.0 * side_amt + 5.0 * back) * burst, pelvis_yaw, pelvis_roll)
+	# Pelvis, cintura y pecho: latigazo explosivo de dash acompañado por la transferencia de peso entre pasos
+	var weight_roll: float = (lead_lift * 7.0 - trail_lift * 5.5) * (-1.0 if lead_is_left else 1.0)
+	var pelvis_yaw: float = -24.0 - slip_bias_x * 24.0 * burst + fwd * 8.0 * burst + (lead_reach - trail_lift) * (9.5 if lead_is_left else -9.5)
+	var pelvis_roll: float = -slip_bias_x * 18.0 * burst + weight_roll
+	p["pelvis"] = Vector3((-15.0 * fwd - 13.0 * side_amt + 7.0 * back) * burst, pelvis_yaw, pelvis_roll)
 
-	var waist_pitch: float = -12.0 - fwd * 26.0 * burst - side_amt * 22.0 * burst + back * 14.0 * burst
-	var chest_pitch: float = -12.0 - fwd * 22.0 * burst - side_amt * 18.0 * burst + back * 15.0 * burst
-	var side_lean_roll: float = -slip_bias_x * 34.0 * burst
-	var side_counter_yaw: float = slip_bias_x * 30.0 * burst
+	var waist_pitch: float = -14.0 - fwd * 30.0 * burst - side_amt * 26.0 * burst + back * 18.0 * burst
+	var chest_pitch: float = -14.0 - fwd * 25.0 * burst - side_amt * 21.0 * burst + back * 18.0 * burst
+	var side_lean_roll: float = -slip_bias_x * 40.0 * burst
+	var side_counter_yaw: float = slip_bias_x * 36.0 * burst
 	p["waist"] = Vector3(waist_pitch, -8.0 + side_counter_yaw * 0.85, side_lean_roll)
 	p["chest"] = Vector3(chest_pitch, -10.0 + side_counter_yaw, side_lean_roll * 0.96)
 
@@ -3726,27 +3871,27 @@ func _pose_combat_step_dash(dir_2d: Vector2, progress: float) -> Dictionary:
 	var l_push: float = push_off if not lead_is_left else 0.0
 	var r_push: float = push_off if lead_is_left else 0.0
 
-	# Cadera X (zancada adelante/atrás + elevación clara de muslo al dar cada paso)
-	var hip_l_x: float = 26.0 + fwd * (36.0 * lead_reach - 10.0 * l_push) - back * (20.0 * lead_reach + 14.0 * l_push) + side_amt * (22.0 * lead_reach) + l_lift * 28.0
-	var hip_r_x: float = -12.0 + fwd * (24.0 * (1.0 - r_push) - 22.0 * r_push) - back * (28.0 * lead_reach) + side_amt * (18.0 * lead_reach) + r_lift * 26.0
+	# Cadera X (zancada explosiva adelante/atrás + elevación alta de muslo al dar cada paso)
+	var hip_l_x: float = 28.0 + fwd * (44.0 * lead_reach - 14.0 * l_push) - back * (24.0 * lead_reach + 16.0 * l_push) + side_amt * (26.0 * lead_reach) + l_lift * 34.0
+	var hip_r_x: float = -14.0 + fwd * (28.0 * (1.0 - r_push) - 26.0 * r_push) - back * (34.0 * lead_reach) + side_amt * (22.0 * lead_reach) + r_lift * 32.0
 
 	# Abducción lateral Z (apertura visible al dar el paso lateral hacia A/D y recogida del pie trasero)
-	var hip_l_z: float = -10.0 - left * (26.0 * lead_reach + 10.0 * l_lift) + right * (12.0 * l_push - 10.0 * l_lift)
-	var hip_r_z: float = 12.0 + right * (26.0 * lead_reach + 10.0 * r_lift) - left * (12.0 * r_push - 10.0 * r_lift)
+	var hip_l_z: float = -11.0 - left * (30.0 * lead_reach + 12.0 * l_lift) + right * (14.0 * l_push - 10.0 * l_lift)
+	var hip_r_z: float = 13.0 + right * (30.0 * lead_reach + 12.0 * r_lift) - left * (14.0 * r_push - 10.0 * r_lift)
 
-	# Rodillas: flexión profunda de agachada durante todo el paso-slip
-	var knee_l_x: float = -54.0 - l_lift * 46.0 - lead_plant * (28.0 if lead_is_left else 14.0) - (fwd * 24.0 + side_amt * 20.0) * burst + l_push * 12.0
-	var knee_r_x: float = -50.0 - r_lift * 46.0 - lead_plant * (14.0 if lead_is_left else 28.0) - (fwd * 20.0 + side_amt * 20.0) * burst + r_push * 12.0
+	# Rodillas: flexión profunda explosiva durante todo el dash-slip
+	var knee_l_x: float = -58.0 - l_lift * 52.0 - lead_plant * (32.0 if lead_is_left else 16.0) - (fwd * 28.0 + side_amt * 24.0) * burst + l_push * 14.0
+	var knee_r_x: float = -54.0 - r_lift * 52.0 - lead_plant * (16.0 if lead_is_left else 32.0) - (fwd * 24.0 + side_amt * 24.0) * burst + r_push * 14.0
 
 	# Tobillos: talón despega al empujar (plantarflexión), punta recoge al dar el paso y apoya limpio al plantar
-	var ankle_l_x: float = clampf(-(hip_l_x + knee_l_x) * 0.72 + l_push * 24.0 - l_lift * 16.0, -32.0, 44.0)
-	var ankle_r_x: float = clampf(-(hip_r_x + knee_r_x) * 0.72 + r_push * 24.0 - r_lift * 16.0, -32.0, 44.0)
+	var ankle_l_x: float = clampf(-(hip_l_x + knee_l_x) * 0.72 + l_push * 28.0 - l_lift * 18.0, -34.0, 46.0)
+	var ankle_r_x: float = clampf(-(hip_r_x + knee_r_x) * 0.72 + r_push * 28.0 - r_lift * 18.0, -34.0, 46.0)
 
-	p["hip_l"] = Vector3(hip_l_x, 14.0 + left * 14.0 * lead_reach - right * 6.0 * l_lift, hip_l_z)
-	p["knee_l"] = Vector3(clampf(knee_l_x, -118.0, -8.0), 0.0, 0.0)
+	p["hip_l"] = Vector3(hip_l_x, 14.0 + left * 16.0 * lead_reach - right * 6.0 * l_lift, hip_l_z)
+	p["knee_l"] = Vector3(clampf(knee_l_x, -124.0, -8.0), 0.0, 0.0)
 	p["ankle_l"] = Vector3(ankle_l_x, 0.0, -hip_l_z * 0.45)
-	p["hip_r"] = Vector3(hip_r_x, -14.0 - right * 14.0 * lead_reach + left * 6.0 * r_lift, hip_r_z)
-	p["knee_r"] = Vector3(clampf(knee_r_x, -118.0, -8.0), 0.0, 0.0)
+	p["hip_r"] = Vector3(hip_r_x, -14.0 - right * 16.0 * lead_reach + left * 6.0 * r_lift, hip_r_z)
+	p["knee_r"] = Vector3(clampf(knee_r_x, -124.0, -8.0), 0.0, 0.0)
 	p["ankle_r"] = Vector3(ankle_r_x, 0.0, -hip_r_z * 0.45)
 
 	_apply_vital_condition_overlay(p)
@@ -5937,14 +6082,16 @@ func _integrate_spring_physics(target_pose: Dictionary, dt: float) -> void:
 		elif is_active_strike and key in [&"clavicle_l", &"clavicle_r"]:
 			joint_scale = 1.65
 		elif is_upright_grounded() and key in [&"knee_l", &"knee_r"]:
-			joint_scale = maxf(joint_scale, 2.10)
+			joint_scale = maxf(joint_scale, 2.75 if _is_sprinting else 2.35)
 		elif is_upright_grounded() and key in [&"hip_l", &"hip_r", &"ankle_l", &"ankle_r"]:
-			joint_scale = maxf(joint_scale, 1.55)
-		var k: float = minf(float(entry["stiffness"]) * joint_scale, 360.0)
+			joint_scale = maxf(joint_scale, 2.65 if _is_sprinting else 2.15)
+		var is_leg_joint: bool = key in [&"hip_l", &"hip_r", &"knee_l", &"knee_r", &"ankle_l", &"ankle_r"]
+		var k_cap: float = 540.0 if is_leg_joint else 360.0
+		var k: float = minf(float(entry["stiffness"]) * joint_scale, k_cap)
 		var crit_c: float = 2.05 * sqrt(k)
-		var c: float = maxf(float(entry["damping"]) * sqrt(joint_scale), crit_c if is_active_strike else crit_c * 0.88)
+		var c: float = maxf(float(entry["damping"]) * sqrt(joint_scale), crit_c if is_active_strike else crit_c * 0.90)
 
-		var max_ang_vel: float = 36.0 if (_combat_state == CombatEnums.CombatState.VAULTING or is_parkour_airborne()) else 20.0
+		var max_ang_vel: float = 44.0 if (is_leg_joint or _combat_state == CombatEnums.CombatState.VAULTING or is_parkour_airborne()) else 24.0
 		for _s_j: int in range(2):
 			var accel: Vector3 = (target_rad - node.rotation) * k - vel * c
 			vel += accel * sub_dt

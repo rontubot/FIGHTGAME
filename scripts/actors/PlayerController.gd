@@ -19,19 +19,19 @@ signal stealth_state_changed(is_stealth: bool, stealth_target_ready: bool)
 @export var combat_camera_distance: float = 1.76
 
 @export_group("Grounded Footwork & Stealth")
-@export var acceleration: float = 16.0
-@export var friction: float = 20.0
-@export var combat_footwork_speed_scale: float = 0.78
-@export var sprint_speed: float = 3.15
-@export var sprint_stamina_cost_per_sec: float = 10.0
-@export var stealth_move_speed: float = 1.15
-@export var stagger_retreat_speed: float = 1.20
+@export var acceleration: float = 13.5
+@export var friction: float = 15.0
+@export var combat_footwork_speed_scale: float = 0.82
+@export var sprint_speed: float = 4.65
+@export var sprint_stamina_cost_per_sec: float = 9.0
+@export var stealth_move_speed: float = 1.25
+@export var stagger_retreat_speed: float = 1.25
 
 @export_group("Combat Directional Dash (Shift Tap)")
-@export var combat_dash_speed: float = 4.95
-@export var combat_dash_duration: float = 0.34
-@export var combat_dash_cooldown: float = 0.42
-@export var shift_sprint_hold_threshold: float = 0.28
+@export var combat_dash_speed: float = 6.45
+@export var combat_dash_duration: float = 0.36
+@export var combat_dash_cooldown: float = 0.38
+@export var shift_sprint_hold_threshold: float = 0.24
 
 @onready var camera_pivot: Node3D = $CameraPivot
 @onready var spring_arm: SpringArm3D = $CameraPivot/SpringArm3D
@@ -72,6 +72,10 @@ var _combat_dash_trail_step_done: bool = false
 var input_blocked_by_ui: bool = false
 var suppress_combat_actions: bool = false
 var _platform_push_timer: float = 0.0
+var _sprint_cam_phase: float = 0.0
+var _prev_visual_yaw_cam: float = 0.0
+var _turn_cam_bank_deg: float = 0.0
+var _shift_consumed_parkour: bool = false
 
 
 func _ready() -> void:
@@ -202,14 +206,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			combat_component.request_duck()
 	elif event.is_action_pressed(&"sprint") and not event.is_echo():
-		# [Shift] = Barrido / Parkour sobre cajas y mesas (funciona tanto en exploración como en combate!):
-		# 1) Si hay una caja/mesa en tu dirección (frente, costado o de espaldas) -> Voltereta / Parkour Vault fluido!
-		# 2) Si no hay caja y estás en postura de combate -> paso explosivo / barrido 360° (que también hace parkour si alcanza una caja).
+		# [Shift] = Parkour / Escalada de cornisas (hasta 3.15m) + Dash explosivo (en combate o toque rápido en exploración):
 		_shift_hold_time = 0.0
 		_shift_started_in_combat = is_in_combat_posture()
-		if not _try_start_shift_parkour():
+		_shift_consumed_parkour = _try_start_shift_parkour()
+		if not _shift_consumed_parkour:
 			if _shift_started_in_combat:
 				_try_start_combat_dash()
+	elif event.is_action_released(&"sprint"):
+		# En exploración, un toque rápido de [Shift] (< 0.22s) sin obstáculo lanza un Dash atlético explosivo!
+		if not _shift_consumed_parkour and not _shift_started_in_combat and _shift_hold_time > 0.0 and _shift_hold_time < 0.22:
+			_try_start_combat_dash()
+		_shift_consumed_parkour = false
 	elif event.is_action_pressed(&"takedown"):
 		# Prioridad: Noqueo Sigiloso si hay un NPC desprevenido cerca; si no, Remate KO de combate
 		if not combat_component.try_stealth_takedown():
@@ -447,25 +455,26 @@ func _physics_process(delta: float) -> void:
 
 					var desired_vel: Vector3 = move_dir * target_speed
 					update_door_push_interaction(desired_vel, delta)
-					# Al bajar la estamina, arrancar y frenar se sienten físicamente más pesados (inercia corporal real)
+					# Inercia atlética real: al correr acelera con impulso y frena con peso; giros cerrados conservan momento
 					var heaviness_accel: float = lerpf(1.0, 0.50, stam_fat)
-					var blend: float = (acceleration * heaviness_accel) if move_dir.length_squared() > 0.01 else (friction * lerpf(1.0, 0.64, stam_fat))
+					var sprint_inertia: float = 0.88 if is_sprinting else 1.0
+					var blend: float = (acceleration * heaviness_accel * sprint_inertia) if move_dir.length_squared() > 0.01 else (friction * lerpf(1.0, 0.64, stam_fat))
 					velocity.x = move_toward(velocity.x, desired_vel.x, blend * delta)
 					velocity.z = move_toward(velocity.z, desired_vel.z, blend * delta)
 
 					var pre_slide_pos: Vector3 = global_position
 					move_and_slide()
 					_handle_dynamic_object_collisions(desired_vel, false)
-					# Detección de superficie/plataforma delante:
-					# - Al topar contra escalón/plataforma baja o media (0.14..1.08m) sube con los pies/manos automáticamente.
-					# - Si mantienes [Shift] presionado, intenta trepar plataformas altas (hasta 2.55m) agarrándose del borde!
+					# Detección de superficie/cornisa/plataforma delante:
+					# - Al topar contra escalón/plataforma baja o media (0.14..1.12m) sube automáticamente.
+					# - Si mantienes [Shift] presionado, escala cornisas y bordes altos (hasta 3.15m) agarrándose con las 2 manos!
 					var moved_planar: float = Vector2(global_position.x - pre_slide_pos.x, global_position.z - pre_slide_pos.z).length() / maxf(0.001, delta)
 					var desired_planar: float = Vector2(desired_vel.x, desired_vel.z).length()
 					var shift_held_climb: bool = Input.is_action_pressed(&"sprint")
 					var blocked_forward: bool = move_dir.length_squared() > 0.18 and (is_on_wall() or (desired_planar > 0.6 and moved_planar < desired_planar * 0.62))
 					if blocked_forward and env_component != null and not env_component.is_vaulting:
 						_platform_push_timer += delta
-						if _platform_push_timer >= (0.04 if shift_held_climb else 0.07):
+						if _platform_push_timer >= (0.03 if shift_held_climb else 0.06):
 							var auto_cl: Dictionary = env_component.try_platform_mantle(move_dir, shift_held_climb)
 							if bool(auto_cl.get("climbed", false)):
 								_platform_push_timer = 0.0
@@ -1078,11 +1087,11 @@ func _update_protagonist_breathing(delta: float) -> void:
 	var sev: float = _injury_intensity
 	var effort: float = maxf(sev, stam_fat)
 
-	# Si está sano y con buen aire (sin esprintar), mantener silencio limpio sin ruido de fondo innecesario
-	if effort < 0.10 and not is_sprinting:
-		if SoundManager.is_breath_playing() and effort < 0.06:
+	# Si está sano y con buena estamina (>60%), mantener silencio limpio (no jadear al primer segundo de correr!)
+	if effort < 0.22 and (not is_sprinting or stam_fat < 0.38):
+		if SoundManager.is_breath_playing() and effort < 0.14:
 			SoundManager.stop_breath(0.35)
-		_breath_timer = minf(_breath_timer, 0.35)
+		_breath_timer = minf(_breath_timer, 0.45)
 		return
 
 	# Jamás encimar dos grabaciones de respiración: esperar a que termine la toma humana actual antes de contar la pausa
@@ -1158,7 +1167,30 @@ func _update_camera_shake(delta: float) -> void:
 				CombatEnums.DodgeManeuver.STEP_BACK:
 					dodge_cam_offset = Vector3(0.0, -0.14, 0.10)
 
-	var target_pos: Vector3 = _camera_base_offset + sway_offset + dodge_cam_offset
+	# Balanceo dinámico atlético en carrera y peralte de cámara al girar rápido
+	var planar_spd_cam: float = Vector2(velocity.x, velocity.z).length()
+	var run_cam_offset: Vector3 = Vector3.ZERO
+	var run_cam_roll_deg: float = 0.0
+	if visual_root != null:
+		var yaw_delta: float = wrapf(visual_root.rotation.y - _prev_visual_yaw_cam, -PI, PI)
+		_prev_visual_yaw_cam = visual_root.rotation.y
+		var yaw_rate_cam: float = clampf(yaw_delta / maxf(0.004, delta), -8.0, 8.0)
+		var speed_bank_w: float = smoothstep(1.8, 4.4, planar_spd_cam)
+		var des_bank: float = clampf(yaw_rate_cam * 0.95 * speed_bank_w, -3.6, 3.6)
+		_turn_cam_bank_deg = lerpf(_turn_cam_bank_deg, des_bank, clampf(10.0 * delta, 0.0, 1.0))
+		run_cam_roll_deg = _turn_cam_bank_deg
+	if is_sprinting and planar_spd_cam > 2.4 and (env_component == null or not env_component.is_vaulting):
+		var sp_w: float = clampf((planar_spd_cam - 2.4) / 2.2, 0.0, 1.0)
+		_sprint_cam_phase += delta * lerpf(9.0, 12.2, sp_w)
+		run_cam_offset = Vector3(
+			sin(_sprint_cam_phase) * 0.026 * sp_w,
+			absf(cos(_sprint_cam_phase)) * 0.036 * sp_w - 0.018 * sp_w,
+			0.0
+		)
+	else:
+		_sprint_cam_phase = fmod(_sprint_cam_phase, TAU)
+
+	var target_pos: Vector3 = _camera_base_offset + sway_offset + dodge_cam_offset + run_cam_offset
 	if _camera_shake > 0.001:
 		camera_pivot.position = target_pos + Vector3(
 			randf_range(-_camera_shake, _camera_shake),
@@ -1170,19 +1202,18 @@ func _update_camera_shake(delta: float) -> void:
 		camera_pivot.position = camera_pivot.position.lerp(target_pos, clampf(14.0 * delta, 0.0, 1.0))
 
 	if camera_3d != null:
-		# Inclinación lateral (Dutch roll) de vértigo + banco de slip de boxeador + pulso de FOV sincronizado con cada latido cardíaco
-		var target_roll_deg: float = dodge_cam_roll_deg
+		# Inclinación lateral (Dutch roll) de vértigo + banco de slip/giro atlético + FOV dinámico de velocidad/dash/parkour
+		var target_roll_deg: float = dodge_cam_roll_deg + run_cam_roll_deg
 		if sev > 0.08:
 			var roll_deg: float = (sin(_wounded_sway_time * 1.75) * 4.8 + cos(_wounded_sway_time * 3.3) * 1.9 + hb * 1.8 * signf(sin(_wounded_sway_time * 1.3))) * sev
 			target_roll_deg += clampf(roll_deg, -7.8, 7.8)
-		var target_roll: float = deg_to_rad(clampf(target_roll_deg, -10.5, 10.5))
+		var target_roll: float = deg_to_rad(clampf(target_roll_deg, -11.0, 11.0))
 		camera_3d.rotation.z = lerp_angle(camera_3d.rotation.z, target_roll, clampf(10.5 * delta, 0.0, 1.0))
 
 		if _fov_tween == null or not _fov_tween.is_valid():
-			var planar_spd: float = Vector2(velocity.x, velocity.z).length()
-			var speed_fov_boost: float = smoothstep(3.3, 7.2, planar_spd) * 3.8 + (2.4 if _combat_dash_timer > 0.0 else 0.0) + (2.2 if (env_component != null and env_component.is_vaulting) else 0.0)
+			var speed_fov_boost: float = smoothstep(2.4, 5.2, planar_spd_cam) * 6.8 + (4.5 if _combat_dash_timer > 0.0 else 0.0) + (4.2 if (env_component != null and env_component.is_vaulting) else 0.0)
 			var target_fov: float = _base_camera_fov + speed_fov_boost - sev * 2.2 - hb * sev * 3.4
-			camera_3d.fov = lerpf(camera_3d.fov, target_fov, clampf(11.0 * delta, 0.0, 1.0))
+			camera_3d.fov = lerpf(camera_3d.fov, target_fov, clampf(10.5 * delta, 0.0, 1.0))
 
 
 func _align_body_to_mouse(delta: float) -> void:

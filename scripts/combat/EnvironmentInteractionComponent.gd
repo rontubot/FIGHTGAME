@@ -66,6 +66,13 @@ var _vault_target_yaw: float = 0.0
 var _vault_keep_combat_facing: bool = false
 var _vault_style_cycle: int = 0
 var _vault_push_reacted: bool = false
+var _vault_uses_ledge_ik: bool = false
+var _vault_hang_pos: Vector3 = Vector3.ZERO
+var _vault_ledge_grip_l: Vector3 = Vector3.ZERO
+var _vault_ledge_grip_r: Vector3 = Vector3.ZERO
+var _vault_ledge_normal: Vector3 = Vector3.UP
+var _vault_catch_sfx_done: bool = false
+var _vault_pull_sfx_done: bool = false
 
 
 func _ready() -> void:
@@ -669,6 +676,14 @@ func _get_stickman_animator() -> ProceduralStickmanAnimator:
 	return visual_root.get_node_or_null("StickmanAnimator") as ProceduralStickmanAnimator
 
 
+func _get_humanoid_driver() -> HumanoidSkeletonDriver:
+	if owner_body is FighterBase:
+		return (owner_body as FighterBase).humanoid_driver
+	if visual_root != null:
+		return visual_root.get_node_or_null("HumanoidSkeletonDriver") as HumanoidSkeletonDriver
+	return null
+
+
 func _get_hand_socket_world_pos(socket_name: StringName) -> Vector3:
 	if owner_body != null:
 		if owner_body.has_method(&"get_socket_global_position"):
@@ -904,6 +919,9 @@ func try_parkour_vault(preferred_world_dir: Vector3 = Vector3.ZERO, from_dodge: 
 	_vault_elapsed = 0.0
 	_vault_total_duration = duration
 	_vault_push_reacted = false
+	_vault_uses_ledge_ik = false
+	_vault_catch_sfx_done = false
+	_vault_pull_sfx_done = false
 	_vault_start_yaw = visual_root.rotation.y if visual_root != null else owner_body.rotation.y
 	_vault_keep_combat_facing = (style == &"parkour_back_vault" or style == &"parkour_side_slide_l" or style == &"parkour_side_slide_r")
 	if _vault_keep_combat_facing:
@@ -930,11 +948,11 @@ func try_parkour_vault(preferred_world_dir: Vector3 = Vector3.ZERO, from_dodge: 
 	return {"vaulted": true, "blocked": false, "style": style, "obstacle": obstacle, "duration": duration}
 
 
-## Detecta cualquier superficie caminable elevada delante del personaje (escaneo directo desde arriba hacia abajo)
-## para subir plataformas finas, plataformas flotantes, labios de rampas, cajas, muros bajos o bordes altos:
-## - Nivel 1 (`0.14m .. 0.62m`): paso natural con los pies (`parkour_step_up`, automático al caminar o con `[Shift]`).
-## - Nivel 2 (`0.62m .. 1.15m`): trepado con rodilla y apoyo de manos (`parkour_mantle_low`, al empujar o con `[Shift]`).
-## - Nivel 3 (`1.15m .. 2.55m`): agarre alto a 2 manos y dominada con esfuerzo (`parkour_mantle_high`, exige `[Shift]`).
+## Detecta cualquier superficie caminable, cornisa o borde de pared elevado delante del personaje (escaneo directo top-down + borde):
+## - Nivel 1 (`0.14m .. 0.62m`): paso ágil con pies (`parkour_step_up`, automático al caminar o con `[Shift]`).
+## - Nivel 2 (`0.62m .. 1.15m`): apoyo rápido de manos sobre el borde y rodilla (`parkour_mantle_low`, con IK de manos).
+## - Nivel 3 (`1.15m .. 1.72m`): salto y agarre rápido de borde + dominada (`parkour_mantle_high`, con IK de manos).
+## - Nivel 4 (`1.72m .. 3.20m`): patada de muro + agarre rápido de cornisa a 2 manos + escalada y acomodo (`parkour_cornice_climb`, exige `[Shift]`).
 func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high_climb: bool = true) -> Dictionary:
 	if owner_body == null or is_vaulting or is_interacting_env:
 		return {"climbed": false}
@@ -950,12 +968,12 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 		search_dir = search_dir.normalized()
 	var right_dir: Vector3 = search_dir.cross(Vector3.UP).normalized()
 
-	var max_rise: float = 2.55 if allow_high_climb else 1.08
+	var max_rise: float = 3.20 if allow_high_climb else 1.12
 	var min_rise: float = 0.14
 	var base_y: float = owner_body.global_position.y
 
-	# Escaneo directo de superficie caminable delante del personaje (atrapa losas finas de 0.34m y plataformas elevadas)
-	var probe_dists: Array[float] = [0.54, 0.82, 1.12]
+	# Escaneo directo de superficie caminable / cornisa delante del personaje
+	var probe_dists: Array[float] = [0.48, 0.78, 1.08, 1.38]
 	var lat_offsets: Array[float] = [0.0, 0.22, -0.22]
 	var best_hit: Dictionary = {}
 	var best_dist: float = 999.0
@@ -964,7 +982,7 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 	for pd: float in probe_dists:
 		for lat: float in lat_offsets:
 			var sample_xz: Vector3 = owner_body.global_position + search_dir * pd + right_dir * lat
-			var ray_from: Vector3 = Vector3(sample_xz.x, base_y + max_rise + 0.32, sample_xz.z)
+			var ray_from: Vector3 = Vector3(sample_xz.x, base_y + max_rise + 0.36, sample_xz.z)
 			var ray_to: Vector3 = Vector3(sample_xz.x, base_y + min_rise - 0.04, sample_xz.z)
 			var q_down: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_from, ray_to, 1)
 			q_down.exclude = [owner_body.get_rid()]
@@ -1022,8 +1040,30 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 	var climb_dir: Vector3 = Vector3(top_pos.x - owner_body.global_position.x, 0.0, top_pos.z - owner_body.global_position.z)
 	climb_dir = climb_dir.normalized() if climb_dir.length_squared() > 0.001 else search_dir
 
-	# Si el punto aterrizado está demasiado cerca del filo, empujarlo 0.24m hacia adentro (verificando que siga habiendo superficie)
-	var inward_pos: Vector3 = top_pos + climb_dir * 0.24
+	# Localizar con precisión el filo exacto de la cornisa/pared justo debajo de `top_pos.y` para clavar las manos con IK
+	var wall_out_normal: Vector3 = -climb_dir
+	var lip_world: Vector3 = Vector3(top_pos.x, top_pos.y, top_pos.z) - climb_dir * 0.06
+	var edge_probe_y: float = top_pos.y - minf(0.14, rise * 0.45)
+	var q_edge: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		Vector3(owner_body.global_position.x, edge_probe_y, owner_body.global_position.z),
+		Vector3(top_pos.x, edge_probe_y, top_pos.z) + climb_dir * 0.25,
+		1
+	)
+	q_edge.exclude = [owner_body.get_rid()]
+	var edge_hit: Dictionary = space.intersect_ray(q_edge)
+	if not edge_hit.is_empty():
+		var eh_pos: Vector3 = edge_hit["position"] as Vector3
+		var eh_nrm: Vector3 = edge_hit.get("normal", -climb_dir) as Vector3
+		var flat_en: Vector3 = Vector3(eh_nrm.x, 0.0, eh_nrm.z)
+		if flat_en.length_squared() > 0.02:
+			wall_out_normal = flat_en.normalized()
+			climb_dir = -wall_out_normal
+		lip_world = Vector3(eh_pos.x, top_pos.y, eh_pos.z) + climb_dir * 0.05
+
+	var ledge_right: Vector3 = climb_dir.cross(Vector3.UP).normalized()
+
+	# Empujar el punto de aterrizaje 0.34m hacia adentro del techo/plataforma (si hay superficie firme)
+	var inward_pos: Vector3 = lip_world + climb_dir * 0.34
 	var q_in: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
 		inward_pos + Vector3(0.0, 0.45, 0.0),
 		inward_pos - Vector3(0.0, 0.55, 0.0),
@@ -1041,34 +1081,57 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 	var duration: float
 	var stamina_cost: float
 	var is_high: bool = false
+	var use_ledge_ik: bool = false
+	var hang_drop: float = 0.52
 	if rise <= 0.62:
 		style = &"parkour_step_up"
-		duration = clampf(0.20 + (rise - 0.14) * 0.28, 0.20, 0.34)
+		duration = clampf(0.20 + (rise - 0.14) * 0.24, 0.20, 0.32)
 		stamina_cost = 0.0
 	elif rise <= 1.15:
 		style = &"parkour_mantle_low"
-		duration = clampf(0.38 + (rise - 0.62) * 0.28, 0.38, 0.54)
-		stamina_cost = 5.0
-	else:
+		duration = clampf(0.36 + (rise - 0.62) * 0.24, 0.36, 0.49)
+		stamina_cost = 4.5
+		use_ledge_ik = true
+		hang_drop = 0.56
+	elif rise <= 1.72:
 		is_high = true
 		style = &"parkour_mantle_high"
-		duration = clampf(0.58 + (rise - 1.15) * 0.24, 0.58, 0.92)
-		stamina_cost = 12.0
+		duration = clampf(0.50 + (rise - 1.15) * 0.28, 0.50, 0.68)
+		stamina_cost = 8.5
+		use_ledge_ik = true
+		hang_drop = 0.94
+	else:
+		is_high = true
+		style = &"parkour_cornice_climb"
+		duration = clampf(0.66 + (rise - 1.72) * 0.20, 0.66, 0.94)
+		stamina_cost = 12.5
+		use_ledge_ik = true
+		hang_drop = 1.24
 
 	var start_pos: Vector3 = owner_body.global_position
+	var hang_xz: Vector3 = Vector3(lip_world.x, 0.0, lip_world.z) - climb_dir * 0.42
+	var hang_y: float = maxf(start_pos.y + 0.10, top_pos.y - hang_drop)
+	var hang_pos: Vector3 = Vector3(hang_xz.x, hang_y, hang_xz.z)
 	var mid_xz: Vector3 = start_pos.lerp(end_pos, 0.52)
-	var apex_pos: Vector3 = Vector3(mid_xz.x, end_pos.y + (0.20 if is_high else (0.14 if rise > 0.62 else 0.08)), mid_xz.z)
+	var apex_pos: Vector3 = Vector3(mid_xz.x, end_pos.y + (0.16 if is_high else (0.12 if rise > 0.62 else 0.07)), mid_xz.z)
 
 	is_vaulting = true
 	active_vault_style = style
 	_vault_obstacle = hit_col
 	_vault_start_pos = start_pos
+	_vault_hang_pos = hang_pos
 	_vault_apex_pos = apex_pos
 	_vault_end_pos = end_pos
 	_vault_dir = climb_dir
 	_vault_elapsed = 0.0
 	_vault_total_duration = duration
 	_vault_push_reacted = false
+	_vault_uses_ledge_ik = use_ledge_ik
+	_vault_ledge_grip_l = lip_world - ledge_right * 0.24
+	_vault_ledge_grip_r = lip_world + ledge_right * 0.24
+	_vault_ledge_normal = (Vector3.UP * 0.72 + wall_out_normal * 0.69).normalized()
+	_vault_catch_sfx_done = false
+	_vault_pull_sfx_done = false
 	_vault_start_yaw = visual_root.rotation.y if visual_root != null else owner_body.rotation.y
 	_vault_keep_combat_facing = false
 	_vault_target_yaw = atan2(-climb_dir.x, -climb_dir.z)
@@ -1079,14 +1142,14 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 	if anim != null:
 		anim.play_env_interaction(style, duration)
 
-	if is_high:
-		SoundManager.play_sfx_3d(&"exert_heavy", start_pos + Vector3(0.0, 1.45, 0.0), -0.4, 0.96, 150)
-		SoundManager.play_sfx_3d(&"footstep_wet", top_pos, -0.8, 0.84, 80)
+	if style == &"parkour_cornice_climb":
+		SoundManager.play_sfx_3d(&"parkour_wall_kick", start_pos + climb_dir * 0.35 + Vector3(0.0, 0.85, 0.0), -1.5, 1.02, 70)
+	elif is_high:
+		SoundManager.play_sfx_3d(&"parkour_wall_kick", start_pos + climb_dir * 0.30 + Vector3(0.0, 0.75, 0.0), -3.2, 1.08, 70)
 	elif rise > 0.62:
-		SoundManager.play_sfx_3d(&"exert_light", start_pos + Vector3(0.0, 1.45, 0.0), -1.5, 1.04, 150)
-		SoundManager.play_sfx_3d(&"footstep_wet", top_pos, -1.2, 0.92, 80)
+		SoundManager.play_sfx_3d(&"parkour_ledge_grab", top_pos, -3.5, 1.06, 70)
 	else:
-		SoundManager.play_sfx_3d(&"footstep_wet", top_pos, -2.5, 1.02, 70)
+		SoundManager.play_sfx_3d(&"parkour_land_dry", top_pos, -4.5, 1.12, 70)
 
 	vault_started.emit(hit_col)
 	return {
@@ -1157,14 +1220,58 @@ func _step_active_vault(delta: float) -> void:
 
 	_vault_elapsed += delta
 	var u: float = clampf(_vault_elapsed / maxf(0.10, _vault_total_duration), 0.0, 1.0)
-	# Curva cuadrática suave (acelera al impulsarse, flota sobre la caja y aterriza firme)
-	var t: float = smoothstep(0.0, 1.0, u)
-	var omt: float = 1.0 - t
-	var next_pos: Vector3 = (omt * omt) * _vault_start_pos + (2.0 * omt * t) * _vault_apex_pos + (t * t) * _vault_end_pos
-	owner_body.global_position = next_pos
-	owner_body.velocity = _vault_dir * 2.2
+	var next_pos: Vector3
+	var driver: HumanoidSkeletonDriver = _get_humanoid_driver()
 
-	# Reacción física real de la caja justo cuando las manos/cadera se apoyan encima (u ~ 0.28)
+	if _vault_uses_ledge_ik:
+		# Trayectoria biomecánica real en 3 fases para escalar muros/cornisas SIN atravesar el bloque:
+		# 0.00..0.28 Impulso vertical / patada de pared hasta colgarse/agarrar el borde con las 2 manos
+		# 0.28..0.72 Dominada explosiva (muscle-up): sube verticalmente el torso y monta la rodilla sobre el borde
+		# 0.72..1.00 Soltado de manos, apoyo de pies arriba y acomodo firme de postura
+		var top_lip_pos: Vector3 = Vector3(_vault_hang_pos.x, _vault_end_pos.y + 0.04, _vault_hang_pos.z).lerp(_vault_end_pos, 0.42)
+		if u < 0.28:
+			var p1: float = smoothstep(0.0, 1.0, u / 0.28)
+			next_pos = _vault_start_pos.lerp(_vault_hang_pos, p1)
+		elif u < 0.72:
+			var p2: float = smoothstep(0.0, 1.0, (u - 0.28) / 0.44)
+			var rise_y: float = lerpf(_vault_hang_pos.y, _vault_end_pos.y + 0.05, pow(p2, 0.78))
+			var horiz_x: float = lerpf(_vault_hang_pos.x, top_lip_pos.x, pow(p2, 1.35))
+			var horiz_z: float = lerpf(_vault_hang_pos.z, top_lip_pos.z, pow(p2, 1.35))
+			next_pos = Vector3(horiz_x, rise_y, horiz_z)
+		else:
+			var p3: float = smoothstep(0.0, 1.0, (u - 0.72) / 0.28)
+			next_pos = top_lip_pos.lerp(_vault_end_pos, p3)
+
+		# IK exacto de ambas manos clavadas al borde 3D de la cornisa durante el agarre y la dominada!
+		if driver != null:
+			var grip_in: float = smoothstep(0.10, 0.20, u)
+			var grip_out: float = 1.0 - smoothstep(0.66, 0.78, u)
+			var hand_ik_w: float = clampf(grip_in * grip_out, 0.0, 1.0)
+			if hand_ik_w > 0.01:
+				driver.set_parkour_ledge_hand_ik(hand_ik_w, _vault_ledge_grip_l, hand_ik_w, _vault_ledge_grip_r, _vault_ledge_normal)
+			else:
+				driver.clear_parkour_ledge_hand_ik()
+
+		# Sonido táctil limpio y seco de agarre de manos en cornisa + roce de subida (cero sonidos de combate ni chapoteo!)
+		if not _vault_catch_sfx_done and u >= 0.16:
+			_vault_catch_sfx_done = true
+			var mid_grip: Vector3 = (_vault_ledge_grip_l + _vault_ledge_grip_r) * 0.5
+			SoundManager.play_sfx_3d(&"parkour_ledge_grab", mid_grip, -1.8, 1.0, 75)
+		if not _vault_pull_sfx_done and u >= 0.36:
+			_vault_pull_sfx_done = true
+			SoundManager.play_sfx_3d(&"parkour_climb_pull", next_pos + Vector3(0.0, 1.25, 0.0), -2.5, 1.0, 90)
+			if active_vault_style == &"parkour_cornice_climb":
+				SoundManager.play_sfx_3d(&"exert_light", next_pos + Vector3(0.0, 1.48, 0.0), -5.0, 0.96, 180)
+	else:
+		# Curva cuadrática suave para vaults / step-up
+		var t: float = smoothstep(0.0, 1.0, u)
+		var omt: float = 1.0 - t
+		next_pos = (omt * omt) * _vault_start_pos + (2.0 * omt * t) * _vault_apex_pos + (t * t) * _vault_end_pos
+
+	owner_body.global_position = next_pos
+	owner_body.velocity = _vault_dir * (3.2 if not _vault_uses_ledge_ik else 1.8)
+
+	# Reacción física real de la caja justo cuando las manos/cadera se apoyan encima (u ~ 0.24)
 	if not _vault_push_reacted and u >= 0.24:
 		_vault_push_reacted = true
 		if _vault_obstacle != null and is_instance_valid(_vault_obstacle):
@@ -1174,9 +1281,11 @@ func _step_active_vault(delta: float) -> void:
 				obs_ctrl.react_to_vault(_vault_dir, push_str)
 
 	if visual_root != null and not _vault_keep_combat_facing:
-		visual_root.rotation.y = lerp_angle(visual_root.rotation.y, _vault_target_yaw, clampf(14.0 * delta, 0.0, 1.0))
+		visual_root.rotation.y = lerp_angle(visual_root.rotation.y, _vault_target_yaw, clampf(16.0 * delta, 0.0, 1.0))
 
 	if u >= 1.0:
+		if driver != null:
+			driver.clear_parkour_ledge_hand_ik()
 		var finished_obs: Node3D = _vault_obstacle
 		if finished_obs != null and is_instance_valid(finished_obs) and finished_obs is PhysicsBody3D:
 			owner_body.remove_collision_exception_with(finished_obs as PhysicsBody3D)
@@ -1184,12 +1293,16 @@ func _step_active_vault(delta: float) -> void:
 		if dodge_c != null:
 			dodge_c.is_evade_iframe_active = false
 		owner_body.global_position = _vault_end_pos
-		owner_body.velocity = _vault_dir * 1.4
+		# Conservar momento de parkour fluido al caer/acomodarse si el jugador sigue impulsando o corriendo
+		var hold_sprint: bool = Input.is_action_pressed(&"sprint")
+		var exit_spd: float = (3.7 if not _vault_uses_ledge_ik else 2.5) if hold_sprint else (2.0 if not _vault_uses_ledge_ik else 0.9)
+		owner_body.velocity = _vault_dir * exit_spd
 		var land_anim: ProceduralStickmanAnimator = _get_stickman_animator()
 		if land_anim != null:
-			land_anim.notify_landing_impact(4.3)
-		SoundManager.play_sfx_3d(&"footstep_wet", _vault_end_pos, 0.4, 0.90, 70)
+			land_anim.notify_landing_impact(4.8 if _vault_uses_ledge_ik else 4.3)
+		SoundManager.play_sfx_3d(&"parkour_land_dry" if _vault_uses_ledge_ik or active_vault_style == &"parkour_step_up" else &"footstep_wet", _vault_end_pos, -1.5, 0.96, 70)
 		is_vaulting = false
+		_vault_uses_ledge_ik = false
 		active_vault_style = &""
 		_vault_obstacle = null
 		vault_finished.emit(finished_obs)

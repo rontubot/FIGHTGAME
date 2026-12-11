@@ -78,6 +78,14 @@ static func synthesize(sound_id: StringName) -> AudioStreamWAV:
 			return _synth_door_slam()
 		&"hallway_hum":
 			return _synth_hallway_hum()
+		&"parkour_wall_kick":
+			return _synth_parkour_wall_kick()
+		&"parkour_ledge_grab":
+			return _synth_parkour_ledge_grab()
+		&"parkour_climb_pull":
+			return _synth_parkour_climb_pull()
+		&"parkour_land_dry":
+			return _synth_parkour_land_dry()
 		_:
 			return _synth_hit_impact(0.16, 110.0, 45.0, 1000.0, 0.7, 0.2)
 
@@ -756,4 +764,105 @@ static func _synth_ear_ring() -> AudioStreamWAV:
 		var env: float = smoothstep(0.0, 0.03, u) * exp(-sec * 2.15)
 		var ring: float = sin(TAU * 3120.0 * sec) * 0.16 + sin(TAU * 4680.0 * sec) * 0.05
 		out[i] = ring * env
+	return _build_wav(out, false)
+
+
+## Patada seca de suela contra muro/ladrillo al impulsarse en escalada de parkour (sin chapoteo ni sonido de golpe).
+static func _synth_parkour_wall_kick() -> AudioStreamWAV:
+	var dur: float = 0.14
+	var n: int = int(SAMPLE_RATE * dur)
+	var out: PackedFloat32Array = PackedFloat32Array()
+	out.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 91827
+	var lp: float = 0.0
+	var hp: float = 0.0
+	var phase: float = 0.0
+	for i: int in range(n):
+		var sec: float = float(i) / float(SAMPLE_RATE)
+		var u: float = float(i) / float(max(1, n - 1))
+		var freq: float = lerpf(126.0, 48.0, minf(1.0, sec / 0.055))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var thump: float = sin(phase) * exp(-sec * 36.0) * 0.56
+		var w: float = rng.randf_range(-1.0, 1.0)
+		lp += 0.34 * (w - lp)
+		hp += 0.12 * (lp - hp)
+		var grit: float = (lp - hp) * exp(-sec * 24.0) * smoothstep(0.0, 0.08, u) * 0.52
+		out[i] = (thump + grit) * 0.78
+	return _build_wav(out, false)
+
+
+## Agarre rápido a dos manos sobre cornisa/borde de hormigón (doble toque sordo de palmas + roce seco de agarre).
+static func _synth_parkour_ledge_grab() -> AudioStreamWAV:
+	var dur: float = 0.17
+	var n: int = int(SAMPLE_RATE * dur)
+	var out: PackedFloat32Array = PackedFloat32Array()
+	out.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 77319
+	var lp: float = 0.0
+	var hp: float = 0.0
+	var lp_s: float = 0.0
+	for i: int in range(n):
+		var sec: float = float(i) / float(SAMPLE_RATE)
+		var w: float = rng.randf_range(-1.0, 1.0)
+		lp += 0.26 * (w - lp)
+		hp += 0.07 * (lp - hp)
+		var band: float = lp - hp
+		lp_s += 0.14 * (w - lp_s)
+		# Mano 1 en t=0.000s, Mano 2 en t=0.022s (doble palmada seca natural sobre borde)
+		var env1: float = smoothstep(0.0, 0.005, sec) * exp(-sec * 42.0)
+		var sec2: float = maxf(0.0, sec - 0.022)
+		var env2: float = (smoothstep(0.0, 0.005, sec2) * exp(-sec2 * 38.0)) if sec >= 0.022 else 0.0
+		var palm_body: float = (sin(TAU * 98.0 * sec) * env1 + sin(TAU * 86.0 * sec2) * env2 * 0.85) * 0.34
+		var palm_slap: float = band * (env1 * 0.72 + env2 * 0.62)
+		var grip_scuff: float = lp_s * smoothstep(0.015, 0.055, sec) * exp(-maxf(0.0, sec - 0.03) * 16.0) * 0.36
+		out[i] = (palm_body + palm_slap + grip_scuff) * 0.76
+	return _build_wav(out, false)
+
+
+## Roce sutil de chaqueta y fricción seca al trepar y subir el pecho sobre el borde de una pared/plataforma.
+static func _synth_parkour_climb_pull() -> AudioStreamWAV:
+	var dur: float = 0.26
+	var n: int = int(SAMPLE_RATE * dur)
+	var out: PackedFloat32Array = PackedFloat32Array()
+	out.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 61543
+	var lp1: float = 0.0
+	var hp1: float = 0.0
+	for i: int in range(n):
+		var u: float = float(i) / float(max(1, n - 1))
+		var w: float = rng.randf_range(-1.0, 1.0)
+		lp1 += 0.22 * (w - lp1)
+		hp1 += 0.08 * (lp1 - hp1)
+		var cloth: float = (lp1 - hp1) * 1.35
+		var env: float = sin(u * PI) * (0.78 + 0.22 * sin(u * TAU * 3.0))
+		out[i] = cloth * env * 0.42
+	return _build_wav(out, false)
+
+
+## Aterrizaje seco y firme con zapatillas/botas sobre plataforma o muro (sin chapoteo de agua).
+static func _synth_parkour_land_dry() -> AudioStreamWAV:
+	var dur: float = 0.18
+	var n: int = int(SAMPLE_RATE * dur)
+	var out: PackedFloat32Array = PackedFloat32Array()
+	out.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 33917
+	var lp: float = 0.0
+	var hp: float = 0.0
+	var ph: float = 0.0
+	for i: int in range(n):
+		var sec: float = float(i) / float(SAMPLE_RATE)
+		var freq: float = lerpf(96.0, 42.0, minf(1.0, sec / 0.07))
+		ph += TAU * freq / float(SAMPLE_RATE)
+		var thud: float = sin(ph) * exp(-sec * 28.0) * 0.58
+		var sec2: float = maxf(0.0, sec - 0.032)
+		var heel2: float = (sin(TAU * 72.0 * sec2) * exp(-sec2 * 34.0) * 0.34) if sec >= 0.032 else 0.0
+		var w: float = rng.randf_range(-1.0, 1.0)
+		lp += 0.28 * (w - lp)
+		hp += 0.09 * (lp - hp)
+		var scuff: float = (lp - hp) * exp(-sec * 22.0) * 0.46
+		out[i] = (thud + heel2 + scuff) * 0.78
 	return _build_wav(out, false)

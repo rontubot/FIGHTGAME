@@ -12,6 +12,10 @@ extends CharacterBody3D
 @export var animation_tree_path: NodePath
 @export var physical_bone_simulator_path: NodePath
 
+@export_group("Fall Damage")
+@export var fall_damage_safe_height: float = 3.2
+@export var fall_damage_lethal_height: float = 11.5
+
 @onready var visual_root: Node3D = $VisualRoot
 @onready var combat_component: CombatComponent = $Components/CombatComponent
 @onready var dodge_component: AdaptiveDodgeComponent = $Components/AdaptiveDodgeComponent
@@ -38,6 +42,7 @@ var _voice_pitch_mult: float = 1.0
 var _prev_planted_lean_mag: float = 0.0
 var _was_on_floor_prev: bool = true
 var _air_peak_fall_speed: float = 0.0
+var _air_peak_y: float = 0.0
 var _last_hit_world_dir: Vector3 = Vector3.ZERO
 var _last_hit_impulse_strength: float = 1.0
 var _last_hit_bone_suffix: String = "Spine2"
@@ -262,16 +267,42 @@ func get_socket_global_transform(socket_name: StringName) -> Transform3D:
 
 
 func apply_gravity(delta: float) -> void:
+	# Durante parkour/escalada controlada (vault/cornisa), no acumular altura ni velocidad de caída
+	if env_component != null and env_component.is_vaulting:
+		_air_peak_fall_speed = 0.0
+		_air_peak_y = global_position.y
+		_was_on_floor_prev = true
+		if stickman_animator != null:
+			stickman_animator.set_airborne_motion(false, 0.0)
+		return
+
 	var on_floor_now: bool = is_on_floor()
 	if not on_floor_now:
+		if _was_on_floor_prev:
+			_air_peak_y = global_position.y
+		else:
+			_air_peak_y = maxf(_air_peak_y, global_position.y)
 		velocity.y -= _gravity * delta
 		_air_peak_fall_speed = maxf(_air_peak_fall_speed, maxf(0.0, -velocity.y))
 	else:
-		if not _was_on_floor_prev and _air_peak_fall_speed >= 1.85:
-			if stickman_animator != null:
-				stickman_animator.notify_landing_impact(_air_peak_fall_speed)
-			SoundManager.play_sfx_3d(&"footstep_wet", global_position, clampf(_air_peak_fall_speed * 0.45 - 1.5, -2.0, 2.5), 0.86, 90)
+		if not _was_on_floor_prev:
+			var fall_height: float = maxf(0.0, _air_peak_y - global_position.y)
+			var took_fall_dmg: bool = false
+			if fall_height > fall_damage_safe_height and combat_component != null and combat_component.is_alive():
+				var fall_res: Dictionary = combat_component.apply_fall_damage(
+					fall_height,
+					fall_damage_safe_height,
+					fall_damage_lethal_height,
+					_air_peak_fall_speed
+				)
+				took_fall_dmg = bool(fall_res.get("damaged", false))
+			if _air_peak_fall_speed >= 1.85:
+				if stickman_animator != null:
+					stickman_animator.notify_landing_impact(_air_peak_fall_speed * (1.25 if took_fall_dmg else 1.0))
+				if not took_fall_dmg:
+					SoundManager.play_sfx_3d(&"parkour_land_dry", global_position, clampf(_air_peak_fall_speed * 0.40 - 2.4, -3.5, 1.5), 0.96, 90)
 		_air_peak_fall_speed = 0.0
+		_air_peak_y = global_position.y
 		velocity.y = 0.0
 	_was_on_floor_prev = on_floor_now
 	if stickman_animator != null:

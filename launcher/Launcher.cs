@@ -71,6 +71,7 @@ namespace TheLastManStandingLauncher
         public static readonly Color DangerRed = Color.FromArgb(238, 86, 92);
 
         private static string _displayFamily = null;
+        private static readonly Dictionary<string, Font> _fontCache = new Dictionary<string, Font>();
 
         public static string DisplayFontFamily
         {
@@ -106,7 +107,16 @@ namespace TheLastManStandingLauncher
 
         public static Font MakeDisplayFont(float size, FontStyle style)
         {
-            return new Font(DisplayFontFamily, size, style);
+            float qSize = (float)(Math.Round(size * 2.0) / 2.0);
+            string key = qSize.ToString("0.0", CultureInfo.InvariantCulture) + "|" + ((int)style).ToString();
+            Font cached;
+            if (_fontCache.TryGetValue(key, out cached) && cached != null)
+            {
+                return cached;
+            }
+            Font created = new Font(DisplayFontFamily, qSize, style);
+            _fontCache[key] = created;
+            return created;
         }
 
         public static GraphicsPath RoundedRect(Rectangle bounds, int radius)
@@ -399,9 +409,8 @@ namespace TheLastManStandingLauncher
 
             bool hasSub = !string.IsNullOrEmpty(SubLabel);
             int rightPad = 14;
-            int textY = hasSub ? 4 : (Height - (int)Font.GetHeight(g)) / 2;
-
-            Size measured = TextRenderer.MeasureText(g, Text, Font, new Size(Width - 20, Height), TextFormatFlags.NoPadding);
+            Size measured = TextRenderer.MeasureText(g, Text, Font, new Size(Math.Max(20, Width - 20), Math.Max(16, Height)), TextFormatFlags.NoPadding);
+            int textY = hasSub ? 4 : Math.Max(2, (Height - measured.Height) / 2);
             int boxW = Math.Min(Width - 6, Math.Max(82, measured.Width + 24));
             int boxH = hasSub ? Math.Min(Height - 4, measured.Height + 10) : Math.Min(Height - 4, measured.Height + 12);
             int boxX = Width - rightPad - boxW + 10;
@@ -409,16 +418,18 @@ namespace TheLastManStandingLauncher
             Rectangle bracketRect = new Rectangle(boxX, boxY, boxW, boxH);
 
             // Brillo neón sutil al pasar el mouse o en la acción primaria
-            if (Enabled && (_hover || IsPrimary))
+            int glowX = Math.Max(0, boxX - 24);
+            int glowW = Width - glowX;
+            if (Enabled && (_hover || IsPrimary) && glowW > 2 && boxH > 2)
             {
                 int glowAlpha = _hover ? (_pressed ? 54 : 38) : 14;
                 using (LinearGradientBrush glow = new LinearGradientBrush(
-                    new Rectangle(Math.Max(0, boxX - 24), boxY, Width - Math.Max(0, boxX - 24), boxH),
+                    new Rectangle(glowX, boxY, glowW, boxH),
                     Color.FromArgb(0, AccentColor),
                     Color.FromArgb(glowAlpha, AccentColor),
                     LinearGradientMode.Horizontal))
                 {
-                    g.FillRectangle(glow, Math.Max(0, boxX - 24), boxY, Width - Math.Max(0, boxX - 24), boxH);
+                    g.FillRectangle(glow, glowX, boxY, glowW, boxH);
                 }
             }
 
@@ -858,10 +869,8 @@ namespace TheLastManStandingLauncher
             {
                 g.DrawRectangle(border, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
             }
-            using (Font fTitle = BrandStyle.MakeDisplayFont(15.5F, FontStyle.Bold))
-            {
-                TextRenderer.DrawText(g, "OPCIONES", fTitle, new Rectangle(28, 18, 240, 30), BrandStyle.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-            }
+            Font fTitle = BrandStyle.MakeDisplayFont(15.5F, FontStyle.Bold);
+            TextRenderer.DrawText(g, "OPCIONES", fTitle, new Rectangle(28, 18, 240, 30), BrandStyle.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             using (Font fSub = new Font("Consolas", 7.8F, FontStyle.Regular))
             {
                 TextRenderer.DrawText(g, "THE LAST MAN STANDING", fSub, new Rectangle(240, 22, 192, 22), BrandStyle.TextSubtle, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
@@ -958,10 +967,8 @@ namespace TheLastManStandingLauncher
             {
                 g.DrawRectangle(border, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
             }
-            using (Font fTitle = BrandStyle.MakeDisplayFont(15.5F, FontStyle.Bold))
-            {
-                TextRenderer.DrawText(g, "NOVEDADES Y ACTUALIZACIONES", fTitle, new Rectangle(26, 16, 360, 30), BrandStyle.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-            }
+            Font fTitle = BrandStyle.MakeDisplayFont(15.5F, FontStyle.Bold);
+            TextRenderer.DrawText(g, "NOVEDADES Y ACTUALIZACIONES", fTitle, new Rectangle(26, 16, 360, 30), BrandStyle.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             using (Pen sep = new Pen(Color.FromArgb(46, BrandStyle.NeonGreen), 1.0f))
             {
                 g.DrawLine(sep, 26, 48, ClientSize.Width - 26, 48);
@@ -1042,7 +1049,14 @@ namespace TheLastManStandingLauncher
 
             Shown += delegate(object sender, EventArgs e)
             {
-                StartGitHubCheckAsync();
+                if (!string.IsNullOrEmpty(_previewShotPath))
+                {
+                    TryCapturePreviewShot();
+                }
+                else
+                {
+                    StartGitHubCheckAsync();
+                }
             };
         }
 
@@ -1139,16 +1153,19 @@ namespace TheLastManStandingLauncher
 
         private void ToggleMaximizeRestore()
         {
+            SuspendLayout();
             if (!_isCustomMaximized)
             {
                 _restoreBounds = Bounds;
                 Rectangle wa = Screen.FromControl(this).WorkingArea;
-                Bounds = wa;
                 _isCustomMaximized = true;
                 if (_btnMax != null) { _btnMax.Kind = CaptionIconKind.Restore; _btnMax.Invalidate(); }
+                Bounds = wa;
             }
             else
             {
+                _isCustomMaximized = false;
+                if (_btnMax != null) { _btnMax.Kind = CaptionIconKind.Maximize; _btnMax.Invalidate(); }
                 if (_restoreBounds.Width >= 860 && _restoreBounds.Height >= 460)
                 {
                     Bounds = _restoreBounds;
@@ -1158,21 +1175,21 @@ namespace TheLastManStandingLauncher
                     ClientSize = new Size(1160, 610);
                     CenterToScreen();
                 }
-                _isCustomMaximized = false;
-                if (_btnMax != null) { _btnMax.Kind = CaptionIconKind.Maximize; _btnMax.Invalidate(); }
             }
             LayoutResponsiveControls();
-            Invalidate();
+            ResumeLayout(true);
+            Invalidate(true);
         }
 
         private void LayoutResponsiveControls()
         {
-            if (_btnPlay == null) return;
+            if (_btnPlay == null || WindowState == FormWindowState.Minimized) return;
 
             int w = ClientSize.Width;
             int h = ClientSize.Height;
+            if (w < 64 || h < 64) return;
 
-            // Botones superiores derechos de ventana (38x32 cada uno)
+            // Botones superiores derechos de ventana (40x32 cada uno)
             int capW = 40;
             int capH = 32;
             int topPad = 8;
@@ -1181,20 +1198,18 @@ namespace TheLastManStandingLauncher
             _btnMax.Bounds = new Rectangle(w - rightPad - capW * 2 - 2, topPad, capW, capH);
             _btnMin.Bounds = new Rectangle(w - rightPad - capW * 3 - 4, topPad, capW, capH);
 
-            // Escala tipográfica proporcional al tamaño de ventana (grande y elegante tanto en normal como maximizado)
+            // Escala tipográfica proporcional al tamaño de ventana (fuentes cacheadas -> jamás se libera una fuente en uso)
             float scale = Math.Max(0.95f, Math.Min(1.55f, h / 560f));
             float primaryFontSize = 27.5f * scale;
             float itemFontSize = 20.0f * scale;
 
-            if (_btnPlay.Font != null) _btnPlay.Font.Dispose();
-            if (_btnOptions.Font != null) _btnOptions.Font.Dispose();
-            if (_btnNews.Font != null) _btnNews.Font.Dispose();
-            if (_btnExit.Font != null) _btnExit.Font.Dispose();
+            Font newPrimary = BrandStyle.MakeDisplayFont(primaryFontSize, FontStyle.Bold);
+            Font newItem = BrandStyle.MakeDisplayFont(itemFontSize, FontStyle.Regular);
 
-            _btnPlay.Font = BrandStyle.MakeDisplayFont(primaryFontSize, FontStyle.Bold);
-            _btnOptions.Font = BrandStyle.MakeDisplayFont(itemFontSize, FontStyle.Regular);
-            _btnNews.Font = BrandStyle.MakeDisplayFont(itemFontSize, FontStyle.Regular);
-            _btnExit.Font = BrandStyle.MakeDisplayFont(itemFontSize, FontStyle.Regular);
+            if (!object.ReferenceEquals(_btnPlay.Font, newPrimary)) _btnPlay.Font = newPrimary;
+            if (!object.ReferenceEquals(_btnOptions.Font, newItem)) _btnOptions.Font = newItem;
+            if (!object.ReferenceEquals(_btnNews.Font, newItem)) _btnNews.Font = newItem;
+            if (!object.ReferenceEquals(_btnExit.Font, newItem)) _btnExit.Font = newItem;
 
             int colW = Math.Max(260, (int)(w * 0.28f));
             int colRightMargin = Math.Max(28, (int)(w * 0.032f));
@@ -1213,13 +1228,15 @@ namespace TheLastManStandingLauncher
 
         private void OnCanvasPaint(object sender, PaintEventArgs e)
         {
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            if (w < 64 || h < 64) return;
+
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-            int w = ClientSize.Width;
-            int h = ClientSize.Height;
             float uiScale = Math.Max(0.95f, Math.Min(1.50f, h / 560f));
 
             g.Clear(BrandStyle.Obsidian);
@@ -1283,8 +1300,8 @@ namespace TheLastManStandingLauncher
             int emblemCenterY = h - (int)(66 * uiScale);
             BrandStyle.DrawBrandDiamondEmblem(g, emblemCenterX, emblemCenterY, emblemRadius);
 
-            using (Font fBrandTop = BrandStyle.MakeDisplayFont(12.2F * uiScale, FontStyle.Bold))
-            using (Font fBrandSub = BrandStyle.MakeDisplayFont(9.6F * uiScale, FontStyle.Regular))
+            Font fBrandTop = BrandStyle.MakeDisplayFont(12.2F * uiScale, FontStyle.Bold);
+            Font fBrandSub = BrandStyle.MakeDisplayFont(9.6F * uiScale, FontStyle.Regular);
             using (Font fMeta = new Font("Consolas", 8.0F * Math.Min(1.22f, uiScale), FontStyle.Regular))
             {
                 int txtX = emblemCenterX + (int)(emblemRadius + 10 * uiScale);
@@ -1532,11 +1549,20 @@ namespace TheLastManStandingLauncher
                 t.Dispose();
                 try
                 {
+                    if (outPath.EndsWith("_max.png", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ToggleMaximizeRestore();
+                    }
                     Refresh();
                     using (Bitmap bmp = new Bitmap(Width, Height))
                     {
                         DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
                         bmp.Save(outPath, System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                    if (outPath.EndsWith("_max.png", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ToggleMaximizeRestore();
+                        Refresh();
                     }
                 }
                 catch { }
@@ -2143,6 +2169,16 @@ namespace TheLastManStandingLauncher
                 previewPath = args[1];
             }
             try { SetProcessDPIAware(); } catch { }
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs te)
+            {
+                try
+                {
+                    string logFile = Path.Combine(Path.GetTempPath(), "tlms_launcher_error.log");
+                    File.WriteAllText(logFile, te.Exception.ToString(), Encoding.UTF8);
+                }
+                catch { }
+            };
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm(previewPath));

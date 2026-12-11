@@ -128,6 +128,12 @@ var _env_hand_smooth_norm_l: Vector3 = Vector3.BACK
 var _env_hand_smooth_norm_r: Vector3 = Vector3.BACK
 var _env_hand_pos_init_l: bool = false
 var _env_hand_pos_init_r: bool = false
+var _parkour_hand_ik_w_l: float = 0.0
+var _parkour_hand_ik_w_r: float = 0.0
+var _parkour_hand_pos_l: Vector3 = Vector3.ZERO
+var _parkour_hand_pos_r: Vector3 = Vector3.ZERO
+var _parkour_hand_norm_l: Vector3 = Vector3.UP
+var _parkour_hand_norm_r: Vector3 = Vector3.UP
 
 ## Huesos de dedos y puntas de pie con ejes anatómicos exactos calculados desde el rest-pose del modelo 3D
 var _finger_entries_l: Array[Dictionary] = []
@@ -794,6 +800,30 @@ func set_env_hand_ik_targets(
 			_env_hand_world_norm_r = right_world_normal.normalized()
 
 
+## Ancla físicamente ambas manos (IK de 2 huesos) sobre el borde exacto 3D de una cornisa, muro o plataforma durante parkour/escalada.
+func set_parkour_ledge_hand_ik(
+	left_w: float,
+	left_world_pos: Vector3,
+	right_w: float,
+	right_world_pos: Vector3,
+	surface_normal_world: Vector3 = Vector3.UP
+) -> void:
+	_parkour_hand_ik_w_l = clampf(left_w, 0.0, 1.0)
+	_parkour_hand_ik_w_r = clampf(right_w, 0.0, 1.0)
+	var n_w: Vector3 = surface_normal_world.normalized() if surface_normal_world.length_squared() > 0.01 else Vector3.UP
+	if left_w > 0.01:
+		_parkour_hand_pos_l = left_world_pos
+		_parkour_hand_norm_l = n_w
+	if right_w > 0.01:
+		_parkour_hand_pos_r = right_world_pos
+		_parkour_hand_norm_r = n_w
+
+
+func clear_parkour_ledge_hand_ik() -> void:
+	_parkour_hand_ik_w_l = 0.0
+	_parkour_hand_ik_w_r = 0.0
+
+
 func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void:
 	if _hips_bone_idx < 0 or _foot_bone_l < 0 or _foot_bone_r < 0:
 		return
@@ -902,10 +932,10 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 		var corr_skel: Vector3 = _visual_to_skel_pos_basis * Vector3(0.0, _ground_offset_y, 0.0)
 		skeleton.set_bone_pose_position(_hips_bone_idx, base_hips_pose_pos + corr_skel)
 
-	# 4. Resolver IK analítico exacto de 2 huesos: 100% activo en apoyo o contacto con suelo/escalón,
-	# y cede limpiamente durante el vuelo de zancada para que el doblez real de rodilla jamás se aplane.
-	var ik_w_l: float = 1.0 if fl_fk.y <= ground_y_l + 0.015 else clampf(plant_l, 0.0, 1.0)
-	var ik_w_r: float = 1.0 if fr_fk.y <= ground_y_r + 0.015 else clampf(plant_r, 0.0, 1.0)
+	# 4. Resolver IK analítico exacto de 2 huesos: solo aplica cuando el pie realmente apoya o tocaría debajo del piso,
+	# dejando la pierna en vuelo 100% libre para abrir y extender toda la zancada (adiós micro-pasos!)
+	var ik_w_l: float = 1.0 if fl_fk.y < ground_y_l - 0.008 else clampf(plant_l, 0.0, 1.0)
+	var ik_w_r: float = 1.0 if fr_fk.y < ground_y_r - 0.008 else clampf(plant_r, 0.0, 1.0)
 	if ik_w_l > 0.01:
 		_solve_two_bone_leg_ik(true, _upleg_bone_l, _leg_bone_l, _foot_bone_l, target_l, plant_l, ik_w_l)
 	if ik_w_r > 0.01:
@@ -930,12 +960,12 @@ func _compute_grounded_foot_target(
 	if pin_active and absf(angle_difference(pin_yaw, cur_yaw)) > 0.56:
 		pin_active = false
 
-	if allow_pin and plant >= 0.70:
+	if allow_pin and plant >= 0.85:
 		if not pin_active:
 			pin_active = true
 			pin_world = _visual_root.to_global(Vector3(fk_foot_char.x, ground_y, fk_foot_char.z))
 			pin_yaw = cur_yaw
-	elif not allow_pin or plant < 0.36:
+	elif not allow_pin or plant < 0.42:
 		pin_active = false
 
 	if pin_active:
@@ -946,14 +976,14 @@ func _compute_grounded_foot_target(
 		else:
 			pin_char.x = clampf(pin_char.x, -0.04, 0.32)
 		var off_xz: Vector2 = Vector2(pin_char.x - fk_foot_char.x, pin_char.z - fk_foot_char.z)
-		var max_pin_stretch: float = 0.34
+		var max_pin_stretch: float = 0.16
 		if off_xz.length() > max_pin_stretch:
 			off_xz = off_xz.normalized() * max_pin_stretch
 			pin_char.x = fk_foot_char.x + off_xz.x
 			pin_char.z = fk_foot_char.z + off_xz.y
 			pin_world = _visual_root.to_global(Vector3(pin_char.x, ground_y, pin_char.z))
-		# Anclaje firme al 95% durante el apoyo para que el pie se quede REALMENTE fijo en el suelo sin patinar
-		var pin_w: float = smoothstep(0.36, 0.74, plant) * 0.95
+		# Sujeción moderada en caminata para evitar patinaje SIN jamás acortar ni tirar hacia atrás el paso
+		var pin_w: float = smoothstep(0.42, 0.85, plant) * 0.55
 		target.x = lerpf(fk_foot_char.x, pin_char.x, pin_w)
 		target.z = lerpf(fk_foot_char.z, pin_char.z, pin_w)
 
@@ -1104,52 +1134,70 @@ func _solve_two_bone_leg_ik(
 	skeleton.set_bone_pose_rotation(foot_idx, local_foot_b.get_rotation_quaternion().normalized())
 
 
-## IK analítico de 2 huesos para apoyar una o ambas manos directamente sobre paredes, barandillas, mesas y cajas fuera de combate.
+## IK analítico de 2 huesos para apoyar manos sobre paredes/objetos o agarrar cornisas/bordes en parkour.
 func _apply_exact_hand_surface_ik(dt: float) -> void:
 	if skeleton == null or _stickman == null or _visual_root == null:
 		return
+	var pk_active: bool = maxf(_parkour_hand_ik_w_l, _parkour_hand_ik_w_r) > 0.015
 	var combat_r: float = _stickman.get_combat_readiness()
-	var allow_ik: bool = (
-		_stickman.is_upright_grounded()
-		and not _stickman.is_strike_active()
-		and not _stickman.is_sprinting_active()
-		and combat_r < 0.45
-		and _stickman.get_door_push_weight() < 0.28
-	)
-	var out_gate: float = smoothstep(0.45, 0.12, combat_r) if allow_ik else 0.0
-	var des_l: float = _env_hand_target_w_l * out_gate
-	var des_r: float = _env_hand_target_w_r * out_gate
-	if weapon_visual != null and weapon_visual.visible:
-		des_r = 0.0
+	var des_l: float = 0.0
+	var des_r: float = 0.0
+	var tgt_pos_l: Vector3 = _env_hand_world_pos_l
+	var tgt_pos_r: Vector3 = _env_hand_world_pos_r
+	var tgt_norm_l: Vector3 = _env_hand_world_norm_l
+	var tgt_norm_r: Vector3 = _env_hand_world_norm_r
+	var track_rate: float = 16.0
 
-	var rate_l: float = 8.5 if des_l > _env_hand_smooth_w_l else (18.0 if combat_r >= 0.40 else 11.5)
-	var rate_r: float = 8.5 if des_r > _env_hand_smooth_w_r else (18.0 if combat_r >= 0.40 else 11.5)
+	if pk_active:
+		des_l = _parkour_hand_ik_w_l
+		des_r = _parkour_hand_ik_w_r
+		tgt_pos_l = _parkour_hand_pos_l
+		tgt_pos_r = _parkour_hand_pos_r
+		tgt_norm_l = _parkour_hand_norm_l
+		tgt_norm_r = _parkour_hand_norm_r
+		track_rate = 32.0
+	else:
+		var allow_ik: bool = (
+			_stickman.is_upright_grounded()
+			and not _stickman.is_strike_active()
+			and not _stickman.is_sprinting_active()
+			and combat_r < 0.45
+			and _stickman.get_door_push_weight() < 0.28
+		)
+		var out_gate: float = smoothstep(0.45, 0.12, combat_r) if allow_ik else 0.0
+		des_l = _env_hand_target_w_l * out_gate
+		des_r = _env_hand_target_w_r * out_gate
+		if weapon_visual != null and weapon_visual.visible:
+			des_r = 0.0
+
+	var rate_l: float = 28.0 if pk_active else (8.5 if des_l > _env_hand_smooth_w_l else (18.0 if combat_r >= 0.40 else 11.5))
+	var rate_r: float = 28.0 if pk_active else (8.5 if des_r > _env_hand_smooth_w_r else (18.0 if combat_r >= 0.40 else 11.5))
 	_env_hand_smooth_w_l = lerpf(_env_hand_smooth_w_l, des_l, 1.0 - exp(-rate_l * dt))
 	_env_hand_smooth_w_r = lerpf(_env_hand_smooth_w_r, des_r, 1.0 - exp(-rate_r * dt))
 
 	if _env_hand_smooth_w_l <= 0.015:
 		_env_hand_pos_init_l = false
 	else:
-		var p_alpha_l: float = 1.0 - exp(-16.0 * dt)
+		var p_alpha_l: float = 1.0 - exp(-track_rate * dt)
 		if not _env_hand_pos_init_l:
-			_env_hand_smooth_pos_l = _env_hand_world_pos_l
-			_env_hand_smooth_norm_l = _env_hand_world_norm_l
+			_env_hand_smooth_pos_l = tgt_pos_l
+			_env_hand_smooth_norm_l = tgt_norm_l
 			_env_hand_pos_init_l = true
 		else:
-			_env_hand_smooth_pos_l = _env_hand_smooth_pos_l.lerp(_env_hand_world_pos_l, p_alpha_l)
-			_env_hand_smooth_norm_l = _env_hand_smooth_norm_l.lerp(_env_hand_world_norm_l, p_alpha_l).normalized()
+			_env_hand_smooth_pos_l = _env_hand_smooth_pos_l.lerp(tgt_pos_l, p_alpha_l)
+			_env_hand_smooth_norm_l = _env_hand_smooth_norm_l.lerp(tgt_norm_l, p_alpha_l).normalized()
 
 	if _env_hand_smooth_w_r <= 0.015:
 		_env_hand_pos_init_r = false
 	else:
-		var p_alpha_r: float = 1.0 - exp(-16.0 * dt)
+		var p_alpha_r: float = 1.0 - exp(-track_rate * dt)
 		if not _env_hand_pos_init_r:
-			_env_hand_smooth_pos_r = _env_hand_world_pos_r
-			_env_hand_smooth_norm_r = _env_hand_world_norm_r
+			_env_hand_smooth_pos_r = tgt_pos_r
+			_env_hand_smooth_norm_r = tgt_norm_r
 			_env_hand_pos_init_r = true
 		else:
-			_env_hand_smooth_pos_r = _env_hand_smooth_pos_r.lerp(_env_hand_world_pos_r, p_alpha_r)
-			_env_hand_smooth_norm_r = _env_hand_smooth_norm_r.lerp(_env_hand_world_norm_r, p_alpha_r).normalized()
+			_env_hand_smooth_pos_r = _env_hand_smooth_pos_r.lerp(tgt_pos_r, p_alpha_r)
+			_env_hand_smooth_norm_r = _env_hand_smooth_norm_r.lerp(tgt_norm_r, p_alpha_r).normalized()
 
 	if _env_hand_smooth_w_l <= 0.015 and _env_hand_smooth_w_r <= 0.015:
 		return
@@ -1160,12 +1208,12 @@ func _apply_exact_hand_surface_ik(dt: float) -> void:
 	if _env_hand_smooth_w_l > 0.015 and _arm_bone_l >= 0 and _forearm_bone_l >= 0 and _hand_bone_l >= 0:
 		var pos_l_char: Vector3 = vis_inv * _env_hand_smooth_pos_l
 		var norm_l_char: Vector3 = (vis_basis_inv * _env_hand_smooth_norm_l).normalized()
-		_solve_two_bone_arm_ik(true, _arm_bone_l, _forearm_bone_l, _hand_bone_l, pos_l_char, norm_l_char, _env_hand_smooth_w_l)
+		_solve_two_bone_arm_ik(true, _arm_bone_l, _forearm_bone_l, _hand_bone_l, pos_l_char, norm_l_char, _env_hand_smooth_w_l, pk_active)
 
 	if _env_hand_smooth_w_r > 0.015 and _arm_bone_r >= 0 and _forearm_bone_r >= 0 and _hand_bone_r >= 0:
 		var pos_r_char: Vector3 = vis_inv * _env_hand_smooth_pos_r
 		var norm_r_char: Vector3 = (vis_basis_inv * _env_hand_smooth_norm_r).normalized()
-		_solve_two_bone_arm_ik(false, _arm_bone_r, _forearm_bone_r, _hand_bone_r, pos_r_char, norm_r_char, _env_hand_smooth_w_r)
+		_solve_two_bone_arm_ik(false, _arm_bone_r, _forearm_bone_r, _hand_bone_r, pos_r_char, norm_r_char, _env_hand_smooth_w_r, pk_active)
 
 
 func _solve_two_bone_arm_ik(
@@ -1175,7 +1223,8 @@ func _solve_two_bone_arm_ik(
 	hand_idx: int,
 	hit_pos_char: Vector3,
 	hit_normal_char: Vector3,
-	ik_weight: float
+	ik_weight: float,
+	allow_overhead: bool = false
 ) -> void:
 	var s_g: Transform3D = skeleton.get_bone_global_pose(arm_idx)
 	var e_g: Transform3D = skeleton.get_bone_global_pose(forearm_idx)
@@ -1226,30 +1275,39 @@ func _solve_two_bone_arm_ik(
 		return
 
 	# Guardias anatómicas estrictas: jamás doblar el brazo hacia atrás, cruzar el pecho ni forzar ángulos imposibles
-	var back_guard: float = clampf((0.06 - to_t.z) / 0.18, 0.0, 1.0)
-	var dist_guard: float = clampf((arm_len_total * 1.28 - raw_d) / 0.28, 0.0, 1.0)
-	var close_guard: float = clampf((raw_d - (arm_len_total * 0.34)) / 0.16, 0.0, 1.0)
-	var side_guard: float = clampf((0.12 - to_t.x * (-sgn)) / 0.18, 0.0, 1.0)
-	var height_guard: float = clampf((0.34 - to_t.y) / 0.18, 0.0, 1.0) * clampf((to_t.y + 0.52) / 0.18, 0.0, 1.0)
-	var wall_face_guard: float = clampf(((s_pos - hit_pos_char).dot(n_surf) - 0.06) / 0.14, 0.0, 1.0)
-	var ik_w: float = clampf(ik_weight * back_guard * dist_guard * close_guard * side_guard * height_guard * wall_face_guard, 0.0, 1.0)
+	var ik_w: float = ik_weight
+	if allow_overhead:
+		# En escalada de cornisas/bordes permitimos extensión total sobre la cabeza y empuje hasta por debajo del hombro
+		var dist_guard_pk: float = clampf((arm_len_total * 1.55 - raw_d) / 0.35, 0.0, 1.0)
+		var close_guard_pk: float = clampf((raw_d - (arm_len_total * 0.24)) / 0.14, 0.0, 1.0)
+		var side_guard_pk: float = clampf((0.18 - to_t.x * (-sgn)) / 0.18, 0.0, 1.0)
+		ik_w = clampf(ik_weight * dist_guard_pk * close_guard_pk * side_guard_pk, 0.0, 1.0)
+	else:
+		var back_guard: float = clampf((0.06 - to_t.z) / 0.18, 0.0, 1.0)
+		var dist_guard: float = clampf((arm_len_total * 1.28 - raw_d) / 0.28, 0.0, 1.0)
+		var close_guard: float = clampf((raw_d - (arm_len_total * 0.34)) / 0.16, 0.0, 1.0)
+		var side_guard: float = clampf((0.12 - to_t.x * (-sgn)) / 0.18, 0.0, 1.0)
+		var height_guard: float = clampf((0.34 - to_t.y) / 0.18, 0.0, 1.0) * clampf((to_t.y + 0.52) / 0.18, 0.0, 1.0)
+		var wall_face_guard: float = clampf(((s_pos - hit_pos_char).dot(n_surf) - 0.06) / 0.14, 0.0, 1.0)
+		ik_w = clampf(ik_weight * back_guard * dist_guard * close_guard * side_guard * height_guard * wall_face_guard, 0.0, 1.0)
 	if ik_w <= 0.01:
 		return
 
-	var d: float = clampf(raw_d, min_d, max_d)
+	var d: float = clampf(raw_d, min_d * (0.72 if allow_overhead else 1.0), arm_len_total * (0.985 if allow_overhead else 0.935))
 	var u_st: Vector3 = to_t / raw_d
 	var clamped_t: Vector3 = s_pos + u_st * d
 	# Barrera dura de pared en la muñeca: nunca penetrar detrás del plano de la superficie
-	var wrist_plane_d: float = (clamped_t - hit_pos_char).dot(n_surf)
-	if wrist_plane_d < 0.036:
-		clamped_t += n_surf * (0.036 - wrist_plane_d)
-		to_t = clamped_t - s_pos
-		d = clampf(to_t.length(), min_d, max_d)
-		u_st = to_t.normalized()
-		clamped_t = s_pos + u_st * d
+	if not allow_overhead:
+		var wrist_plane_d: float = (clamped_t - hit_pos_char).dot(n_surf)
+		if wrist_plane_d < 0.036:
+			clamped_t += n_surf * (0.036 - wrist_plane_d)
+			to_t = clamped_t - s_pos
+			d = clampf(to_t.length(), min_d, max_d)
+			u_st = to_t.normalized()
+			clamped_t = s_pos + u_st * d
 
-	# Polo anatómico del codo: cayendo hacia abajo y separado del plano de la pared (el codo JAMÁS entra en el muro)
-	var pole_hint: Vector3 = (Vector3(sgn * 0.34, -0.86, 0.30) + n_surf * 0.42).normalized()
+	# Polo anatómico del codo: en escalada abre ligeramente los codos hacia afuera/abajo para dominada limpia
+	var pole_hint: Vector3 = (Vector3(sgn * 0.52, -0.78, 0.38)).normalized() if allow_overhead else (Vector3(sgn * 0.34, -0.86, 0.30) + n_surf * 0.42).normalized()
 	var pole_perp: Vector3 = pole_hint - u_st * pole_hint.dot(u_st)
 	if pole_perp.length_squared() < 0.01:
 		var alt_pole: Vector3 = (Vector3(0.0, -0.75, 0.35) + n_surf * 0.55).normalized()
@@ -1533,7 +1591,7 @@ func _cache_skeleton_mapping() -> void:
 		elif suffix in ["Hips", "Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder"]:
 			slerp_rate = 20.5
 		elif suffix in ["LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "LeftFoot", "RightFoot"]:
-			slerp_rate = 34.0
+			slerp_rate = 58.0
 		elif suffix in ["LeftHand", "RightHand"]:
 			slerp_rate = 28.0
 		var entry: Dictionary = {

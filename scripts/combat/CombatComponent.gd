@@ -4892,6 +4892,63 @@ func _cancel_active_attack() -> void:
 		_magnet_tween.kill()
 
 
+## Aplica daño de caída porcentual a la vida máxima según la altura superada tras `safe_height`:
+## - `<= safe_height` (3.2m): 0% daño.
+## - `safe_height .. lethal_height` (3.2m .. 11.5m): escala progresivamente de 6% a 100% de `max_hp`,
+##   con daño localizado a piernas (`LEGS`), pérdida de estructura, sacudida de cámara y derribo en caídas fuertes.
+func apply_fall_damage(
+	fall_height: float,
+	safe_height: float = 3.2,
+	lethal_height: float = 11.5,
+	impact_speed: float = 8.0
+) -> Dictionary:
+	if not is_alive() or _practice_revive_invuln_timer > 0.0:
+		return {"damaged": false, "hp_loss": 0.0, "hp_pct": 0.0}
+	if fall_height <= safe_height:
+		return {"damaged": false, "hp_loss": 0.0, "hp_pct": 0.0}
+
+	var span: float = maxf(0.5, lethal_height - safe_height)
+	var ratio: float = clampf((fall_height - safe_height) / span, 0.0, 1.0)
+	var hp_pct: float = clampf(lerpf(0.06, 1.0, pow(ratio, 1.25)), 0.06, 1.0)
+	var hp_loss: float = max_hp * hp_pct
+	var struct_loss: float = max_structure * clampf(hp_pct * 0.75, 0.08, 0.85)
+	var impact_pos: Vector3 = owner_body.global_position if owner_body != null else Vector3.ZERO
+
+	_damage_body_part(CombatEnums.BodyPart.LEGS, clampf(hp_pct * 85.0, 8.0, 82.0), impact_pos)
+	if hp_pct >= 0.40:
+		_damage_body_part(CombatEnums.BodyPart.BACK, clampf((hp_pct - 0.35) * 48.0, 0.0, 32.0), impact_pos + Vector3(0.0, 0.9, 0.0))
+
+	_set_hp(current_hp - hp_loss)
+	_set_structure(current_structure - struct_loss)
+	camera_impact_impulse.emit(clampf(0.24 + hp_pct * 0.72, 0.24, 0.96))
+
+	var is_heavy_fall: bool = hp_pct >= 0.38 or impact_speed >= 11.5
+	SoundManager.play_sfx_3d(&"body_fall_wet" if is_heavy_fall else &"parkour_land_dry", impact_pos, clampf(hp_pct * 4.0 - 1.5, -2.0, 3.0), lerpf(0.96, 0.78, ratio), 70)
+	if current_hp <= 0.0:
+		SoundManager.play_sfx_3d(&"wall_slam", impact_pos, 0.5, 0.86, 80)
+		SoundManager.play_sfx_3d(&"pain_ko", impact_pos + Vector3(0.0, 1.2, 0.0), 0.0, 1.0, 120)
+		_handle_death()
+		return {"damaged": true, "hp_loss": hp_loss, "hp_pct": hp_pct, "lethal": true}
+
+	if is_heavy_fall:
+		SoundManager.play_sfx_3d(&"pain_heavy", impact_pos + Vector3(0.0, 1.2, 0.0), -1.0, 1.0, 140)
+		if current_state not in [CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.TAKEDOWN_VICTIM]:
+			_cancel_active_attack()
+			_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
+			_knockdown_total_duration = clampf(lerpf(1.35, 2.05, ratio), 1.35, 2.15)
+			_state_timer = _knockdown_total_duration
+			if dodge_component != null:
+				dodge_component.show_counter_feedback_failure("¡CAÍDA DURA! -%d%%" % int(round(hp_pct * 100.0)))
+	else:
+		SoundManager.play_sfx_3d(&"pain_light", impact_pos + Vector3(0.0, 1.3, 0.0), -2.5, 1.0, 140)
+		if hp_pct >= 0.15:
+			leg_stumble_triggered.emit(clampf(0.45 + hp_pct, 0.45, 0.95))
+			if dodge_component != null:
+				dodge_component.show_counter_feedback_failure("CAÍDA -%d%%" % int(round(hp_pct * 100.0)))
+
+	return {"damaged": true, "hp_loss": hp_loss, "hp_pct": hp_pct, "lethal": false}
+
+
 func _handle_death() -> void:
 	cancel_slip_approach()
 	_cancel_active_attack()
