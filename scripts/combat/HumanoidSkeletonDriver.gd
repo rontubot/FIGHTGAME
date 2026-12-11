@@ -972,9 +972,9 @@ func _compute_grounded_foot_target(
 		var pin_char: Vector3 = _visual_root.to_local(pin_world)
 		# Mantener cada pie dentro de su carril lateral anatómico natural (cero postura de cangrejo/sumo y cero cruce de piernas)
 		if is_left:
-			pin_char.x = clampf(pin_char.x, -0.32, 0.04)
+			pin_char.x = clampf(pin_char.x, -0.24, -0.02)
 		else:
-			pin_char.x = clampf(pin_char.x, -0.04, 0.32)
+			pin_char.x = clampf(pin_char.x, 0.02, 0.24)
 		var off_xz: Vector2 = Vector2(pin_char.x - fk_foot_char.x, pin_char.z - fk_foot_char.z)
 		var max_pin_stretch: float = 0.16
 		if off_xz.length() > max_pin_stretch:
@@ -1053,7 +1053,7 @@ func _solve_two_bone_leg_ik(
 	var clamped_t: Vector3 = h_pos + u_ht * d
 
 	# Vector polo anatómico de la rodilla: apunta limpio al frente (evita piernas arqueadas hacia los costados)
-	var default_pole: Vector3 = Vector3(-0.04 if is_left else 0.04, 0.0, -1.0).normalized()
+	var default_pole: Vector3 = Vector3(-0.02 if is_left else 0.02, 0.0, -1.0).normalized()
 	var v_hf: Vector3 = f_pos - h_pos
 	var u_hf: Vector3 = v_hf.normalized() if v_hf.length_squared() > 0.0001 else Vector3.DOWN
 	var fk_pole: Vector3 = v_hk - u_hf * v_hk.dot(u_hf)

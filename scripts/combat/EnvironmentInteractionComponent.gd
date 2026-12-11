@@ -1294,7 +1294,7 @@ func _step_active_vault(delta: float) -> void:
 			dodge_c.is_evade_iframe_active = false
 		owner_body.global_position = _vault_end_pos
 		# Conservar momento de parkour fluido al caer/acomodarse si el jugador sigue impulsando o corriendo
-		var hold_sprint: bool = Input.is_action_pressed(&"sprint")
+		var hold_sprint: bool = Input.is_action_pressed(&"sprint") and (Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_SHIFT))
 		var exit_spd: float = (3.7 if not _vault_uses_ledge_ik else 2.5) if hold_sprint else (2.0 if not _vault_uses_ledge_ik else 0.9)
 		owner_body.velocity = _vault_dir * exit_spd
 		var land_anim: ProceduralStickmanAnimator = _get_stickman_animator()

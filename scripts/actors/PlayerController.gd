@@ -76,6 +76,7 @@ var _sprint_cam_phase: float = 0.0
 var _prev_visual_yaw_cam: float = 0.0
 var _turn_cam_bank_deg: float = 0.0
 var _shift_consumed_parkour: bool = false
+var _shift_key_down: bool = false
 
 
 func _ready() -> void:
@@ -98,6 +99,58 @@ func _ready() -> void:
 		combat_component.leg_stumble_triggered.connect(_on_player_leg_stumble)
 	if env_component != null:
 		env_component.obstacle_bumped.connect(_on_obstacle_bumped)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_force_release_sprint_state()
+
+
+func _input(event: InputEvent) -> void:
+	# Rastrear Shift en _input (antes de cualquier UI) y contrastar con el estado real de modificadores del SO
+	# para evitar que la acción "sprint" quede pegada en Windows/Web al frenar manteniendo Shift presionado.
+	if event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.keycode == KEY_SHIFT or ke.physical_keycode == KEY_SHIFT:
+			_shift_key_down = ke.pressed
+			if not ke.pressed:
+				is_sprinting = false
+				if stickman_animator != null:
+					stickman_animator.set_sprinting(false)
+			return
+	if event is InputEventWithModifiers:
+		var mod_ev: InputEventWithModifiers = event as InputEventWithModifiers
+		if not mod_ev.shift_pressed:
+			if _shift_key_down or Input.is_action_pressed(&"sprint"):
+				_force_release_sprint_state(true)
+		elif Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_SHIFT):
+			_shift_key_down = true
+
+
+func _force_release_sprint_state(clear_hold_time: bool = true) -> void:
+	_shift_key_down = false
+	is_sprinting = false
+	_shift_consumed_parkour = false
+	if clear_hold_time:
+		_shift_hold_time = 0.0
+		_shift_started_in_combat = false
+	if Input.is_action_pressed(&"sprint"):
+		Input.action_release(&"sprint")
+	if stickman_animator != null:
+		stickman_animator.set_sprinting(false)
+
+
+func _is_sprint_held() -> bool:
+	var phys_down: bool = Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_SHIFT)
+	if not phys_down:
+		if _shift_key_down or Input.is_action_pressed(&"sprint"):
+			_force_release_sprint_state(true)
+		return false
+	if not _shift_key_down:
+		if Input.is_action_pressed(&"sprint"):
+			Input.action_release(&"sprint")
+		return false
+	return Input.is_action_pressed(&"sprint")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -242,6 +295,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if input_blocked_by_ui:
+		_force_release_sprint_state(true)
 		combat_component.set_guarding(false, false)
 		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
@@ -254,8 +308,9 @@ func _physics_process(delta: float) -> void:
 	if is_stealthing and CombatDirector.get_active_enemy_count() > 0:
 		_exit_stealth()
 
-	# Control de pulsación vs mantenido de [Shift]
-	if Input.is_action_pressed(&"sprint"):
+	# Control de pulsación vs mantenido de [Shift] (verificado contra estado físico real para evitar tecla pegada)
+	var sprint_held_now: bool = _is_sprint_held()
+	if sprint_held_now:
 		_shift_hold_time += delta
 	else:
 		_shift_hold_time = 0.0
@@ -418,7 +473,7 @@ func _physics_process(delta: float) -> void:
 					var look_fwd: Vector3 = _get_mouse_look_forward()
 					var in_combat_stance: bool = _shift_started_in_combat or is_in_combat_posture()
 					var shift_held_for_sprint: bool = (
-						Input.is_action_pressed(&"sprint")
+						sprint_held_now
 						and (not in_combat_stance or _shift_hold_time >= shift_sprint_hold_threshold)
 					)
 					var wants_sprint: bool = (
@@ -470,7 +525,7 @@ func _physics_process(delta: float) -> void:
 					# - Si mantienes [Shift] presionado, escala cornisas y bordes altos (hasta 3.15m) agarrándose con las 2 manos!
 					var moved_planar: float = Vector2(global_position.x - pre_slide_pos.x, global_position.z - pre_slide_pos.z).length() / maxf(0.001, delta)
 					var desired_planar: float = Vector2(desired_vel.x, desired_vel.z).length()
-					var shift_held_climb: bool = Input.is_action_pressed(&"sprint")
+					var shift_held_climb: bool = sprint_held_now
 					var blocked_forward: bool = move_dir.length_squared() > 0.18 and (is_on_wall() or (desired_planar > 0.6 and moved_planar < desired_planar * 0.62))
 					if blocked_forward and env_component != null and not env_component.is_vaulting:
 						_platform_push_timer += delta
