@@ -77,6 +77,7 @@ var _prev_visual_yaw_cam: float = 0.0
 var _turn_cam_bank_deg: float = 0.0
 var _shift_consumed_parkour: bool = false
 var _shift_key_down: bool = false
+var _shift_pressed_msec: int = 0
 
 
 func _ready() -> void:
@@ -102,18 +103,30 @@ func _ready() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
-		_force_release_sprint_state()
+	if what in [
+		NOTIFICATION_APPLICATION_FOCUS_OUT,
+		NOTIFICATION_WM_WINDOW_FOCUS_OUT,
+		NOTIFICATION_PAUSED,
+		NOTIFICATION_UNPAUSED,
+		NOTIFICATION_EXIT_TREE,
+	]:
+		_force_release_sprint_state(true)
 
 
 func _input(event: InputEvent) -> void:
-	# Rastrear Shift en _input (antes de cualquier UI) y contrastar con el estado real de modificadores del SO
-	# para evitar que la acción "sprint" quede pegada en Windows/Web al frenar manteniendo Shift presionado.
+	# Rastrear estrictamente Shift en _input (antes de cualquier UI):
+	# - Solo se activa al recibir una pulsación real de Shift (jamás se reactiva por eventos de mouse/modificadores viejos).
+	# - Al soltar Shift o al llegar cualquier evento sin modificador Shift, corta sprint inmediatamente y libera la acción.
 	if event is InputEventKey:
 		var ke: InputEventKey = event as InputEventKey
-		if ke.keycode == KEY_SHIFT or ke.physical_keycode == KEY_SHIFT:
-			_shift_key_down = ke.pressed
-			if not ke.pressed:
+		if ke.keycode == KEY_SHIFT or ke.physical_keycode == KEY_SHIFT or ke.is_action(&"sprint"):
+			if ke.pressed:
+				if not get_tree().paused and not input_blocked_by_ui:
+					if not _shift_key_down:
+						_shift_pressed_msec = Time.get_ticks_msec()
+					_shift_key_down = true
+			else:
+				_shift_key_down = false
 				is_sprinting = false
 				if stickman_animator != null:
 					stickman_animator.set_sprinting(false)
@@ -121,10 +134,10 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventWithModifiers:
 		var mod_ev: InputEventWithModifiers = event as InputEventWithModifiers
 		if not mod_ev.shift_pressed:
-			if _shift_key_down or Input.is_action_pressed(&"sprint"):
+			var is_mouse_motion: bool = event is InputEventMouseMotion
+			var recent_press: bool = is_mouse_motion and (Time.get_ticks_msec() - _shift_pressed_msec) < 60
+			if not recent_press and (_shift_key_down or is_sprinting or Input.is_action_pressed(&"sprint")):
 				_force_release_sprint_state(true)
-		elif Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_SHIFT):
-			_shift_key_down = true
 
 
 func _force_release_sprint_state(clear_hold_time: bool = true) -> void:
@@ -140,17 +153,22 @@ func _force_release_sprint_state(clear_hold_time: bool = true) -> void:
 		stickman_animator.set_sprinting(false)
 
 
+func is_sprint_input_held() -> bool:
+	return _is_sprint_held()
+
+
 func _is_sprint_held() -> bool:
-	var phys_down: bool = Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_SHIFT)
-	if not phys_down:
-		if _shift_key_down or Input.is_action_pressed(&"sprint"):
+	if get_tree().paused or input_blocked_by_ui:
+		if _shift_key_down or is_sprinting or Input.is_action_pressed(&"sprint"):
 			_force_release_sprint_state(true)
 		return false
-	if not _shift_key_down:
-		if Input.is_action_pressed(&"sprint"):
-			Input.action_release(&"sprint")
+	var phys_down: bool = Input.is_physical_key_pressed(KEY_SHIFT) and Input.is_key_pressed(KEY_SHIFT)
+	var act_down: bool = Input.is_action_pressed(&"sprint")
+	if not _shift_key_down or not phys_down or not act_down:
+		if _shift_key_down or is_sprinting or act_down:
+			_force_release_sprint_state(true)
 		return false
-	return Input.is_action_pressed(&"sprint")
+	return true
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -270,7 +288,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# En exploración, un toque rápido de [Shift] (< 0.22s) sin obstáculo lanza un Dash atlético explosivo!
 		if not _shift_consumed_parkour and not _shift_started_in_combat and _shift_hold_time > 0.0 and _shift_hold_time < 0.22:
 			_try_start_combat_dash()
-		_shift_consumed_parkour = false
+		_force_release_sprint_state(true)
 	elif event.is_action_pressed(&"takedown"):
 		# Prioridad: Noqueo Sigiloso si hay un NPC desprevenido cerca; si no, Remate KO de combate
 		if not combat_component.try_stealth_takedown():
@@ -287,6 +305,7 @@ func _physics_process(delta: float) -> void:
 	_update_protagonist_breathing(delta)
 
 	if combat_component == null or not combat_component.is_alive():
+		_force_release_sprint_state(true)
 		_combat_dash_timer = 0.0
 		if stickman_animator != null and stickman_animator.is_combat_dash_active():
 			stickman_animator.set_combat_dash_pose(false, Vector2.ZERO, 0.0)
@@ -308,13 +327,17 @@ func _physics_process(delta: float) -> void:
 	if is_stealthing and CombatDirector.get_active_enemy_count() > 0:
 		_exit_stealth()
 
-	# Control de pulsación vs mantenido de [Shift] (verificado contra estado físico real para evitar tecla pegada)
+	# Control estricto de [Shift]: jamás permite que is_sprinting quede activo si Shift no está presionado ahora mismo
 	var sprint_held_now: bool = _is_sprint_held()
 	if sprint_held_now:
 		_shift_hold_time += delta
 	else:
 		_shift_hold_time = 0.0
 		_shift_started_in_combat = false
+		if is_sprinting:
+			is_sprinting = false
+		if stickman_animator != null and stickman_animator.is_sprinting_active():
+			stickman_animator.set_sprinting(false)
 
 	# Si el paso rápido de combate fue interrumpido (golpe recibido, ataque encadenado, etc.), limpiar estado
 	if _combat_dash_timer > 0.0 and combat_component.current_state != CombatEnums.CombatState.DODGING:
@@ -535,6 +558,8 @@ func _physics_process(delta: float) -> void:
 								_platform_push_timer = 0.0
 								_exit_stealth()
 								is_sprinting = false
+								if stickman_animator != null:
+									stickman_animator.set_sprinting(false)
 								var cost_s: float = float(auto_cl.get("stamina_cost", 0.0))
 								if cost_s > 0.0:
 									combat_component.drain_stamina(cost_s)
@@ -629,15 +654,19 @@ func _try_start_shift_parkour() -> bool:
 		if bool(pk.get("vaulted", false)):
 			_exit_stealth()
 			is_sprinting = false
+			if stickman_animator != null:
+				stickman_animator.set_sprinting(false)
 			combat_component.drain_stamina(5.5)
 			_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.35, _injury_intensity)
 			environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
 			return true
-		# Si no hubo salto sobre obstáculo bajo, detectar plataforma o borde alto para trepar (hasta 2.55m con [Shift])
+		# Si no hubo salto sobre obstáculo bajo, detectar plataforma o borde alto para trepar (hasta 3.20m con [Shift])
 		var cl: Dictionary = env_component.try_platform_mantle(probe_dir, true)
 		if bool(cl.get("climbed", false)):
 			_exit_stealth()
 			is_sprinting = false
+			if stickman_animator != null:
+				stickman_animator.set_sprinting(false)
 			var cl_cost: float = float(cl.get("stamina_cost", 10.0))
 			if cl_cost > 0.0:
 				combat_component.drain_stamina(cl_cost)
