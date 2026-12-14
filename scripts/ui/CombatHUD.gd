@@ -27,6 +27,10 @@ var _stamina_fill: StyleBoxFlat = null
 var _balance_fill: StyleBoxFlat = null
 var _weapon_badge: Label = null
 var _weapon_pill: PanelContainer = null
+var _stealth_pill: PanelContainer = null
+var _stealth_badge: Label = null
+var _noise_bar: ProgressBar = null
+var _noise_fill: StyleBoxFlat = null
 var _key_prompt_pill: PanelContainer = null
 var _key_prompt_label: Label = null
 var _stealth_prompt_enemy: EnemyAIController = null
@@ -219,6 +223,7 @@ func _process(delta: float) -> void:
 			phase_label.modulate.a = 1.0
 
 	_update_contextual_key_prompt(delta)
+	_update_stealth_noise_indicator()
 
 
 func _build_impact_blur_overlay() -> void:
@@ -612,6 +617,42 @@ func _build_cinematic_top_left_hud() -> void:
 	_weapon_badge.add_theme_font_size_override("font_size", 11)
 	_weapon_badge.modulate = Color(0.96, 0.86, 0.55, 0.96)
 	_weapon_pill.add_child(_weapon_badge)
+
+	# Indicador compacto de Sigilo y Ruido de Pasos (visible en sigilo o al correr cerca de enemigos desprevenidos)
+	_stealth_pill = PanelContainer.new()
+	_stealth_pill.visible = false
+	_stealth_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var st_sb: StyleBoxFlat = StyleBoxFlat.new()
+	st_sb.bg_color = Color(0.04, 0.08, 0.07, 0.82)
+	st_sb.border_color = Color(0.36, 0.90, 0.62, 0.68)
+	st_sb.border_width_left = 2
+	st_sb.corner_radius_top_left = 3
+	st_sb.corner_radius_top_right = 3
+	st_sb.corner_radius_bottom_left = 3
+	st_sb.corner_radius_bottom_right = 3
+	st_sb.content_margin_left = 6
+	st_sb.content_margin_right = 6
+	st_sb.content_margin_top = 3
+	st_sb.content_margin_bottom = 3
+	_stealth_pill.add_theme_stylebox_override("panel", st_sb)
+	bars_vbox.add_child(_stealth_pill)
+
+	var st_hb: HBoxContainer = HBoxContainer.new()
+	st_hb.add_theme_constant_override("separation", 6)
+	st_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stealth_pill.add_child(st_hb)
+
+	_stealth_badge = Label.new()
+	_stealth_badge.text = "SIGILO"
+	_stealth_badge.add_theme_font_size_override("font_size", 10)
+	_stealth_badge.modulate = Color(0.45, 0.96, 0.68, 0.96)
+	st_hb.add_child(_stealth_badge)
+
+	_noise_fill = _make_sleek_fill(Color(0.38, 0.94, 0.64, 0.95))
+	_noise_bar = _make_sleek_bar(72.0, 4.0, _noise_fill, Color(0.28, 0.44, 0.36, 0.45))
+	_noise_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_noise_bar.value = 0.0
+	st_hb.add_child(_noise_bar)
 
 	# Botón minimalista contextual inferior-central (solo la tecla [E] o [F] cuando aplica, sin texto extra)
 	_key_prompt_pill = PanelContainer.new()
@@ -1077,6 +1118,33 @@ func _on_surround_context_updated(context: Dictionary) -> void:
 	if formation == CombatEnums.GuardFormation.SURROUNDED_360 and _last_guard_formation != CombatEnums.GuardFormation.SURROUNDED_360:
 		_show_feedback("⚠ RODEADO — Guardia 360°", Color(1.0, 0.64, 0.26, 1.0), 1.3)
 	_last_guard_formation = formation
+
+
+func _update_stealth_noise_indicator() -> void:
+	if _stealth_pill == null or _player == null or not is_instance_valid(_player):
+		return
+	var in_combat: bool = CombatDirector != null and CombatDirector.get_active_enemy_count() > 0
+	var noise_v: float = _player.get_noise_level()
+	var show_ind: bool = (not in_combat) and (_player.is_stealthing or noise_v >= 0.48)
+	_stealth_pill.visible = show_ind
+	if not show_ind:
+		return
+	if _noise_bar != null:
+		_noise_bar.value = clampf(noise_v * 100.0, 0.0, 100.0)
+	if _stealth_badge != null and _noise_fill != null:
+		if _player.is_stealthing:
+			if _player.is_stealth_fast:
+				_stealth_badge.text = "SIGILO RÁPIDO"
+				_stealth_badge.modulate = Color(0.70, 0.96, 0.50, 0.98)
+				_noise_fill.bg_color = Color(0.75, 0.92, 0.36, 0.95)
+			else:
+				_stealth_badge.text = "OCULTO"
+				_stealth_badge.modulate = Color(0.40, 0.96, 0.68, 0.98)
+				_noise_fill.bg_color = Color(0.36, 0.94, 0.64, 0.95)
+		else:
+			_stealth_badge.text = "RUIDO" if noise_v >= 0.80 else "PASOS"
+			_stealth_badge.modulate = Color(1.0, 0.42, 0.28, 0.98) if noise_v >= 0.80 else Color(0.98, 0.80, 0.36, 0.96)
+			_noise_fill.bg_color = Color(1.0, 0.34, 0.24, 0.96) if noise_v >= 0.80 else Color(0.98, 0.78, 0.30, 0.95)
 
 
 func _on_stealth_state_changed(_is_stealth: bool, stealth_target_ready: bool) -> void:

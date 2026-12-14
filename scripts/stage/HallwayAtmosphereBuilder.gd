@@ -94,101 +94,121 @@ func _build_three_floor_tenement() -> void:
 	var rail_mat: Material = _make_gritty_surface_mat(2, Color(0.28, 0.30, 0.32, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.65, 0.58, 0.22, 0.44, 0.82)
 
 	# =========================================================================
-	# PISO 1 (y = 0.0, z = +11.0 .. -17.0): Pasillo clásico Daredevil
+	# PISO 1 (y = 0.0, z = +14.5 .. -17.0): Pasillo clásico Daredevil + Pasaje de Sigilo Oeste conectado
 	# =========================================================================
 	var y1: float = 0.0
-	_add_static_box(arch_root, "Floor1_Slab", Vector3(0.0, y1 - 0.25, -3.0), Vector3(13.0, 0.50, 29.0), floor_mat, [], 0.0, 0.0)
-	_add_static_box(arch_root, "Floor1_Ceiling", Vector3(0.0, y1 + HALL_HEIGHT + 0.18, -2.75), Vector3(13.0, 0.36, 28.5), ceil_mat, [], 0.0, 0.0)
+	_add_static_box(arch_root, "Floor1_Slab", Vector3(0.0, y1 - 0.25, -1.25), Vector3(13.6, 0.50, 32.5), floor_mat, [&"env_no_climb"], 0.0, 0.0)
+	_add_static_box(arch_root, "Floor1_Ceiling", Vector3(0.0, y1 + HALL_HEIGHT + 0.18, -1.0), Vector3(13.6, 0.36, 32.0), ceil_mat, [&"env_no_climb"], 0.0, 0.0)
 
 	var f1_left_doors: Array[float] = [3.5, -3.0, -9.5]
 	var f1_right_doors: Array[float] = [0.5, -6.0, -12.5]
-	_build_corridor_wall_with_doorways(arch_root, "F1_WestWall", -HALL_HALF_W, y1, HALL_HEIGHT, 11.0, -17.0, f1_left_doors, upper_wall_mat, lower_wainscot_mat)
-	_build_corridor_wall_with_doorways(arch_root, "F1_EastWall", HALL_HALF_W, y1, HALL_HEIGHT, 11.0, -17.0, f1_right_doors, upper_wall_mat, lower_wainscot_mat)
-	_add_static_box(arch_root, "F1_SouthWall", Vector3(0.0, y1 + HALL_HEIGHT * 0.5, 11.12), Vector3(HALL_HALF_W * 2.0 + 0.5, HALL_HEIGHT, WALL_THICK), upper_wall_mat, [&"env_wall"], 12.0, 32.0)
+	_build_corridor_wall_with_doorways(arch_root, "F1_WestWall", -HALL_HALF_W, y1, HALL_HEIGHT, 14.5, -17.0, f1_left_doors, upper_wall_mat, lower_wainscot_mat)
+	_build_corridor_wall_with_doorways(arch_root, "F1_EastWall", HALL_HALF_W, y1, HALL_HEIGHT, 14.5, -17.0, f1_right_doors, upper_wall_mat, lower_wainscot_mat)
+	_add_static_box(arch_root, "F1_SouthWall", Vector3(0.0, y1 + HALL_HEIGHT * 0.5, 14.62), Vector3(HALL_HALF_W * 2.0 + 0.5, HALL_HEIGHT, WALL_THICK), upper_wall_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
+
+	# Pasaje lateral de servicio conectado en el ala Oeste del Piso 1 (une las 3 puertas Oeste en un corredor de sigilo/flanqueo!)
+	var stealth_f1_depth: float = 3.4
+	var stealth_f1_far_x: float = -HALL_HALF_W - stealth_f1_depth
+	var stealth_f1_mid_x: float = -HALL_HALF_W - stealth_f1_depth * 0.5
+	_add_static_box(arch_root, "F1_StealthGallery_Back", Vector3(stealth_f1_far_x, y1 + HALL_HEIGHT * 0.5, -3.0), Vector3(WALL_THICK, HALL_HEIGHT, 17.4), room_wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_add_static_box(arch_root, "F1_StealthGallery_South", Vector3(stealth_f1_mid_x, y1 + HALL_HEIGHT * 0.5, 5.6), Vector3(stealth_f1_depth, HALL_HEIGHT, WALL_THICK), room_wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_add_static_box(arch_root, "F1_StealthGallery_North", Vector3(stealth_f1_mid_x, y1 + HALL_HEIGHT * 0.5, -11.6), Vector3(stealth_f1_depth, HALL_HEIGHT, WALL_THICK), room_wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	for slz: float in [3.2, -3.0, -9.2]:
+		var gal_l: OmniLight3D = OmniLight3D.new()
+		gal_l.position = Vector3(-HALL_HALF_W - 1.65, y1 + 2.55, slz)
+		gal_l.light_color = Color(0.45, 0.68, 0.60, 1.0)
+		gal_l.light_energy = 1.05
+		gal_l.omni_range = 6.0
+		gal_l.shadow_enabled = false
+		arch_root.add_child(gal_l)
 
 	for i: int in range(f1_left_doors.size()):
 		var dz: float = f1_left_doors[i]
-		_build_side_room(arch_root, "F1_LeftRoom_%d" % i, -HALL_HALF_W, y1, dz, -1.0, room_wall_mat)
 		_spawn_door(doors_root, "Door_F1_L%d" % (i + 1), Vector3(-HALL_HALF_W, y1, dz), 90.0, -1.0, i == 0)
 
 	for j: int in range(f1_right_doors.size()):
 		var dz: float = f1_right_doors[j]
-		_build_side_room(arch_root, "F1_RightRoom_%d" % j, HALL_HALF_W, y1, dz, 1.0, room_wall_mat)
+		_build_side_room(arch_root, "F1_RightRoom_%d" % j, HALL_HALF_W, y1, dz, 1.0, room_wall_mat, HALL_HEIGHT)
 		_spawn_door(doors_root, "Door_F1_R%d" % (j + 1), Vector3(HALL_HALF_W, y1, dz), -90.0, 1.0, j == 0)
 
 	# =========================================================================
-	# ESCALERA 1 -> 2 (z = -17.0 .. -24.5, y = 0.0 -> 3.60)
+	# ESCALERA 1 -> 2 (z = -17.0 .. -24.5, y = 0.0 -> 3.60) + Mamparo superior sellado anti-parkour
 	# =========================================================================
 	var y2: float = FLOOR_STEP_Y
 	_build_walkable_stairwell(arch_root, "Stairwell_1_to_2", -17.0, -24.5, y1, y2, HALL_HALF_W, concrete_mat, upper_wall_mat, ceil_mat, rail_mat)
+	_add_static_box(arch_root, "Stair12_FrontSeal", Vector3(0.0, y2 + HALL_HEIGHT * 0.5, -17.0), Vector3(HALL_HALF_W * 2.0 + 0.6, HALL_HEIGHT + 0.5, WALL_THICK), upper_wall_mat, [&"env_wall", &"env_no_climb"], 10.0, 24.0)
 
 	# =========================================================================
-	# PISO 2 (y = 3.60, z = -24.5 .. -46.5): Corredor + Sala Central + 4 Puertas
+	# PISO 2 (y = 3.60, z = -24.5 .. -46.5): Corredor + Sala Central + Flanqueo Sigiloso Oeste
 	# =========================================================================
-	_add_static_box(arch_root, "Floor2_Slab", Vector3(0.0, y2 - 0.18, -35.725), Vector3(14.5, 0.36, 21.55), floor_mat, [], 0.0, 0.0)
-	_add_static_box(arch_root, "Floor2_Ceiling", Vector3(0.0, y2 + HALL_HEIGHT + 0.18, -35.5), Vector3(14.5, 0.36, 22.0), ceil_mat, [], 0.0, 0.0)
+	_add_static_box(arch_root, "Floor2_Slab", Vector3(0.0, y2 - 0.18, -35.725), Vector3(14.8, 0.36, 21.55), floor_mat, [&"env_no_climb"], 0.0, 0.0)
+	_add_static_box(arch_root, "Floor2_Ceiling", Vector3(0.0, y2 + HALL_HEIGHT + 0.18, -35.5), Vector3(14.8, 0.36, 22.0), ceil_mat, [&"env_no_climb"], 0.0, 0.0)
 
-	# Tramo Sur Piso 2 (z = -24.5 .. -31.5) con 2 puertas
+	# Tramo Sur Piso 2 (z = -24.5 .. -31.5) con 2 puertas (Oeste conecta al Vestíbulo como ruta de flanqueo!)
 	_build_corridor_wall_with_doorways(arch_root, "F2_SouthWestWall", -HALL_HALF_W, y2, HALL_HEIGHT, -24.5, -31.5, [-28.0], floor2_wall_mat, lower_wainscot_mat)
 	_build_corridor_wall_with_doorways(arch_root, "F2_SouthEastWall", HALL_HALF_W, y2, HALL_HEIGHT, -24.5, -31.5, [-28.0], floor2_wall_mat, lower_wainscot_mat)
-	_build_side_room(arch_root, "F2_LeftRoom_0", -HALL_HALF_W, y2, -28.0, -1.0, room_wall_mat)
-	_spawn_door(doors_root, "Door_F2_L1", Vector3(-HALL_HALF_W, y2, -28.0), 90.0, -1.0, false)
-	_build_side_room(arch_root, "F2_RightRoom_0", HALL_HALF_W, y2, -28.0, 1.0, room_wall_mat)
+	# Cuarto Oeste Piso 2 abierto hacia el Vestíbulo (puerta de sigilo en Z = -31.5)
+	_add_static_box(arch_root, "F2_StealthFlank_Back", Vector3(-HALL_HALF_W - 2.6, y2 + HALL_HEIGHT * 0.5, -28.8), Vector3(WALL_THICK, HALL_HEIGHT, 6.2), room_wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_add_static_box(arch_root, "F2_StealthFlank_South", Vector3(-HALL_HALF_W - 1.3, y2 + HALL_HEIGHT * 0.5, -25.8), Vector3(2.8, HALL_HEIGHT, WALL_THICK), room_wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_spawn_door(doors_root, "Door_F2_L1", Vector3(-HALL_HALF_W, y2, -28.0), 90.0, -1.0, true)
+	_build_side_room(arch_root, "F2_RightRoom_0", HALL_HALF_W, y2, -28.0, 1.0, room_wall_mat, HALL_HEIGHT)
 	_spawn_door(doors_root, "Door_F2_R1", Vector3(HALL_HALF_W, y2, -28.0), -90.0, 1.0, false)
 
 	# Sala / Vestíbulo Amplio Central Piso 2 (z = -31.5 .. -39.5, ancho 6.8m -> x = ±3.4)
 	var lounge_hw: float = 3.40
 	var wing_w: float = lounge_hw - HALL_HALF_W
 	var wing_cx: float = HALL_HALF_W + wing_w * 0.5
-	_add_static_box(arch_root, "F2_Lounge_West", Vector3(-lounge_hw, y2 + HALL_HEIGHT * 0.5, -35.5), Vector3(WALL_THICK, HALL_HEIGHT, 8.2), floor2_wall_mat, [&"env_wall"], 12.0, 32.0)
-	_add_static_box(arch_root, "F2_Lounge_East", Vector3(lounge_hw, y2 + HALL_HEIGHT * 0.5, -35.5), Vector3(WALL_THICK, HALL_HEIGHT, 8.2), floor2_wall_mat, [&"env_wall"], 12.0, 32.0)
-	_add_static_box(arch_root, "F2_Lounge_SW", Vector3(-wing_cx, y2 + HALL_HEIGHT * 0.5, -31.5), Vector3(wing_w + 0.1, HALL_HEIGHT, WALL_THICK), floor2_wall_mat, [&"env_wall"], 12.0, 30.0)
-	_add_static_box(arch_root, "F2_Lounge_SE", Vector3(wing_cx, y2 + HALL_HEIGHT * 0.5, -31.5), Vector3(wing_w + 0.1, HALL_HEIGHT, WALL_THICK), floor2_wall_mat, [&"env_wall"], 12.0, 30.0)
-	_add_static_box(arch_root, "F2_Lounge_NW", Vector3(-wing_cx, y2 + HALL_HEIGHT * 0.5, -39.5), Vector3(wing_w + 0.1, HALL_HEIGHT, WALL_THICK), floor2_wall_mat, [&"env_wall"], 12.0, 30.0)
-	_add_static_box(arch_root, "F2_Lounge_NE", Vector3(wing_cx, y2 + HALL_HEIGHT * 0.5, -39.5), Vector3(wing_w + 0.1, HALL_HEIGHT, WALL_THICK), floor2_wall_mat, [&"env_wall"], 12.0, 30.0)
+	_add_static_box(arch_root, "F2_Lounge_West", Vector3(-lounge_hw, y2 + HALL_HEIGHT * 0.5, -35.5), Vector3(WALL_THICK, HALL_HEIGHT, 8.2), floor2_wall_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
+	_add_static_box(arch_root, "F2_Lounge_East", Vector3(lounge_hw, y2 + HALL_HEIGHT * 0.5, -35.5), Vector3(WALL_THICK, HALL_HEIGHT, 8.2), floor2_wall_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
+	# Aleta SW abierta en arco para conectar el cuarto de flanqueo Oeste directamente al Vestíbulo
+	_add_static_box(arch_root, "F2_Lounge_SW_Header", Vector3(-wing_cx, y2 + DOOR_H + (HALL_HEIGHT - DOOR_H) * 0.5, -31.5), Vector3(wing_w + 0.1, HALL_HEIGHT - DOOR_H, WALL_THICK), floor2_wall_mat, [&"env_wall", &"env_no_climb"], 10.0, 24.0)
+	_add_static_box(arch_root, "F2_Lounge_SE", Vector3(wing_cx, y2 + HALL_HEIGHT * 0.5, -31.5), Vector3(wing_w + 0.1, HALL_HEIGHT, WALL_THICK), floor2_wall_mat, [&"env_wall", &"env_no_climb"], 12.0, 30.0)
+	_add_static_box(arch_root, "F2_Lounge_NW", Vector3(-wing_cx, y2 + HALL_HEIGHT * 0.5, -39.5), Vector3(wing_w + 0.1, HALL_HEIGHT, WALL_THICK), floor2_wall_mat, [&"env_wall", &"env_no_climb"], 12.0, 30.0)
+	_add_static_box(arch_root, "F2_Lounge_NE", Vector3(wing_cx, y2 + HALL_HEIGHT * 0.5, -39.5), Vector3(wing_w + 0.1, HALL_HEIGHT, WALL_THICK), floor2_wall_mat, [&"env_wall", &"env_no_climb"], 12.0, 30.0)
 
-	# 2 columnas estructurales en el vestíbulo para estampados contra pared
-	_add_static_box(arch_root, "F2_Pillar_L", Vector3(-1.85, y2 + HALL_HEIGHT * 0.5, -35.5), Vector3(0.46, HALL_HEIGHT, 0.46), pillar_mat, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(arch_root, "F2_Pillar_R", Vector3(1.85, y2 + HALL_HEIGHT * 0.5, -35.5), Vector3(0.46, HALL_HEIGHT, 0.46), pillar_mat, [&"env_wall"], 13.0, 34.0)
+	# 2 columnas estructurales en el vestíbulo para cobertura de sigilo y estampados contra pared
+	_add_static_box(arch_root, "F2_Pillar_L", Vector3(-1.85, y2 + HALL_HEIGHT * 0.5, -35.5), Vector3(0.46, HALL_HEIGHT, 0.46), pillar_mat, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
+	_add_static_box(arch_root, "F2_Pillar_R", Vector3(1.85, y2 + HALL_HEIGHT * 0.5, -35.5), Vector3(0.46, HALL_HEIGHT, 0.46), pillar_mat, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
 
 	# Tramo Norte Piso 2 (z = -39.5 .. -46.5) con 2 puertas rumbo a la Escalera 2->3
 	_build_corridor_wall_with_doorways(arch_root, "F2_NorthWestWall", -HALL_HALF_W, y2, HALL_HEIGHT, -39.5, -46.5, [-42.8], floor2_wall_mat, lower_wainscot_mat)
 	_build_corridor_wall_with_doorways(arch_root, "F2_NorthEastWall", HALL_HALF_W, y2, HALL_HEIGHT, -39.5, -46.5, [-42.8], floor2_wall_mat, lower_wainscot_mat)
-	_build_side_room(arch_root, "F2_LeftRoom_1", -HALL_HALF_W, y2, -42.8, -1.0, room_wall_mat)
+	_build_side_room(arch_root, "F2_LeftRoom_1", -HALL_HALF_W, y2, -42.8, -1.0, room_wall_mat, HALL_HEIGHT)
 	_spawn_door(doors_root, "Door_F2_L2", Vector3(-HALL_HALF_W, y2, -42.8), 90.0, -1.0, false)
-	_build_side_room(arch_root, "F2_RightRoom_1", HALL_HALF_W, y2, -42.8, 1.0, room_wall_mat)
+	_build_side_room(arch_root, "F2_RightRoom_1", HALL_HALF_W, y2, -42.8, 1.0, room_wall_mat, HALL_HEIGHT)
 	_spawn_door(doors_root, "Door_F2_R2", Vector3(HALL_HALF_W, y2, -42.8), -90.0, 1.0, false)
 
 	# =========================================================================
-	# ESCALERA 2 -> 3 (z = -46.5 .. -54.0, y = 3.60 -> 7.20)
+	# ESCALERA 2 -> 3 (z = -46.5 .. -54.0, y = 3.60 -> 7.20) + Mamparo superior sellado anti-parkour
 	# =========================================================================
 	var y3: float = FLOOR_STEP_Y * 2.0
 	_build_walkable_stairwell(arch_root, "Stairwell_2_to_3", -46.5, -54.0, y2, y3, HALL_HALF_W, concrete_mat, brick_boss_mat, ceil_mat, rail_mat)
+	_add_static_box(arch_root, "Stair23_FrontSeal", Vector3(0.0, y3 + HALL_HEIGHT * 0.5, -46.5), Vector3(HALL_HALF_W * 2.0 + 0.6, HALL_HEIGHT + 0.6, WALL_THICK), brick_boss_mat, [&"env_wall", &"env_no_climb"], 10.0, 24.0)
 
 	# =========================================================================
-	# PISO 3 (y = 7.20, z = -54.0 .. -70.5): ÁTICO INDUSTRIAL — ARENA DEL JEFE
+	# PISO 3 (y = 7.20, z = -54.0 .. -70.5): ÁTICO INDUSTRIAL — ARENA DEL JEFE (100% sellado hasta techo)
 	# =========================================================================
 	var boss_hw: float = 4.80
 	var boss_h: float = 4.00
-	_add_static_box(arch_root, "Floor3_Slab", Vector3(0.0, y3 - 0.18, -62.475), Vector3(17.5, 0.36, 16.55), concrete_mat, [], 0.0, 0.0)
-	_add_static_box(arch_root, "Floor3_Ceiling", Vector3(0.0, y3 + boss_h + 0.18, -62.25), Vector3(17.5, 0.36, 17.0), ceil_mat, [], 0.0, 0.0)
+	_add_static_box(arch_root, "Floor3_Slab", Vector3(0.0, y3 - 0.18, -62.475), Vector3(17.8, 0.36, 16.55), concrete_mat, [&"env_no_climb"], 0.0, 0.0)
+	_add_static_box(arch_root, "Floor3_Ceiling", Vector3(0.0, y3 + boss_h + 0.18, -62.25), Vector3(17.8, 0.36, 17.0), ceil_mat, [&"env_no_climb"], 0.0, 0.0)
 
 	# Paredes Sur del Ático flanqueando la desembocadura de las escaleras (z = -54.0)
 	var b_wing_w: float = boss_hw - HALL_HALF_W
 	var b_wing_cx: float = HALL_HALF_W + b_wing_w * 0.5
-	_add_static_box(arch_root, "F3_SouthWest", Vector3(-b_wing_cx, y3 + boss_h * 0.5, -54.0), Vector3(b_wing_w + 0.12, boss_h, WALL_THICK), brick_boss_mat, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(arch_root, "F3_SouthEast", Vector3(b_wing_cx, y3 + boss_h * 0.5, -54.0), Vector3(b_wing_w + 0.12, boss_h, WALL_THICK), brick_boss_mat, [&"env_wall"], 13.0, 34.0)
+	_add_static_box(arch_root, "F3_SouthWest", Vector3(-b_wing_cx, y3 + boss_h * 0.5, -54.0), Vector3(b_wing_w + 0.12, boss_h, WALL_THICK), brick_boss_mat, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
+	_add_static_box(arch_root, "F3_SouthEast", Vector3(b_wing_cx, y3 + boss_h * 0.5, -54.0), Vector3(b_wing_w + 0.12, boss_h, WALL_THICK), brick_boss_mat, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
 
-	# Paredes laterales del Ático con 2 puertas físicas (`z = -60.5`) para refuerzos/guardias
+	# Paredes laterales del Ático con 2 puertas físicas (`z = -60.5`) — cuartos cerrados a altura completa `boss_h`!
 	_build_corridor_wall_with_doorways(arch_root, "F3_WestWall", -boss_hw, y3, boss_h, -54.0, -70.5, [-60.5], brick_boss_mat, lower_wainscot_mat)
 	_build_corridor_wall_with_doorways(arch_root, "F3_EastWall", boss_hw, y3, boss_h, -54.0, -70.5, [-60.5], brick_boss_mat, lower_wainscot_mat)
-	_build_side_room(arch_root, "F3_LeftRoom", -boss_hw, y3, -60.5, -1.0, room_wall_mat)
+	_build_side_room(arch_root, "F3_LeftRoom", -boss_hw, y3, -60.5, -1.0, room_wall_mat, boss_h)
 	_spawn_door(doors_root, "Door_F3_L1", Vector3(-boss_hw, y3, -60.5), 90.0, -1.0, false)
-	_build_side_room(arch_root, "F3_RightRoom", boss_hw, y3, -60.5, 1.0, room_wall_mat)
+	_build_side_room(arch_root, "F3_RightRoom", boss_hw, y3, -60.5, 1.0, room_wall_mat, boss_h)
 	_spawn_door(doors_root, "Door_F3_R1", Vector3(boss_hw, y3, -60.5), -90.0, 1.0, false)
 
 	# Pared Norte de cierre detrás del trono/foco del Jefe (`z = -70.5`)
-	_add_static_box(arch_root, "F3_NorthWall", Vector3(0.0, y3 + boss_h * 0.5, -70.62), Vector3(boss_hw * 2.0 + 0.5, boss_h, WALL_THICK), brick_boss_mat, [&"env_wall"], 14.0, 36.0)
+	_add_static_box(arch_root, "F3_NorthWall", Vector3(0.0, y3 + boss_h * 0.5, -70.62), Vector3(boss_hw * 2.0 + 0.5, boss_h, WALL_THICK), brick_boss_mat, [&"env_wall", &"env_no_climb"], 14.0, 36.0)
 
 	# 4 pilares de concreto en la Arena del Jefe para combates tácticos y contraataques contra columna
 	for px: float in [-2.85, 2.85]:
@@ -427,16 +447,17 @@ func _build_side_room(
 	base_y: float,
 	center_z: float,
 	out_sign: float,
-	wall_mat: Material
+	wall_mat: Material,
+	room_h: float = HALL_HEIGHT
 ) -> void:
 	var depth: float = 3.4
 	var width_z: float = 3.8
 	var far_x: float = wall_x + out_sign * depth
 	var mid_x: float = wall_x + out_sign * (depth * 0.5)
 
-	_add_static_box(parent, room_name + "_Back", Vector3(far_x, base_y + HALL_HEIGHT * 0.5, center_z), Vector3(WALL_THICK, HALL_HEIGHT, width_z + 0.2), wall_mat, [&"env_wall"], 11.0, 28.0)
-	_add_static_box(parent, room_name + "_South", Vector3(mid_x, base_y + HALL_HEIGHT * 0.5, center_z + width_z * 0.5), Vector3(depth, HALL_HEIGHT, WALL_THICK), wall_mat, [&"env_wall"], 11.0, 28.0)
-	_add_static_box(parent, room_name + "_North", Vector3(mid_x, base_y + HALL_HEIGHT * 0.5, center_z - width_z * 0.5), Vector3(depth, HALL_HEIGHT, WALL_THICK), wall_mat, [&"env_wall"], 11.0, 28.0)
+	_add_static_box(parent, room_name + "_Back", Vector3(far_x, base_y + room_h * 0.5, center_z), Vector3(WALL_THICK, room_h, width_z + 0.2), wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_add_static_box(parent, room_name + "_South", Vector3(mid_x, base_y + room_h * 0.5, center_z + width_z * 0.5), Vector3(depth, room_h, WALL_THICK), wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_add_static_box(parent, room_name + "_North", Vector3(mid_x, base_y + room_h * 0.5, center_z - width_z * 0.5), Vector3(depth, room_h, WALL_THICK), wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
 
 	var room_light: OmniLight3D = OmniLight3D.new()
 	room_light.name = room_name + "_Light"
@@ -623,9 +644,11 @@ func _build_building_props_and_radiators() -> void:
 		if r_body != null:
 			pass
 
-	# Mesas y cajas reforzadas con madera gastada y cantoneras de hierro (`env_low_obstacle`)
+	# Mesas y cajas reforzadas con madera gastada y cantoneras de hierro (`env_low_obstacle`) + cobertura de sigilo
+	_add_detailed_crate(props_root, "F1_EntryStealthCover", Vector3(0.72, 0.44, 7.6), Vector3(1.15, 0.88, 0.95), wood_crate_mat, frame_iron_mat, 6.0, 20.0)
 	_add_detailed_table(props_root, "RoomTable_F1_R1", Vector3(3.4, 0.42, 0.8), Vector3(1.1, 0.84, 1.4), wood_crate_mat, frame_iron_mat)
-	_add_detailed_crate(props_root, "RoomCrate_F1_L1", Vector3(-3.3, 0.40, 3.8), Vector3(0.95, 0.80, 0.95), wood_crate_mat, frame_iron_mat, 6.0, 20.0)
+	_add_detailed_crate(props_root, "RoomCrate_F1_L1", Vector3(-3.6, 0.40, 3.8), Vector3(0.95, 0.80, 0.95), wood_crate_mat, frame_iron_mat, 6.0, 20.0)
+	_add_detailed_crate(props_root, "RoomCrate_F1_GalleryMid", Vector3(-3.8, 0.42, -5.8), Vector3(1.05, 0.84, 1.15), wood_crate_mat, frame_iron_mat, 6.0, 20.0)
 	_add_detailed_crate(props_root, "LoungeCrate_F2_W", Vector3(-2.75, y2 + 0.42, -33.2), Vector3(0.95, 0.84, 1.35), wood_crate_mat, frame_iron_mat, 7.0, 22.0)
 	_add_detailed_crate(props_root, "LoungeCrate_F2_E", Vector3(2.75, y2 + 0.42, -37.8), Vector3(0.95, 0.84, 1.35), wood_crate_mat, frame_iron_mat, 7.0, 22.0)
 	_add_detailed_crate(props_root, "BossLoftCrate_W", Vector3(-3.95, y3 + 0.46, -68.4), Vector3(1.2, 0.92, 1.4), wood_crate_mat, frame_iron_mat, 8.0, 24.0)

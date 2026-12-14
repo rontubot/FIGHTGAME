@@ -7,6 +7,7 @@ signal tokens_changed(active_tokens: int, max_tokens: int, total_enemies: int)
 signal token_granted(enemy: FighterBase)
 signal token_revoked(enemy: FighterBase)
 signal tactical_assignment_updated(enemy: FighterBase, role: CombatEnums.EnemyTacticalRole, target_pos: Vector3, prop: ThrowableProp)
+signal noise_emitted(world_pos: Vector3, radius: float, loudness: float, source_node: Node3D, noise_type: StringName)
 
 @export var max_attack_tokens: int = 2
 @export var token_hold_timeout_sec: float = 3.2
@@ -47,6 +48,19 @@ func _physics_process(delta: float) -> void:
 
 func set_player(player: FighterBase) -> void:
 	player_target = player
+
+
+## Emite un evento acústico 3D (pasos, carrera, caída, distracción de objeto) que escuchan los NPCs cercanos.
+func emit_noise(
+	world_pos: Vector3,
+	radius: float,
+	loudness: float,
+	source_node: Node3D = null,
+	noise_type: StringName = &"footstep"
+) -> void:
+	if radius <= 0.1 or loudness <= 0.01:
+		return
+	noise_emitted.emit(world_pos, radius, loudness, source_node, noise_type)
 
 
 func set_max_tokens(count: int) -> void:

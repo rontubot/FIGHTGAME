@@ -132,6 +132,8 @@ throw_weapon={
 3d_physics/layer_4="Props"
 3d_physics/layer_5="CombatSensors"
 3d_physics/layer_6="Triggers"
+3d_physics/layer_7="PlayerBlocker"
+3d_physics/layer_8="StairSteps"
 
 [physics]
 

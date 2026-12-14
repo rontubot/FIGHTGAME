@@ -86,6 +86,12 @@ func _ready() -> void:
 	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_DO_NOTHING
 	platform_floor_layers = 1
 	collision_mask = collision_mask & (~8)
+	if actor_group == &"player":
+		# El jugador siempre colisiona con Layer 7 (bit 64: PlayerBlocker) para no entrar a pasillos oscuros ni salir del mapa
+		collision_mask = collision_mask | 64
+	else:
+		# Los NPCs atraviesan libremente Layer 7 (bit 64) para salir de los pasillos oscuros de refuerzo
+		collision_mask = collision_mask & (~64)
 	add_to_group(actor_group)
 	_cache_visual_nodes()
 	_cache_sockets()
@@ -189,6 +195,8 @@ func get_threat_profile() -> Dictionary:
 		hp_ratio = combat_component.current_hp / maxf(1.0, combat_component.max_hp)
 		structure_ratio = combat_component.current_structure / maxf(1.0, combat_component.max_structure)
 	var planar_speed: float = Vector2(velocity.x, velocity.z).length()
+	var sprinting_val: Variant = get(&"is_sprinting")
+	var stealth_fast_val: Variant = get(&"is_stealth_fast")
 	return {
 		"alive": alive,
 		"display_name": stats.display_name if stats != null else name,
@@ -203,6 +211,8 @@ func get_threat_profile() -> Dictionary:
 		"hp_ratio": hp_ratio,
 		"structure_ratio": structure_ratio,
 		"is_stealthing": is_stealthing,
+		"is_stealth_fast": bool(stealth_fast_val) if stealth_fast_val != null else false,
+		"is_sprinting": bool(sprinting_val) if sprinting_val != null else false,
 		"is_unaware_for_stealth": is_unaware_for_stealth,
 		"current_speed": planar_speed,
 	}
@@ -301,6 +311,9 @@ func apply_gravity(delta: float) -> void:
 					stickman_animator.notify_landing_impact(_air_peak_fall_speed * (1.25 if took_fall_dmg else 1.0))
 				if not took_fall_dmg:
 					SoundManager.play_sfx_3d(&"parkour_land_dry", global_position, clampf(_air_peak_fall_speed * 0.40 - 2.4, -3.5, 1.5), 0.96, 90)
+				if actor_group == &"player" and CombatDirector != null:
+					var land_rad: float = clampf(3.8 + _air_peak_fall_speed * 0.85, 4.5, 11.5) * (0.58 if is_stealthing else 1.0)
+					CombatDirector.emit_noise(global_position, land_rad, clampf(_air_peak_fall_speed * 0.16, 0.45, 1.25), self, &"landing")
 		_air_peak_fall_speed = 0.0
 		_air_peak_y = global_position.y
 		velocity.y = 0.0

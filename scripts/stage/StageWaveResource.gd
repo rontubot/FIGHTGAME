@@ -8,6 +8,7 @@ extends Resource
 @export var next_stage_scene: String = ""
 @export var start_alert_banner: String = ""
 @export var ignition_already_alert: bool = false
+@export var stealth_exit_trigger_id: String = ""
 
 @export_group("Camera SpringArm Presets")
 @export var exploration_spring_length: float = 3.2
@@ -34,6 +35,7 @@ static func from_dict(data: Dictionary) -> StageWaveResource:
 	cfg.next_stage_scene = str(data.get("next_stage_scene", ""))
 	cfg.start_alert_banner = str(data.get("start_alert_banner", ""))
 	cfg.ignition_already_alert = bool(data.get("ignition_already_alert", false))
+	cfg.stealth_exit_trigger_id = str(data.get("stealth_exit_trigger_id", ""))
 
 	var cam_val: Variant = data.get("camera", {})
 	if cam_val is Dictionary:

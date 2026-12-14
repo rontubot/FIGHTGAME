@@ -48,6 +48,7 @@ func _ready() -> void:
 	_build_ocean_and_pier_architecture()
 	_build_drug_deal_setpiece_and_van()
 	_build_cargo_ship_ss_nocturno()
+	_build_docks_containment_and_stealth_routes()
 	_build_lighting_and_towers()
 	_build_reflection_probes()
 	_build_rain_system()
@@ -128,24 +129,26 @@ func _build_ocean_and_pier_architecture() -> void:
 	# 2. Zona 1: Explanada de contenedores y punto de venta (z = +18.5 .. -14.0, ancho 15m)
 	_add_static_box(root, "DockYard_Slab", Vector3(0.0, -0.30, 2.25), Vector3(15.6, 0.60, 32.5), asphalt_mat, [], 0.0, 0.0)
 	# Muro de entrada detrás del jugador (z = +18.2)
-	_add_static_box(root, "Dock_SouthGateWall", Vector3(0.0, 1.6, 18.2), Vector3(15.6, 3.2, 0.4), steel_dark_mat, [&"env_wall"], 12.0, 32.0)
+	_add_static_box(root, "Dock_SouthGateWall", Vector3(0.0, 1.6, 18.2), Vector3(15.6, 3.2, 0.4), steel_dark_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
 
-	# Contenedores perimetrales delimitando el callejón portuario (x = ±6.8)
-	_add_static_box(root, "Z1_Bound_W1", Vector3(-6.9, 1.4, 12.0), Vector3(2.4, 2.8, 12.0), cont_blue, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(root, "Z1_Bound_W2", Vector3(-6.9, 1.4, -1.0), Vector3(2.4, 2.8, 12.0), cont_rust, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(root, "Z1_Bound_W3", Vector3(-6.9, 1.4, -10.5), Vector3(2.4, 2.8, 7.0), cont_green, [&"env_wall"], 13.0, 34.0)
+	# Contenedores perimetrales delimitando el callejón portuario (x = ±6.8, no escalables para evitar salir al océano)
+	_add_static_box(root, "Z1_Bound_W1", Vector3(-6.9, 1.4, 12.0), Vector3(2.4, 2.8, 12.0), cont_blue, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
+	_add_static_box(root, "Z1_Bound_W2", Vector3(-6.9, 1.4, -1.0), Vector3(2.4, 2.8, 12.0), cont_rust, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
+	_add_static_box(root, "Z1_Bound_W3", Vector3(-6.9, 1.4, -10.5), Vector3(2.4, 2.8, 7.0), cont_green, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
 
-	_add_static_box(root, "Z1_Bound_E1", Vector3(6.9, 1.4, 12.0), Vector3(2.4, 2.8, 12.0), cont_red, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(root, "Z1_Bound_E2", Vector3(6.9, 1.4, -1.0), Vector3(2.4, 2.8, 12.0), cont_blue, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(root, "Z1_Bound_E3", Vector3(6.9, 1.4, -10.5), Vector3(2.4, 2.8, 7.0), cont_rust, [&"env_wall"], 13.0, 34.0)
+	_add_static_box(root, "Z1_Bound_E1", Vector3(6.9, 1.4, 12.0), Vector3(2.4, 2.8, 12.0), cont_red, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
+	_add_static_box(root, "Z1_Bound_E2", Vector3(6.9, 1.4, -1.0), Vector3(2.4, 2.8, 12.0), cont_blue, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
+	_add_static_box(root, "Z1_Bound_E3", Vector3(6.9, 1.4, -10.5), Vector3(2.4, 2.8, 7.0), cont_rust, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
 
 	# Contenedores apilados en segunda altura (decorativos para silueta portuaria imponente)
 	_add_visual_box(root, "Z1_TopCont_W", Vector3(-7.0, 4.1, 10.5), Vector3(2.4, 2.6, 8.5), cont_red)
 	_add_visual_box(root, "Z1_TopCont_E", Vector3(7.0, 4.1, -1.5), Vector3(2.4, 2.6, 9.0), cont_green)
 
-	# Contenedores interiores tácticos creando pasillos y coberturas de sigilo en Zona 1
-	_add_static_box(root, "Z1_MidCont_W", Vector3(-3.3, 1.35, -6.5), Vector3(2.3, 2.7, 5.4), cont_red, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(root, "Z1_MidCont_E", Vector3(3.5, 1.35, -11.0), Vector3(2.3, 2.7, 5.2), cont_blue, [&"env_wall"], 13.0, 34.0)
+	# Contenedores interiores tácticos escalables creando rutas de sigilo en altura y pasillos en Zona 1
+	var z1_mid_w: StaticBody3D = _add_static_box(root, "Z1_MidCont_W", Vector3(-3.3, 1.35, -6.5), Vector3(2.3, 2.7, 5.4), cont_red, [&"env_wall", &"env_parkour_platform"], 13.0, 34.0)
+	z1_mid_w.set_meta(&"env_climbable", true)
+	var z1_mid_e: StaticBody3D = _add_static_box(root, "Z1_MidCont_E", Vector3(3.5, 1.35, -11.0), Vector3(2.3, 2.7, 5.2), cont_blue, [&"env_wall", &"env_parkour_platform"], 13.0, 34.0)
+	z1_mid_e.set_meta(&"env_climbable", true)
 
 	# Cajas y pallets de contrabando en Zona 1 (`env_low_obstacle`)
 	_add_static_box(root, "Z1_Pallet_1", Vector3(2.8, 0.44, 8.8), Vector3(1.3, 0.88, 1.3), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
@@ -164,30 +167,30 @@ func _build_ocean_and_pier_architecture() -> void:
 		for px: float in [-5.4, 0.0, 5.4]:
 			_add_visual_box(root, "PierPiling_%d_%d" % [int(px), int(absf(pz))], Vector3(px, -1.2, pz), Vector3(0.45, 2.2, 0.45), steel_dark_mat)
 
-	# Barandilla metálica Este del muelle mirando al océano (`env_wall` + `env_ledge`)
-	var east_rail: StaticBody3D = _add_static_box(root, "Pier_EastRailing", Vector3(5.85, 0.62, -27.0), Vector3(0.24, 1.24, 26.2), steel_dark_mat, [&"env_wall", &"env_ledge"], 13.0, 36.0)
+	# Barandilla metálica Este del muelle mirando al océano (`env_wall` + `env_ledge`, no escalable al agua)
+	var east_rail: StaticBody3D = _add_static_box(root, "Pier_EastRailing", Vector3(5.85, 0.62, -27.0), Vector3(0.24, 1.24, 26.2), steel_dark_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 13.0, 36.0)
 	east_rail.set_meta(&"env_ledge_direction", Vector3(1.0, 0.0, 0.0))
 
 	# Paredes de cierre al fondo del muelle (z = -40.0) flanqueando la pasarela central de 3.4m
 	var pier_wing_w: float = 5.8 - 1.7
 	var pier_wing_cx: float = 1.7 + pier_wing_w * 0.5
-	_add_static_box(root, "Pier_NorthRail_W", Vector3(-pier_wing_cx, 0.65, -40.0), Vector3(pier_wing_w + 0.15, 1.30, 0.28), steel_dark_mat, [&"env_wall", &"env_ledge"], 13.0, 36.0)
-	_add_static_box(root, "Pier_NorthRail_E", Vector3(pier_wing_cx, 0.65, -40.0), Vector3(pier_wing_w + 0.15, 1.30, 0.28), steel_dark_mat, [&"env_wall", &"env_ledge"], 13.0, 36.0)
+	_add_static_box(root, "Pier_NorthRail_W", Vector3(-pier_wing_cx, 0.65, -40.0), Vector3(pier_wing_w + 0.15, 1.30, 0.28), steel_dark_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 13.0, 36.0)
+	_add_static_box(root, "Pier_NorthRail_E", Vector3(pier_wing_cx, 0.65, -40.0), Vector3(pier_wing_w + 0.15, 1.30, 0.28), steel_dark_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 13.0, 36.0)
 
-	# Lado Oeste del muelle: contenedores + Caseta Aduanera "PUERTO 04" con puerta física (`InteractiveDoor`)
-	_add_static_box(root, "Pier_WestCont_S", Vector3(-6.2, 1.4, -18.0), Vector3(2.2, 2.8, 8.0), cont_blue, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(root, "Pier_WestCont_N", Vector3(-6.2, 1.4, -35.2), Vector3(2.2, 2.8, 9.6), cont_red, [&"env_wall"], 13.0, 34.0)
+	# Lado Oeste del muelle: contenedores perimetrales + Caseta Aduanera "PUERTO 04" con puerta física (`InteractiveDoor`)
+	_add_static_box(root, "Pier_WestCont_S", Vector3(-6.2, 1.4, -18.0), Vector3(2.2, 2.8, 8.0), cont_blue, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
+	_add_static_box(root, "Pier_WestCont_N", Vector3(-6.2, 1.4, -35.2), Vector3(2.2, 2.8, 9.6), cont_red, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
 
 	# Caseta PUERTO 04 (x = -6.10..-9.70 sin solapar Pier_DeckSlab que termina en x = -6.10; z = -22.2..-29.8)
-	_add_static_box(root, "Shed_Floor", Vector3(-7.90, -0.30, -26.0), Vector3(3.60, 0.60, 8.0), pier_concrete_mat, [], 0.0, 0.0)
+	_add_static_box(root, "Shed_Floor", Vector3(-7.90, -0.30, -26.0), Vector3(3.60, 0.60, 8.0), pier_concrete_mat, [&"env_no_climb"], 0.0, 0.0)
 	_add_visual_box(root, "Shed_DoorThreshold", Vector3(-5.6, 0.008, -26.0), Vector3(0.32, 0.016, 1.32), steel_dark_mat)
-	_add_static_box(root, "Shed_Roof", Vector3(-7.6, 3.25, -26.0), Vector3(4.4, 0.28, 8.2), steel_dark_mat, [], 0.0, 0.0)
-	_add_static_box(root, "Shed_BackWall", Vector3(-9.5, 1.6, -26.0), Vector3(0.26, 3.2, 8.0), shed_mat, [&"env_wall"], 12.0, 32.0)
-	_add_static_box(root, "Shed_SouthWall", Vector3(-7.6, 1.6, -22.1), Vector3(4.0, 3.2, 0.26), shed_mat, [&"env_wall"], 12.0, 32.0)
-	_add_static_box(root, "Shed_NorthWall", Vector3(-7.6, 1.6, -29.9), Vector3(4.0, 3.2, 0.26), shed_mat, [&"env_wall"], 12.0, 32.0)
-	_add_static_box(root, "Shed_Front_S", Vector3(-5.6, 1.6, -23.75), Vector3(0.26, 3.2, 3.3), shed_mat, [&"env_wall"], 12.0, 32.0)
-	_add_static_box(root, "Shed_Front_N", Vector3(-5.6, 1.6, -28.25), Vector3(0.26, 3.2, 3.3), shed_mat, [&"env_wall"], 12.0, 32.0)
-	_add_static_box(root, "Shed_Header", Vector3(-5.6, 2.75, -26.0), Vector3(0.26, 0.90, 1.24), shed_mat, [&"env_wall"], 10.0, 24.0)
+	_add_static_box(root, "Shed_Roof", Vector3(-7.6, 3.25, -26.0), Vector3(4.4, 0.28, 8.2), steel_dark_mat, [&"env_no_climb"], 0.0, 0.0)
+	_add_static_box(root, "Shed_BackWall", Vector3(-9.5, 1.6, -26.0), Vector3(0.26, 3.2, 8.0), shed_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
+	_add_static_box(root, "Shed_SouthWall", Vector3(-7.6, 1.6, -22.1), Vector3(4.0, 3.2, 0.26), shed_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
+	_add_static_box(root, "Shed_NorthWall", Vector3(-7.6, 1.6, -29.9), Vector3(4.0, 3.2, 0.26), shed_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
+	_add_static_box(root, "Shed_Front_S", Vector3(-5.6, 1.6, -23.75), Vector3(0.26, 3.2, 3.3), shed_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
+	_add_static_box(root, "Shed_Front_N", Vector3(-5.6, 1.6, -28.25), Vector3(0.26, 3.2, 3.3), shed_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
+	_add_static_box(root, "Shed_Header", Vector3(-5.6, 2.75, -26.0), Vector3(0.26, 0.90, 1.24), shed_mat, [&"env_wall", &"env_no_climb"], 10.0, 24.0)
 
 	_spawn_door(doors_root, "Door_Pier_Shed", Vector3(-5.6, 0.0, -26.0), 90.0, -1.0, false)
 
@@ -203,8 +206,9 @@ func _build_ocean_and_pier_architecture() -> void:
 	neon_lbl.rotation_degrees = Vector3(0.0, 90.0, 0.0)
 	root.add_child(neon_lbl)
 
-	# Contenedor central + pilas de carga en el muelle medio + bancos de niebla marina arrastrándose sobre el agua
-	_add_static_box(root, "Pier_CenterCont", Vector3(2.4, 1.35, -23.5), Vector3(2.3, 2.7, 5.6), cont_green, [&"env_wall"], 13.0, 34.0)
+	# Contenedor central escalable + pilas de carga en el muelle medio + bancos de niebla marina arrastrándose sobre el agua
+	var pier_center: StaticBody3D = _add_static_box(root, "Pier_CenterCont", Vector3(2.4, 1.35, -23.5), Vector3(2.3, 2.7, 5.6), cont_green, [&"env_wall", &"env_parkour_platform"], 13.0, 34.0)
+	pier_center.set_meta(&"env_climbable", true)
 	_add_static_box(root, "Pier_Crate_1", Vector3(-2.4, 0.46, -19.5), Vector3(1.4, 0.92, 1.4), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
 	_add_static_box(root, "Pier_Crate_2", Vector3(2.6, 0.46, -33.2), Vector3(1.5, 0.92, 1.3), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
 	_add_static_box(root, "Pier_Crate_3", Vector3(-2.6, 0.46, -34.8), Vector3(1.3, 0.92, 1.5), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
@@ -352,22 +356,24 @@ func _build_cargo_ship_ss_nocturno() -> void:
 	# =========================================================================
 	_add_static_box(ship_root, "MainDeck_Slab", Vector3(0.0, DECK_Y - 0.18, -62.225), Vector3(13.2, 0.36, 27.55), deck_mat, [], 0.0, 0.0)
 
-	# Bordas perimetrales metálicas de la cubierta (`env_wall` + `env_ledge`)
-	var deck_rail_w: StaticBody3D = _add_static_box(ship_root, "Deck_WestBulwark", Vector3(-6.45, DECK_Y + 0.68, -62.0), Vector3(0.28, 1.36, 28.2), hull_upper_mat, [&"env_wall", &"env_ledge"], 13.0, 36.0)
+	# Bordas perimetrales metálicas de la cubierta (`env_wall` + `env_ledge`, no escalables)
+	var deck_rail_w: StaticBody3D = _add_static_box(ship_root, "Deck_WestBulwark", Vector3(-6.45, DECK_Y + 0.68, -62.0), Vector3(0.28, 1.36, 28.2), hull_upper_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 13.0, 36.0)
 	deck_rail_w.set_meta(&"env_ledge_direction", Vector3(-1.0, 0.0, 0.0))
-	var deck_rail_e: StaticBody3D = _add_static_box(ship_root, "Deck_EastBulwark", Vector3(6.45, DECK_Y + 0.68, -62.0), Vector3(0.28, 1.36, 28.2), hull_upper_mat, [&"env_wall", &"env_ledge"], 13.0, 36.0)
+	var deck_rail_e: StaticBody3D = _add_static_box(ship_root, "Deck_EastBulwark", Vector3(6.45, DECK_Y + 0.68, -62.0), Vector3(0.28, 1.36, 28.2), hull_upper_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 13.0, 36.0)
 	deck_rail_e.set_meta(&"env_ledge_direction", Vector3(1.0, 0.0, 0.0))
 
 	# Borda Sur del barco (z = -48.0) dejando abierta la desembocadura de la pasarela (3.4m)
 	var d_wing_w: float = 6.45 - 1.7
 	var d_wing_cx: float = 1.7 + d_wing_w * 0.5
-	_add_static_box(ship_root, "Deck_SouthBulwark_W", Vector3(-d_wing_cx, DECK_Y + 0.68, -48.0), Vector3(d_wing_w + 0.15, 1.36, 0.28), hull_upper_mat, [&"env_wall", &"env_ledge"], 13.0, 36.0)
-	_add_static_box(ship_root, "Deck_SouthBulwark_E", Vector3(d_wing_cx, DECK_Y + 0.68, -48.0), Vector3(d_wing_w + 0.15, 1.36, 0.28), hull_upper_mat, [&"env_wall", &"env_ledge"], 13.0, 36.0)
+	_add_static_box(ship_root, "Deck_SouthBulwark_W", Vector3(-d_wing_cx, DECK_Y + 0.68, -48.0), Vector3(d_wing_w + 0.15, 1.36, 0.28), hull_upper_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 13.0, 36.0)
+	_add_static_box(ship_root, "Deck_SouthBulwark_E", Vector3(d_wing_cx, DECK_Y + 0.68, -48.0), Vector3(d_wing_w + 0.15, 1.36, 0.28), hull_upper_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 13.0, 36.0)
 
-	# Contenedores de contrabando sobre la cubierta principal (`env_wall`) creando callejones de pelea a bordo
-	_add_static_box(ship_root, "ShipCont_SW", Vector3(-3.8, DECK_Y + 1.35, -55.0), Vector3(2.4, 2.7, 5.8), cont_blue, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(ship_root, "ShipCont_NE", Vector3(3.8, DECK_Y + 1.35, -62.5), Vector3(2.4, 2.7, 6.2), cont_red, [&"env_wall"], 13.0, 34.0)
-	_add_static_box(ship_root, "ShipCont_NW", Vector3(-3.6, DECK_Y + 1.35, -68.5), Vector3(2.4, 2.7, 5.4), cont_red, [&"env_wall"], 13.0, 34.0)
+	# Contenedores de contrabando sobre la cubierta principal (`env_wall`, NE y NW escalables para sigilo aéreo)
+	_add_static_box(ship_root, "ShipCont_SW", Vector3(-3.8, DECK_Y + 1.35, -55.0), Vector3(2.4, 2.7, 5.8), cont_blue, [&"env_wall", &"env_no_climb"], 13.0, 34.0)
+	var ship_ne: StaticBody3D = _add_static_box(ship_root, "ShipCont_NE", Vector3(3.8, DECK_Y + 1.35, -62.5), Vector3(2.4, 2.7, 6.2), cont_red, [&"env_wall", &"env_parkour_platform"], 13.0, 34.0)
+	ship_ne.set_meta(&"env_climbable", true)
+	var ship_nw: StaticBody3D = _add_static_box(ship_root, "ShipCont_NW", Vector3(-3.6, DECK_Y + 1.35, -68.5), Vector3(2.4, 2.7, 5.4), cont_red, [&"env_wall", &"env_parkour_platform"], 13.0, 34.0)
+	ship_nw.set_meta(&"env_climbable", true)
 	_add_visual_box(ship_root, "ShipCont_StackTop", Vector3(-3.8, DECK_Y + 4.0, -55.0), Vector3(2.4, 2.6, 5.6), cont_red)
 
 	# Cajas de carga en cubierta (`env_low_obstacle`)
@@ -396,17 +402,17 @@ func _build_cargo_ship_ss_nocturno() -> void:
 	var br_hw: float = 6.0
 	_add_static_box(ship_root, "BridgeDeck_Slab", Vector3(0.0, BRIDGE_Y - 0.18, -94.725), Vector3(12.6, 0.36, 15.55), deck_mat, [], 0.0, 0.0)
 
-	# Barandillas del puente superior (`env_wall` + `env_ledge`)
-	var b_rail_w: StaticBody3D = _add_static_box(ship_root, "Bridge_Rail_W", Vector3(-br_hw, BRIDGE_Y + 0.65, -94.5), Vector3(0.26, 1.30, 16.2), rail_mat, [&"env_wall", &"env_ledge"], 14.0, 36.0)
+	# Barandillas del puente superior (`env_wall` + `env_ledge`, no escalables)
+	var b_rail_w: StaticBody3D = _add_static_box(ship_root, "Bridge_Rail_W", Vector3(-br_hw, BRIDGE_Y + 0.65, -94.5), Vector3(0.26, 1.30, 16.2), rail_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 14.0, 36.0)
 	b_rail_w.set_meta(&"env_ledge_direction", Vector3(-1.0, 0.0, 0.0))
-	var b_rail_e: StaticBody3D = _add_static_box(ship_root, "Bridge_Rail_E", Vector3(br_hw, BRIDGE_Y + 0.65, -94.5), Vector3(0.26, 1.30, 16.2), rail_mat, [&"env_wall", &"env_ledge"], 14.0, 36.0)
+	var b_rail_e: StaticBody3D = _add_static_box(ship_root, "Bridge_Rail_E", Vector3(br_hw, BRIDGE_Y + 0.65, -94.5), Vector3(0.26, 1.30, 16.2), rail_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 14.0, 36.0)
 	b_rail_e.set_meta(&"env_ledge_direction", Vector3(1.0, 0.0, 0.0))
 
 	# Barandilla Sur del puente flanqueando la llegada de la escalera (ancho 3.6m en z = -86.5)
 	var br_wing_w: float = br_hw - 1.8
 	var br_wing_cx: float = 1.8 + br_wing_w * 0.5
-	_add_static_box(ship_root, "Bridge_Rail_SW", Vector3(-br_wing_cx, BRIDGE_Y + 0.65, -86.5), Vector3(br_wing_w + 0.15, 1.30, 0.26), rail_mat, [&"env_wall", &"env_ledge"], 13.0, 36.0)
-	_add_static_box(ship_root, "Bridge_Rail_SE", Vector3(br_wing_cx, BRIDGE_Y + 0.65, -86.5), Vector3(br_wing_w + 0.15, 1.30, 0.26), rail_mat, [&"env_wall", &"env_ledge"], 13.0, 36.0)
+	_add_static_box(ship_root, "Bridge_Rail_SW", Vector3(-br_wing_cx, BRIDGE_Y + 0.65, -86.5), Vector3(br_wing_w + 0.15, 1.30, 0.26), rail_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 13.0, 36.0)
+	_add_static_box(ship_root, "Bridge_Rail_SE", Vector3(br_wing_cx, BRIDGE_Y + 0.65, -86.5), Vector3(br_wing_w + 0.15, 1.30, 0.26), rail_mat, [&"env_wall", &"env_ledge", &"env_no_climb"], 13.0, 36.0)
 
 	# Cabina de mando / timonera al fondo Norte (`z = -102.5`) con ventanas iluminadas, mástil radar y 2 puertas físicas
 	_add_static_box(ship_root, "Wheelhouse_Center", Vector3(0.0, BRIDGE_Y + 2.0, -102.6), Vector3(5.6, 4.0, 0.45), cabin_white_mat, [&"env_wall"], 14.0, 38.0)
@@ -426,10 +432,103 @@ func _build_cargo_ship_ss_nocturno() -> void:
 	_spawn_door(doors_root, "Door_Bridge_R", Vector3(3.55, BRIDGE_Y, -102.5), 0.0, -1.0, false)
 
 	# 2 pilares de acero + cajas de contrabando en la arena final
-	_add_static_box(ship_root, "Bridge_Pillar_L", Vector3(-3.3, BRIDGE_Y + 1.8, -92.5), Vector3(0.55, 3.6, 0.55), rail_mat, [&"env_wall"], 14.0, 38.0)
-	_add_static_box(ship_root, "Bridge_Pillar_R", Vector3(3.3, BRIDGE_Y + 1.8, -92.5), Vector3(0.55, 3.6, 0.55), rail_mat, [&"env_wall"], 14.0, 38.0)
+	_add_static_box(ship_root, "Bridge_Pillar_L", Vector3(-3.3, BRIDGE_Y + 1.8, -92.5), Vector3(0.55, 3.6, 0.55), rail_mat, [&"env_wall", &"env_no_climb"], 14.0, 38.0)
+	_add_static_box(ship_root, "Bridge_Pillar_R", Vector3(3.3, BRIDGE_Y + 1.8, -92.5), Vector3(0.55, 3.6, 0.55), rail_mat, [&"env_wall", &"env_no_climb"], 14.0, 38.0)
 	_add_static_box(ship_root, "Bridge_Cargo_W", Vector3(-4.6, BRIDGE_Y + 0.48, -97.5), Vector3(1.4, 0.96, 1.6), crate_mat, [&"env_low_obstacle"], 8.0, 24.0)
 	_add_static_box(ship_root, "Bridge_Cargo_E", Vector3(4.6, BRIDGE_Y + 0.48, -97.5), Vector3(1.4, 0.96, 1.6), crate_mat, [&"env_low_obstacle"], 8.0, 24.0)
+
+
+## Sella herméticamente todos los bordes del puerto y barco contra caídas/escapes por parkour,
+## y añade rutas de sigilo en suelo (coberturas) y en altura (pasarelas sobre contenedores tácticos).
+func _build_docks_containment_and_stealth_routes() -> void:
+	var seal_root: Node3D = Node3D.new()
+	seal_root.name = "DocksContainmentAndStealth"
+	add_child(seal_root)
+
+	var wood_crate_mat: Material = _make_gritty_dock_mat(1, Color(0.72, 0.60, 0.46, 1.0), Color(0.20, 0.14, 0.09, 1.0), 0.68, 0.58, 0.42, 0.74, 0.04)
+	var catwalk_mat: Material = _make_gritty_dock_mat(2, Color(0.32, 0.36, 0.40, 1.0), Color(0.24, 0.12, 0.06, 1.0), 0.62, 0.64, 0.52, 0.44, 0.78)
+
+	# -------------------------------------------------------------------------
+	# 1. SELLADO PERIMETRAL INVISIBLE (Capa 65 = World + PlayerBlocker, env_boundary + env_no_climb)
+	#    Evita caer al océano o salirse del mapa incluso trepando sobre contenedores interiores.
+	# -------------------------------------------------------------------------
+	# Zona 1 (Explanada de contenedores): Sur, Oeste y Este
+	_add_invisible_boundary(seal_root, "Seal_Yard_South", Vector3(0.0, 6.0, 18.25), Vector3(16.0, 12.0, 0.45))
+	_add_invisible_boundary(seal_root, "Seal_Yard_West", Vector3(-5.72, 6.0, 2.1), Vector3(0.42, 12.0, 32.6))
+	_add_invisible_boundary(seal_root, "Seal_Yard_East", Vector3(5.72, 6.0, 2.1), Vector3(0.42, 12.0, 32.6))
+
+	# Zona 2 (Muelle sobre el agua): Borde Este, bordes Oeste sin bloquear la puerta de la caseta PUERTO 04, y cierre Norte
+	_add_invisible_boundary(seal_root, "Seal_Pier_East", Vector3(5.90, 6.0, -27.1), Vector3(0.42, 12.0, 26.8))
+	_add_invisible_boundary(seal_root, "Seal_Pier_WestS", Vector3(-5.12, 6.0, -18.05), Vector3(0.42, 12.0, 8.3))
+	_add_invisible_boundary(seal_root, "Seal_Pier_WestN", Vector3(-5.12, 6.0, -35.05), Vector3(0.42, 12.0, 10.5))
+	_add_invisible_boundary(seal_root, "Seal_Pier_ShedTop", Vector3(-5.60, 7.8, -26.0), Vector3(0.42, 8.8, 8.4))
+	_add_invisible_boundary(seal_root, "Seal_Pier_ShedBack", Vector3(-9.65, 6.0, -26.0), Vector3(0.42, 12.0, 8.6))
+	_add_invisible_boundary(seal_root, "Seal_Pier_NorthW", Vector3(-3.88, 6.0, -40.08), Vector3(4.30, 12.0, 0.42))
+	_add_invisible_boundary(seal_root, "Seal_Pier_NorthE", Vector3(3.88, 6.0, -40.08), Vector3(4.30, 12.0, 0.42))
+
+	# Zona 3 (Pasarela de abordaje al buque)
+	_add_invisible_boundary(seal_root, "Seal_Gangplank_W", Vector3(-1.86, 7.0, -44.0), Vector3(0.38, 12.0, 8.6))
+	_add_invisible_boundary(seal_root, "Seal_Gangplank_E", Vector3(1.86, 7.0, -44.0), Vector3(0.38, 12.0, 8.6))
+
+	# Zona 4 (Cubierta principal del S.S. Nocturno)
+	_add_invisible_boundary(seal_root, "Seal_Deck_SouthW", Vector3(-4.18, DECK_Y + 6.0, -48.0), Vector3(4.90, 12.0, 0.42))
+	_add_invisible_boundary(seal_root, "Seal_Deck_SouthE", Vector3(4.18, DECK_Y + 6.0, -48.0), Vector3(4.90, 12.0, 0.42))
+	_add_invisible_boundary(seal_root, "Seal_Deck_West", Vector3(-6.48, DECK_Y + 6.0, -62.0), Vector3(0.42, 12.0, 28.6))
+	_add_invisible_boundary(seal_root, "Seal_Deck_East", Vector3(6.48, DECK_Y + 6.0, -62.0), Vector3(0.42, 12.0, 28.6))
+	_add_invisible_boundary(seal_root, "Seal_Deck_SuperW", Vector3(-4.25, DECK_Y + 6.0, -76.0), Vector3(4.70, 12.0, 0.42))
+	_add_invisible_boundary(seal_root, "Seal_Deck_SuperE", Vector3(4.25, DECK_Y + 6.0, -76.0), Vector3(4.70, 12.0, 0.42))
+	_add_invisible_boundary(seal_root, "Seal_Deck_CorridorTop", Vector3(0.0, BRIDGE_Y + 4.5, -76.0), Vector3(4.50, 9.0, 0.42))
+
+	# Zona 5 & 6 (Escalera interior y Puente Superior de Don Moretti)
+	_add_invisible_boundary(seal_root, "Seal_BridgeStair_W", Vector3(-1.98, BRIDGE_Y + 4.5, -83.25), Vector3(0.36, 11.0, 7.2))
+	_add_invisible_boundary(seal_root, "Seal_BridgeStair_E", Vector3(1.98, BRIDGE_Y + 4.5, -83.25), Vector3(0.36, 11.0, 7.2))
+	_add_invisible_boundary(seal_root, "Seal_Bridge_SouthW", Vector3(-4.02, BRIDGE_Y + 6.0, -86.5), Vector3(4.35, 12.0, 0.42))
+	_add_invisible_boundary(seal_root, "Seal_Bridge_SouthE", Vector3(4.02, BRIDGE_Y + 6.0, -86.5), Vector3(4.35, 12.0, 0.42))
+	_add_invisible_boundary(seal_root, "Seal_Bridge_West", Vector3(-6.05, BRIDGE_Y + 6.0, -96.0), Vector3(0.42, 12.0, 19.6))
+	_add_invisible_boundary(seal_root, "Seal_Bridge_East", Vector3(6.05, BRIDGE_Y + 6.0, -96.0), Vector3(0.42, 12.0, 19.6))
+	_add_invisible_boundary(seal_root, "Seal_Bridge_North", Vector3(0.0, BRIDGE_Y + 6.0, -105.75), Vector3(12.6, 12.0, 0.45))
+	_add_invisible_boundary(seal_root, "Seal_Wheelhouse_Roof", Vector3(0.0, BRIDGE_Y + 4.18, -104.1), Vector3(12.4, 0.42, 3.6))
+	_add_invisible_boundary(seal_root, "Seal_Docks_SkyCap", Vector3(0.0, 14.8, -44.0), Vector3(18.0, 0.50, 132.0))
+
+	# -------------------------------------------------------------------------
+	# 2. COBERTURAS DE SIGILO + RUTAS DE PARKOUR EN ALTURA (sobre contenedores interiores)
+	# -------------------------------------------------------------------------
+	# Zona 1: Flanqueo sigiloso por el borde Este y acceso elevado sobre Z1_MidCont_W -> pasarela -> Z1_MidCont_E
+	_add_static_box(seal_root, "Z1_StealthCover_E1", Vector3(4.15, 0.46, 4.6), Vector3(1.25, 0.92, 1.45), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
+	_add_static_box(seal_root, "Z1_StealthCover_E2", Vector3(4.20, 0.46, -1.2), Vector3(1.20, 0.92, 1.50), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
+	_add_static_box(seal_root, "Z1_ClimbStep_W", Vector3(-1.55, 0.48, -4.1), Vector3(1.15, 0.96, 1.15), wood_crate_mat, [&"env_low_obstacle"], 7.0, 20.0)
+	var yard_bridge: StaticBody3D = _add_static_box(seal_root, "Z1_ContainerCatwalk", Vector3(0.10, 2.66, -8.8), Vector3(4.85, 0.14, 1.25), catwalk_mat, [&"env_parkour_platform"], 0.0, 0.0)
+	yard_bridge.set_meta(&"env_climbable", true)
+	_add_static_box(seal_root, "Z1_ClimbStep_E", Vector3(1.80, 0.48, -13.2), Vector3(1.15, 0.96, 1.15), wood_crate_mat, [&"env_low_obstacle"], 7.0, 20.0)
+
+	# Zona 2 (Muelle): Cobertura en ambos carriles + caja de subida al contenedor central del muelle
+	_add_static_box(seal_root, "Pier_ClimbStep_Center", Vector3(0.68, 0.48, -20.5), Vector3(1.15, 0.96, 1.15), wood_crate_mat, [&"env_low_obstacle"], 7.0, 20.0)
+	_add_static_box(seal_root, "Pier_StealthCover_W", Vector3(-3.35, 0.46, -29.4), Vector3(1.30, 0.92, 1.40), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
+	_add_static_box(seal_root, "Pier_StealthCover_E", Vector3(4.35, 0.46, -28.2), Vector3(1.20, 0.92, 1.50), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
+
+	# Zona 4 (Cubierta del Barco): Cobertura al abordar + pasarela elevada uniendo ShipCont_NE y ShipCont_NW
+	_add_static_box(seal_root, "Deck_StealthCover_Entry", Vector3(-2.15, DECK_Y + 0.46, -50.8), Vector3(1.30, 0.92, 1.25), wood_crate_mat, [&"env_low_obstacle"], 7.0, 22.0)
+	_add_static_box(seal_root, "Deck_ClimbStep_NE", Vector3(1.98, DECK_Y + 0.48, -59.2), Vector3(1.15, 0.96, 1.15), wood_crate_mat, [&"env_low_obstacle"], 7.0, 20.0)
+	_add_static_box(seal_root, "Deck_ClimbStep_NW", Vector3(-1.78, DECK_Y + 0.48, -65.5), Vector3(1.15, 0.96, 1.15), wood_crate_mat, [&"env_low_obstacle"], 7.0, 20.0)
+	var deck_bridge: StaticBody3D = _add_static_box(seal_root, "Deck_ContainerCatwalk", Vector3(0.10, DECK_Y + 2.66, -65.5), Vector3(5.25, 0.14, 1.25), catwalk_mat, [&"env_parkour_platform"], 0.0, 0.0)
+	deck_bridge.set_meta(&"env_climbable", true)
+
+
+func _add_invisible_boundary(parent: Node3D, node_name: String, pos: Vector3, box_size: Vector3) -> StaticBody3D:
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = node_name
+	body.position = pos
+	body.collision_layer = 65
+	body.collision_mask = 0
+	body.add_to_group(&"env_boundary")
+	body.add_to_group(&"env_no_climb")
+	parent.add_child(body)
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var sh: BoxShape3D = BoxShape3D.new()
+	sh.size = box_size
+	col.shape = sh
+	body.add_child(col)
+	return body
 
 
 func _build_smooth_ramp_with_steps(
@@ -554,8 +653,8 @@ func _build_smooth_ramp_with_steps(
 	if with_side_rails:
 		var wall_h: float = rise + 1.45
 		var wall_cy: float = y_start + wall_h * 0.5
-		_add_static_box(root, ramp_name + "_RailW", Vector3(-half_w - 0.14, wall_cy, mid_z), Vector3(0.18, wall_h, run + 0.2), rail_mat, [&"env_wall"], 12.0, 32.0)
-		_add_static_box(root, ramp_name + "_RailE", Vector3(half_w + 0.14, wall_cy, mid_z), Vector3(0.18, wall_h, run + 0.2), rail_mat, [&"env_wall"], 12.0, 32.0)
+		_add_static_box(root, ramp_name + "_RailW", Vector3(-half_w - 0.14, wall_cy, mid_z), Vector3(0.18, wall_h, run + 0.2), rail_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
+		_add_static_box(root, ramp_name + "_RailE", Vector3(half_w + 0.14, wall_cy, mid_z), Vector3(0.18, wall_h, run + 0.2), rail_mat, [&"env_wall", &"env_no_climb"], 12.0, 32.0)
 
 
 func _build_lighting_and_towers() -> void:

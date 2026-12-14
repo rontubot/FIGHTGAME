@@ -44,16 +44,16 @@ volumetric_fog_emission = Color(0.016, 0.008, 0.006, 1)
 volumetric_fog_length = 32.0
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_trig_corridor"]
-size = Vector3(3.6, 3.0, 2.6)
+size = Vector3(4.4, 3.6, 3.0)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_trig_flight"]
-size = Vector3(4.2, 3.2, 3.2)
+size = Vector3(4.8, 4.2, 3.6)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_trig_landing"]
-size = Vector3(7.4, 3.2, 4.0)
+size = Vector3(8.2, 3.8, 4.6)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_trig_lobby"]
-size = Vector3(8.8, 3.6, 3.8)
+size = Vector3(9.8, 4.2, 4.2)
 
 [node name="DaredevilStairwellStage04" type="Node3D"]
 

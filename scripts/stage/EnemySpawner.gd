@@ -61,10 +61,11 @@ func spawn_enemy(
 	parent_container.add_child(enemy)
 	enemy.global_position = spawn_pos
 
-	# Configurar ruta de entrada física (salir del cuarto por la puerta, subir escalera o doblar esquina)
+	# Si el spawner está en un pasillo oscuro de refuerzo (entry_mode == CORNER_EMERGE), solo añadir ruta cuando sale a pelear
 	var world_waypoints: Array[Vector3] = []
-	for wp_local: Vector3 in entry_waypoints_local:
-		world_waypoints.append(global_position + wp_local)
+	if should_hunt:
+		for wp_local: Vector3 in entry_waypoints_local:
+			world_waypoints.append(global_position + wp_local)
 
 	# Si el modo es DOOR_BREACH o hay puerta física junto al spawner, patearla abriéndola dramáticamente
 	if should_hunt:

@@ -207,9 +207,9 @@ func _build_stairwell_building() -> void:
 	_build_horizontal_railing(arch, "F2_CenterWell_Post", Vector3(0.0, Y2, -19.6), WELL_HW * 2.0 + 0.08, true, iron_rail_mat)
 
 	# Dos habitaciones ocultas de emboscada en el Descansillo 2 (Oeste y Norte)
-	_build_side_room_x(arch, "F2_WestRoom", -SHAFT_HW, Y2, -22.2, -1.0, room_dark_mat, concrete_floor_mat, ceil_mat)
+	_build_side_room_x(arch, "F2_WestRoom", -SHAFT_HW, Y2, -22.2, -1.0, room_dark_mat, concrete_floor_mat, ceil_mat, FLOOR_H)
 	_spawn_door(doors, "Door_F2_West", Vector3(-SHAFT_HW, Y2, -22.2), 90.0, -1.0, Color(0.24, 0.28, 0.30, 1.0))
-	_build_side_room_z(arch, "F2_NorthRoom", 1.85, Y2, -24.8, -1.0, room_dark_mat, concrete_floor_mat, ceil_mat)
+	_build_side_room_z(arch, "F2_NorthRoom", 1.85, Y2, -24.8, -1.0, room_dark_mat, concrete_floor_mat, ceil_mat, FLOOR_H)
 	_spawn_door(doors, "Door_F2_North", Vector3(1.85, Y2, -24.8), 0.0, 1.0, Color(0.26, 0.22, 0.18, 1.0))
 
 	# =========================================================================
@@ -224,9 +224,9 @@ func _build_stairwell_building() -> void:
 	_build_horizontal_railing(arch, "F1_CenterWell_Post", Vector3(0.0, Y1, -12.0), WELL_HW * 2.0 + 0.08, true, iron_rail_mat)
 
 	# Dos habitaciones ocultas de emboscada en el Descansillo 1 (Este y Sur)
-	_build_side_room_x(arch, "F1_EastRoom", SHAFT_HW, Y1, -9.6, 1.0, room_dark_mat, concrete_floor_mat, ceil_mat)
+	_build_side_room_x(arch, "F1_EastRoom", SHAFT_HW, Y1, -9.6, 1.0, room_dark_mat, concrete_floor_mat, ceil_mat, FLOOR_H)
 	_spawn_door(doors, "Door_F1_East", Vector3(SHAFT_HW, Y1, -9.6), -90.0, 1.0, Color(0.24, 0.28, 0.30, 1.0))
-	_build_side_room_z(arch, "F1_SouthRoom", -1.85, Y1, -7.2, 1.0, room_dark_mat, concrete_floor_mat, ceil_mat)
+	_build_side_room_z(arch, "F1_SouthRoom", -1.85, Y1, -7.2, 1.0, room_dark_mat, concrete_floor_mat, ceil_mat, FLOOR_H)
 	_spawn_door(doors, "Door_F1_South", Vector3(-1.85, Y1, -7.2), 180.0, -1.0, Color(0.26, 0.22, 0.18, 1.0))
 
 	# =========================================================================
@@ -291,9 +291,9 @@ func _build_stairwell_building() -> void:
 	_build_wall_z_with_doorways(arch, "F0_WestWall", -LOBBY_HW, Y0, lobby_h, -19.6, -32.0, [-25.2], lobby_brick_mat, wainscot_dark_mat)
 	_build_wall_z_with_doorways(arch, "F0_EastWall", LOBBY_HW, Y0, lobby_h, -19.6, -32.0, [-25.2], lobby_brick_mat, wainscot_dark_mat)
 
-	_build_side_room_x(arch, "F0_WestRoom", -LOBBY_HW, Y0, -25.2, -1.0, room_dark_mat, concrete_floor_mat, ceil_mat)
+	_build_side_room_x(arch, "F0_WestRoom", -LOBBY_HW, Y0, -25.2, -1.0, room_dark_mat, concrete_floor_mat, ceil_mat, lobby_h)
 	_spawn_door(doors, "Door_F0_West", Vector3(-LOBBY_HW, Y0, -25.2), 90.0, -1.0, Color(0.24, 0.27, 0.30, 1.0))
-	_build_side_room_x(arch, "F0_EastRoom", LOBBY_HW, Y0, -25.2, 1.0, room_dark_mat, concrete_floor_mat, ceil_mat)
+	_build_side_room_x(arch, "F0_EastRoom", LOBBY_HW, Y0, -25.2, 1.0, room_dark_mat, concrete_floor_mat, ceil_mat, lobby_h)
 	_spawn_door(doors, "Door_F0_East", Vector3(LOBBY_HW, Y0, -25.2), -90.0, 1.0, Color(0.24, 0.27, 0.30, 1.0))
 
 	# Entrada principal del edificio al Norte (Z = -32.0) con vestíbulo exterior donde irrumpe el Capitán de los Dogs of Hell
@@ -307,7 +307,15 @@ func _build_stairwell_building() -> void:
 
 	# 2 columnas estructurales de concreto en el Vestíbulo para wall-slams en el clímax
 	for px: float in [-2.45, 2.45]:
-		_add_static_box(arch, "F0_Pillar_%d" % int(px * 10), Vector3(px, Y0 + lobby_h * 0.5, -27.2), Vector3(0.52, lobby_h, 0.52), shaft_concrete_mat, [&"env_wall"], 14.0, 36.0)
+		_add_static_box(arch, "F0_Pillar_%d" % int(px * 10), Vector3(px, Y0 + lobby_h * 0.5, -27.2), Vector3(0.52, lobby_h, 0.52), shaft_concrete_mat, [&"env_wall", &"env_no_climb"], 14.0, 36.0)
+
+	# Coberturas bajas tácticas en pasillo superior, descansillos y vestíbulo (vault + contraataque [E] con entorno)
+	var crate_cover_mat: Material = _make_gritty_surface_mat(1, Color(0.58, 0.48, 0.38, 1.0), Color(0.20, 0.14, 0.09, 1.0), 0.70, 0.56, 0.20, 0.76, 0.06)
+	_add_static_box(arch, "F3_TacticalCrate", Vector3(-1.22, Y3 + 0.44, -4.1), Vector3(0.95, 0.88, 1.10), crate_cover_mat, [&"env_low_obstacle"], 7.0, 22.0)
+	_add_static_box(arch, "F2_LandingCrate", Vector3(-2.35, Y2 + 0.44, -23.75), Vector3(1.15, 0.88, 1.05), crate_cover_mat, [&"env_low_obstacle"], 7.0, 22.0)
+	_add_static_box(arch, "F1_LandingCrate", Vector3(2.35, Y1 + 0.44, -8.25), Vector3(1.15, 0.88, 1.05), crate_cover_mat, [&"env_low_obstacle"], 7.0, 22.0)
+	_add_static_box(arch, "F0_LobbyCover_W", Vector3(-3.25, Y0 + 0.45, -22.8), Vector3(1.25, 0.90, 1.15), crate_cover_mat, [&"env_low_obstacle"], 8.0, 24.0)
+	_add_static_box(arch, "F0_LobbyCover_E", Vector3(3.25, Y0 + 0.45, -29.6), Vector3(1.25, 0.90, 1.15), crate_cover_mat, [&"env_low_obstacle"], 8.0, 24.0)
 
 
 func _build_elevator_alcove(parent: Node3D, metal_mat: Material, wall_mat: Material) -> void:
@@ -453,7 +461,7 @@ func _build_zigzag_flight(
 		var edge_z: float = sz + signf(step_dz) * (absf(step_dz) * 0.46)
 		_add_visual_box(root, Vector3(center_x, sy + 0.015, edge_z), Vector3(lane_w - 0.10, 0.025, 0.045), nosing_mat)
 
-	# Barandilla metálica abierta hacia el hueco central (colisionable + env_ledge para drama vertical)
+	# Barandilla metálica abierta hacia el hueco central (colisionable + env_ledge + env_no_climb + barrera invisible anti-caída)
 	var inner_rail_x: float = center_x + inner_well_sign * (lane_w * 0.5 - 0.06)
 	var rail_body: StaticBody3D = StaticBody3D.new()
 	rail_body.name = flight_name + "_InnerRail"
@@ -461,6 +469,7 @@ func _build_zigzag_flight(
 	rail_body.collision_mask = 0
 	rail_body.add_to_group(&"env_wall")
 	rail_body.add_to_group(&"env_ledge")
+	rail_body.add_to_group(&"env_no_climb")
 	rail_body.set_meta(&"env_damage_bonus", 13.0)
 	rail_body.set_meta(&"env_structure_bonus", 34.0)
 	rail_body.position = Vector3(inner_rail_x, mid_y + 0.52, mid_z)
@@ -472,6 +481,22 @@ func _build_zigzag_flight(
 	r_sh.size = Vector3(0.12, 1.04, ramp_len + 0.10)
 	r_col.shape = r_sh
 	rail_body.add_child(r_col)
+
+	# Barrera invisible alta sobre la barandilla del hueco para impedir saltar/parkour hacia el vacío manteniendo visibilidad total
+	var well_guard: StaticBody3D = StaticBody3D.new()
+	well_guard.name = flight_name + "_WellGuardBarrier"
+	well_guard.collision_layer = 65
+	well_guard.collision_mask = 0
+	well_guard.add_to_group(&"env_boundary")
+	well_guard.add_to_group(&"env_no_climb")
+	well_guard.position = Vector3(inner_rail_x, mid_y + 1.85, mid_z)
+	well_guard.rotation = Vector3(rx, 0.0, 0.0)
+	root.add_child(well_guard)
+	var wg_col: CollisionShape3D = CollisionShape3D.new()
+	var wg_sh: BoxShape3D = BoxShape3D.new()
+	wg_sh.size = Vector3(0.18, 2.80, ramp_len + 0.24)
+	wg_col.shape = wg_sh
+	well_guard.add_child(wg_col)
 
 	# Pasamanos superior + barra intermedia
 	_add_visual_box(rail_body, Vector3(0.0, 0.48, 0.0), Vector3(0.075, 0.065, ramp_len + 0.08), rail_mat)
@@ -505,6 +530,7 @@ func _build_horizontal_railing(parent: Node3D, rail_name: String, base_pos: Vect
 	body.collision_mask = 0
 	body.add_to_group(&"env_wall")
 	body.add_to_group(&"env_ledge")
+	body.add_to_group(&"env_no_climb")
 	body.set_meta(&"env_damage_bonus", 13.0)
 	body.set_meta(&"env_structure_bonus", 34.0)
 	parent.add_child(body)
@@ -514,6 +540,21 @@ func _build_horizontal_railing(parent: Node3D, rail_name: String, base_pos: Vect
 	sh.size = Vector3(length, 1.08, 0.14) if along_x else Vector3(0.14, 1.08, length)
 	col.shape = sh
 	body.add_child(col)
+
+	# Barrera invisible anti-caída sobre la barandilla del hueco central
+	var guard: StaticBody3D = StaticBody3D.new()
+	guard.name = rail_name + "_WellGuard"
+	guard.position = base_pos + Vector3(0.0, 1.95, 0.0)
+	guard.collision_layer = 65
+	guard.collision_mask = 0
+	guard.add_to_group(&"env_boundary")
+	guard.add_to_group(&"env_no_climb")
+	parent.add_child(guard)
+	var gcol: CollisionShape3D = CollisionShape3D.new()
+	var gsh: BoxShape3D = BoxShape3D.new()
+	gsh.size = Vector3(length + 0.12, 2.90, 0.20) if along_x else Vector3(0.20, 2.90, length + 0.12)
+	gcol.shape = gsh
+	guard.add_child(gcol)
 
 	var top_sz: Vector3 = Vector3(length, 0.07, 0.07) if along_x else Vector3(0.07, 0.07, length)
 	var mid_sz: Vector3 = Vector3(length, 0.045, 0.045) if along_x else Vector3(0.045, 0.045, length)
@@ -605,30 +646,30 @@ func _add_two_tone_wall_x(parent: Node3D, seg_name: String, wall_z: float, base_
 	_add_visual_box(body, Vector3(0.0, -wall_h * 0.5 + 0.54, 0.0), Vector3(len_x, 1.08, WALL_T + 0.025), lower_mat)
 
 
-func _build_side_room_x(parent: Node3D, room_name: String, wall_x: float, base_y: float, center_z: float, out_sign: float, wall_mat: Material, floor_mat: Material, ceil_mat: Material) -> void:
+func _build_side_room_x(parent: Node3D, room_name: String, wall_x: float, base_y: float, center_z: float, out_sign: float, wall_mat: Material, floor_mat: Material, ceil_mat: Material, room_h: float = HALL_H) -> void:
 	var depth: float = 3.4
 	var width_z: float = 3.6
 	var far_x: float = wall_x + out_sign * depth
 	var mid_x: float = wall_x + out_sign * (depth * 0.5)
 
 	_add_static_box(parent, room_name + "_Floor", Vector3(mid_x, base_y - 0.18, center_z), Vector3(depth + 0.4, 0.36, width_z + 0.4), floor_mat, [], 0.0, 0.0)
-	_add_static_box(parent, room_name + "_Ceil", Vector3(mid_x, base_y + HALL_H + 0.18, center_z), Vector3(depth + 0.4, 0.36, width_z + 0.4), ceil_mat, [], 0.0, 0.0)
-	_add_static_box(parent, room_name + "_Back", Vector3(far_x, base_y + HALL_H * 0.5, center_z), Vector3(WALL_T, HALL_H, width_z + 0.2), wall_mat, [&"env_wall"], 11.0, 28.0)
-	_add_static_box(parent, room_name + "_South", Vector3(mid_x, base_y + HALL_H * 0.5, center_z + width_z * 0.5), Vector3(depth, HALL_H, WALL_T), wall_mat, [&"env_wall"], 11.0, 28.0)
-	_add_static_box(parent, room_name + "_North", Vector3(mid_x, base_y + HALL_H * 0.5, center_z - width_z * 0.5), Vector3(depth, HALL_H, WALL_T), wall_mat, [&"env_wall"], 11.0, 28.0)
+	_add_static_box(parent, room_name + "_Ceil", Vector3(mid_x, base_y + room_h + 0.18, center_z), Vector3(depth + 0.4, 0.36, width_z + 0.4), ceil_mat, [], 0.0, 0.0)
+	_add_static_box(parent, room_name + "_Back", Vector3(far_x, base_y + room_h * 0.5, center_z), Vector3(WALL_T, room_h, width_z + 0.2), wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_add_static_box(parent, room_name + "_South", Vector3(mid_x, base_y + room_h * 0.5, center_z + width_z * 0.5), Vector3(depth, room_h, WALL_T), wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_add_static_box(parent, room_name + "_North", Vector3(mid_x, base_y + room_h * 0.5, center_z - width_z * 0.5), Vector3(depth, room_h, WALL_T), wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
 
 
-func _build_side_room_z(parent: Node3D, room_name: String, center_x: float, base_y: float, wall_z: float, out_sign: float, wall_mat: Material, floor_mat: Material, ceil_mat: Material) -> void:
+func _build_side_room_z(parent: Node3D, room_name: String, center_x: float, base_y: float, wall_z: float, out_sign: float, wall_mat: Material, floor_mat: Material, ceil_mat: Material, room_h: float = HALL_H) -> void:
 	var depth: float = 3.4
 	var width_x: float = 3.4
 	var far_z: float = wall_z + out_sign * depth
 	var mid_z: float = wall_z + out_sign * (depth * 0.5)
 
 	_add_static_box(parent, room_name + "_Floor", Vector3(center_x, base_y - 0.18, mid_z), Vector3(width_x + 0.4, 0.36, depth + 0.4), floor_mat, [], 0.0, 0.0)
-	_add_static_box(parent, room_name + "_Ceil", Vector3(center_x, base_y + HALL_H + 0.18, mid_z), Vector3(width_x + 0.4, 0.36, depth + 0.4), ceil_mat, [], 0.0, 0.0)
-	_add_static_box(parent, room_name + "_Back", Vector3(center_x, base_y + HALL_H * 0.5, far_z), Vector3(width_x + 0.2, HALL_H, WALL_T), wall_mat, [&"env_wall"], 11.0, 28.0)
-	_add_static_box(parent, room_name + "_West", Vector3(center_x - width_x * 0.5, base_y + HALL_H * 0.5, mid_z), Vector3(WALL_T, HALL_H, depth), wall_mat, [&"env_wall"], 11.0, 28.0)
-	_add_static_box(parent, room_name + "_East", Vector3(center_x + width_x * 0.5, base_y + HALL_H * 0.5, mid_z), Vector3(WALL_T, HALL_H, depth), wall_mat, [&"env_wall"], 11.0, 28.0)
+	_add_static_box(parent, room_name + "_Ceil", Vector3(center_x, base_y + room_h + 0.18, mid_z), Vector3(width_x + 0.4, 0.36, depth + 0.4), ceil_mat, [], 0.0, 0.0)
+	_add_static_box(parent, room_name + "_Back", Vector3(center_x, base_y + room_h * 0.5, far_z), Vector3(width_x + 0.2, room_h, WALL_T), wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_add_static_box(parent, room_name + "_West", Vector3(center_x - width_x * 0.5, base_y + room_h * 0.5, mid_z), Vector3(WALL_T, room_h, depth), wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
+	_add_static_box(parent, room_name + "_East", Vector3(center_x + width_x * 0.5, base_y + room_h * 0.5, mid_z), Vector3(WALL_T, room_h, depth), wall_mat, [&"env_wall", &"env_no_climb"], 11.0, 28.0)
 
 
 func _spawn_door(parent: Node3D, door_name: String, pos: Vector3, yaw_deg: float, swing_sign: float, door_col: Color, custom_w: float = DOOR_W - 0.04) -> InteractiveDoor:
@@ -969,6 +1010,8 @@ func _add_static_box(parent: Node3D, node_name: String, pos: Vector3, box_size: 
 	body.collision_mask = 0
 	for g: StringName in groups:
 		body.add_to_group(g)
+	if not groups.has(&"env_low_obstacle") and not groups.has(&"env_parkour_platform"):
+		body.add_to_group(&"env_no_climb")
 	if hp_bonus > 0.0:
 		body.set_meta(&"env_damage_bonus", hp_bonus)
 	if st_bonus > 0.0:

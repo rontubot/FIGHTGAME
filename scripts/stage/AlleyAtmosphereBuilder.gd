@@ -47,6 +47,8 @@ func _ready() -> void:
 	_enemies_container = get_node_or_null(enemies_container_path)
 
 	_prepare_splash_assets()
+	_build_segmented_alley_walls_and_dark_corridors()
+	_build_stealth_routes_and_cover()
 	_build_logo_neon_storefront()
 	_build_back_streetlight_and_horizon()
 	_build_urban_wet_props()
@@ -57,7 +59,7 @@ func _ready() -> void:
 	_hook_combat_splashes()
 
 	var neon_pos: Vector3 = _neon_sign.global_position if _neon_sign != null else Vector3(-4.84, 4.35, 1.6)
-	SoundManager.start_alley_ambience(neon_pos, Vector3(0.0, 1.4, -18.5))
+	SoundManager.start_alley_ambience(neon_pos, Vector3(0.0, 1.4, -38.5))
 
 
 func _exit_tree() -> void:
@@ -339,9 +341,49 @@ func _build_back_streetlight_and_horizon() -> void:
 	var exit_glow: MeshInstance3D = _add_box(lamp_root, Vector3(4.80, 3.15, 7.6), Vector3(0.06, 0.18, 0.48), exit_box_mat)
 	exit_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Edificio de ladrillo PBR oscuro cerrando el fondo del callejón (altura baja para dejar ver la luna llena encima)
-	var bg_bldg_mat: StandardMaterial3D = _make_pbr_prop_mat("brick", Color(0.16, 0.20, 0.26, 1.0), 0.78, 0.04, Vector3(11.0, 4.6, 1.0))
-	_add_box(lamp_root, Vector3(0.0, 3.2, -22.2), Vector3(16.0, 6.4, 2.0), bg_bldg_mat)
+	# Edificio de ladrillo PBR oscuro cerrando el horizonte detrás del pasillo oscuro norte (deja ver la luna llena)
+	var bg_bldg_mat: StandardMaterial3D = _make_pbr_prop_mat("brick", Color(0.14, 0.18, 0.24, 1.0), 0.78, 0.04, Vector3(11.0, 4.6, 1.0))
+	_add_box(lamp_root, Vector3(0.0, 5.2, -48.0), Vector3(18.0, 10.4, 2.0), bg_bldg_mat)
+
+	# Faroles adicionales a lo largo del callejón ampliado (Patio de Carga y Plaza Norte)
+	_add_wall_streetlamp(lamp_root, Vector3(4.95, 4.85, -18.5), -1.0, Color(0.68, 0.86, 1.0, 1.0), pole_mat)
+	_add_wall_streetlamp(lamp_root, Vector3(-4.95, 4.95, -31.5), 1.0, Color(1.0, 0.76, 0.44, 1.0), pole_mat)
+	var mid_spot: SpotLight3D = SpotLight3D.new()
+	mid_spot.name = "StreetLampMidNorth"
+	mid_spot.position = Vector3(3.75, 4.68, -18.5)
+	mid_spot.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	mid_spot.light_color = Color(0.72, 0.88, 1.0, 1.0)
+	mid_spot.light_energy = 7.0
+	mid_spot.spot_range = 13.5
+	mid_spot.spot_angle = 56.0
+	mid_spot.shadow_enabled = false
+	lamp_root.add_child(mid_spot)
+
+	var north_plaza_spot: SpotLight3D = SpotLight3D.new()
+	north_plaza_spot.name = "StreetLampNorthPlaza"
+	north_plaza_spot.position = Vector3(-3.75, 4.80, -31.5)
+	north_plaza_spot.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	north_plaza_spot.light_color = Color(1.0, 0.76, 0.46, 1.0)
+	north_plaza_spot.light_energy = 7.4
+	north_plaza_spot.spot_range = 14.0
+	north_plaza_spot.spot_angle = 56.0
+	north_plaza_spot.shadow_enabled = false
+	lamp_root.add_child(north_plaza_spot)
+
+	# Señal luminosa verde de SALIDA SIGILOSA sobre el arco del fondo norte (Z = -40.4)
+	var exit_sign_mat: StandardMaterial3D = StandardMaterial3D.new()
+	exit_sign_mat.albedo_color = Color(0.28, 0.96, 0.56, 1.0)
+	exit_sign_mat.emission_enabled = true
+	exit_sign_mat.emission = Color(0.22, 0.96, 0.54, 1.0)
+	exit_sign_mat.emission_energy_multiplier = 2.8
+	_add_box(lamp_root, Vector3(0.0, 4.28, -40.42), Vector3(1.45, 0.34, 0.14), pole_mat)
+	_add_box(lamp_root, Vector3(0.0, 4.28, -40.34), Vector3(1.25, 0.22, 0.04), exit_sign_mat)
+	var exit_lbl: Label3D = Label3D.new()
+	exit_lbl.text = "SALIDA"
+	exit_lbl.font_size = 44
+	exit_lbl.modulate = Color(0.86, 1.0, 0.92, 1.0)
+	exit_lbl.position = Vector3(0.0, 4.28, -40.28)
+	lamp_root.add_child(exit_lbl)
 
 	# Ventana iluminada cálida con textura PBR de cristales/marcos (sin bloque plano amarillo)
 	var warm_win_mat: StandardMaterial3D = _make_pbr_prop_mat("window", Color(0.92, 0.78, 0.56, 1.0), 0.22, 0.10, Vector3(1.0, 1.0, 1.0))
@@ -590,9 +632,9 @@ func _build_reflection_probe() -> void:
 		return
 	var probe: ReflectionProbe = ReflectionProbe.new()
 	probe.name = "AlleyReflectionProbe"
-	probe.position = Vector3(0.0, 2.4, 0.5)
+	probe.position = Vector3(0.0, 2.4, -10.0)
 	probe.origin_offset = Vector3(0.0, -1.1, 0.0)
-	probe.size = Vector3(13.0, 9.5, 38.0)
+	probe.size = Vector3(13.0, 9.5, 66.0)
 	probe.update_mode = ReflectionProbe.UPDATE_ONCE
 	probe.intensity = 2.35
 	probe.max_distance = 28.0
@@ -954,6 +996,311 @@ func _make_pbr_prop_mat(tex_prefix: String, tint: Color, rough: float, metal: fl
 	m.clearcoat_roughness = 0.16
 	m.uv1_scale = uv_sc
 	return m
+
+
+## Construye los muros segmentados del callejón ampliado (60m), los 4 pasillos TOTALMENTE OSCUROS
+## con paredes invisibles solo para el jugador (Layer 7 / PlayerBlocker) para que los NPCs emerjan
+## desde la oscuridad sin aparecer de la nada, y el sellado perimetral completo anti-parkour.
+func _build_segmented_alley_walls_and_dark_corridors() -> void:
+	var walls_root: Node3D = Node3D.new()
+	walls_root.name = "AlleyWallsAndDarkCorridors"
+	add_child(walls_root)
+
+	var brick_mat: Material = _make_wet_brick_wall_mat()
+	var black_void_mat: StandardMaterial3D = StandardMaterial3D.new()
+	black_void_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	black_void_mat.albedo_color = Color(0.004, 0.005, 0.007, 1.0)
+	black_void_mat.roughness = 1.0
+	black_void_mat.metallic = 0.0
+	var dark_trim_mat: Material = _make_gritty_alley_mat(2, Color(0.06, 0.07, 0.08, 1.0), Color(0.04, 0.04, 0.05, 1.0), 1.2, 0.72, 0.70, 0.65, 0.45)
+
+	var wall_h: float = 10.0
+	var wall_t: float = 1.0
+
+	# MURO OESTE (x = -5.5) con 2 huecos para pasillos oscuros: Z = -2.8 (ancho 2.8m) y Z = -25.0 (ancho 2.8m)
+	_add_alley_wall_box(walls_root, "WestWall_Seg1", Vector3(-5.5, wall_h * 0.5, 9.8), Vector3(wall_t, wall_h, 22.4), brick_mat)
+	_add_alley_wall_box(walls_root, "WestWall_Seg2", Vector3(-5.5, wall_h * 0.5, -13.9), Vector3(wall_t, wall_h, 19.4), brick_mat)
+	_add_alley_wall_box(walls_root, "WestWall_Seg3", Vector3(-5.5, wall_h * 0.5, -33.95), Vector3(wall_t, wall_h, 15.1), brick_mat)
+	_add_alley_wall_box(walls_root, "WestWall_Head_WS", Vector3(-5.5, 6.8, -2.8), Vector3(wall_t, 6.4, 2.85), brick_mat)
+	_add_alley_wall_box(walls_root, "WestWall_Head_WN", Vector3(-5.5, 6.8, -25.0), Vector3(wall_t, 6.4, 2.85), brick_mat)
+
+	# MURO ESTE (x = +5.5) con 1 hueco para pasillo oscuro: Z = -14.0 (ancho 2.8m)
+	_add_alley_wall_box(walls_root, "EastWall_Seg1", Vector3(5.5, wall_h * 0.5, 4.2), Vector3(wall_t, wall_h, 33.6), brick_mat)
+	_add_alley_wall_box(walls_root, "EastWall_Seg2", Vector3(5.5, wall_h * 0.5, -28.45), Vector3(wall_t, wall_h, 26.1), brick_mat)
+	_add_alley_wall_box(walls_root, "EastWall_Head_EM", Vector3(5.5, 6.8, -14.0), Vector3(wall_t, 6.4, 2.85), brick_mat)
+
+	# MURO NORTE (z = -41.0) con 1 hueco central para pasillo oscuro norte / salida: X = 0.0 (ancho 3.6m)
+	_add_alley_wall_box(walls_root, "NorthWall_W", Vector3(-3.9, wall_h * 0.5, -41.0), Vector3(4.2, wall_h, wall_t), brick_mat)
+	_add_alley_wall_box(walls_root, "NorthWall_E", Vector3(3.9, wall_h * 0.5, -41.0), Vector3(4.2, wall_h, wall_t), brick_mat)
+	_add_alley_wall_box(walls_root, "NorthWall_Head", Vector3(0.0, 6.9, -41.0), Vector3(3.7, 6.2, wall_t), brick_mat)
+
+	# 4 PASILLOS TOTALMENTE OSCUROS DE APARICIÓN DE NPCs (con pared invisible PlayerBlocker en Layer 7):
+	_build_dark_spawn_corridor(walls_root, "DarkCorridor_WestSouth", Vector3(-5.0, 0.0, -2.8), Vector3(-1.0, 0.0, 0.0), 2.8, 3.6, 6.4, black_void_mat, dark_trim_mat)
+	_build_dark_spawn_corridor(walls_root, "DarkCorridor_EastMid", Vector3(5.0, 0.0, -14.0), Vector3(1.0, 0.0, 0.0), 2.8, 3.6, 6.4, black_void_mat, dark_trim_mat)
+	_build_dark_spawn_corridor(walls_root, "DarkCorridor_WestNorth", Vector3(-5.0, 0.0, -25.0), Vector3(-1.0, 0.0, 0.0), 2.8, 3.6, 6.4, black_void_mat, dark_trim_mat)
+	_build_dark_spawn_corridor(walls_root, "DarkCorridor_NorthExit", Vector3(0.0, 0.0, -40.5), Vector3(0.0, 0.0, -1.0), 3.6, 3.8, 6.8, black_void_mat, dark_trim_mat)
+
+	# SELLADO ANTI-BUGGING PERIMETRAL Y TECHO INVISIBLE (el jugador jamás podrá saltar fuera ni atravesar paredes)
+	_add_invisible_boundary(walls_root, "AlleyBoundary_WestTop", Vector3(-5.25, 13.5, -10.0), Vector3(0.6, 8.0, 66.0))
+	_add_invisible_boundary(walls_root, "AlleyBoundary_EastTop", Vector3(5.25, 13.5, -10.0), Vector3(0.6, 8.0, 66.0))
+	_add_invisible_boundary(walls_root, "AlleyBoundary_SouthTop", Vector3(0.0, 10.0, 21.3), Vector3(13.0, 16.0, 0.8))
+	_add_invisible_boundary(walls_root, "AlleyBoundary_NorthTop", Vector3(0.0, 13.5, -40.8), Vector3(13.0, 8.0, 0.8))
+	_add_invisible_boundary(walls_root, "AlleyBoundary_SkyCap", Vector3(0.0, 14.5, -10.0), Vector3(14.0, 0.6, 68.0))
+
+
+## Construye un túnel/pasillo completamente oscuro integrado al muro + pared invisible exclusiva para el jugador (Layer 7).
+func _build_dark_spawn_corridor(
+	parent_node: Node3D,
+	corridor_name: String,
+	mouth_pos: Vector3,
+	into_dir: Vector3,
+	opening_w: float,
+	opening_h: float,
+	depth: float,
+	black_mat: Material,
+	frame_mat: Material
+) -> void:
+	var root: Node3D = Node3D.new()
+	root.name = corridor_name
+	root.position = mouth_pos
+	var yaw: float = atan2(into_dir.x, into_dir.z)
+	root.rotation = Vector3(0.0, yaw, 0.0)
+	parent_node.add_child(root)
+
+	# En coordenadas locales del corredor: +Z es hacia adentro de la oscuridad, X es el ancho
+	var half_w: float = opening_w * 0.5
+	var t: float = 0.28
+
+	# Suelo firme dentro del pasillo para que los NPCs caminen/corran sin caer al vacío
+	_add_dark_corridor_slab(root, "Floor", Vector3(0.0, -0.25, depth * 0.5), Vector3(opening_w + 1.2, 0.50, depth + 1.0), black_mat, 1)
+	# Techo y paredes totalmente negras (UNSHADED -> oscuridad absoluta)
+	_add_dark_corridor_slab(root, "Ceiling", Vector3(0.0, opening_h + 0.16, depth * 0.5), Vector3(opening_w + 1.0, 0.32, depth + 0.8), black_mat, 1)
+	_add_dark_corridor_slab(root, "LeftWall", Vector3(-half_w - t * 0.5, opening_h * 0.5, depth * 0.5), Vector3(t, opening_h + 0.2, depth + 0.6), black_mat, 1)
+	_add_dark_corridor_slab(root, "RightWall", Vector3(half_w + t * 0.5, opening_h * 0.5, depth * 0.5), Vector3(t, opening_h + 0.2, depth + 0.6), black_mat, 1)
+	_add_dark_corridor_slab(root, "BackVoidWall", Vector3(0.0, opening_h * 0.5, depth), Vector3(opening_w + 0.8, opening_h + 0.4, 0.35), black_mat, 1)
+
+	# Marco industrial oscuro en la boca del callejón + telón negro profundo al fondo (a 3.0m) para efecto pozo de sombra
+	_add_box(root, Vector3(-half_w - 0.08, opening_h * 0.5, 0.08), Vector3(0.18, opening_h + 0.12, 0.28), frame_mat)
+	_add_box(root, Vector3(half_w + 0.08, opening_h * 0.5, 0.08), Vector3(0.18, opening_h + 0.12, 0.28), frame_mat)
+	_add_box(root, Vector3(0.0, opening_h + 0.08, 0.08), Vector3(opening_w + 0.36, 0.22, 0.32), frame_mat)
+
+	# PARED INVISIBLE SOLO PARA EL JUGADOR (Layer 7 = bit 64):
+	# - Bloquea 100% al jugador (no puede entrar ni hacer parkour adentro).
+	# - Permite que los NPCs atraviesen libremente desde la oscuridad hacia el callejón.
+	var blocker: StaticBody3D = StaticBody3D.new()
+	blocker.name = corridor_name + "_PlayerBlocker"
+	blocker.position = Vector3(0.0, opening_h * 0.5 + 1.0, 0.18)
+	blocker.collision_layer = 64
+	blocker.collision_mask = 0
+	blocker.add_to_group(&"env_player_blocker")
+	blocker.add_to_group(&"env_no_climb")
+	root.add_child(blocker)
+	var bcol: CollisionShape3D = CollisionShape3D.new()
+	var bsh: BoxShape3D = BoxShape3D.new()
+	bsh.size = Vector3(opening_w + 0.45, opening_h + 2.4, 0.32)
+	bcol.shape = bsh
+	blocker.add_child(bcol)
+
+
+func _add_dark_corridor_slab(parent_node: Node3D, slab_name: String, pos: Vector3, sz: Vector3, mat: Material, layer_bits: int) -> void:
+	var sb: StaticBody3D = StaticBody3D.new()
+	sb.name = slab_name
+	sb.position = pos
+	sb.collision_layer = layer_bits
+	sb.collision_mask = 0
+	sb.add_to_group(&"env_no_climb")
+	parent_node.add_child(sb)
+	var cs: CollisionShape3D = CollisionShape3D.new()
+	var sh: BoxShape3D = BoxShape3D.new()
+	sh.size = sz
+	cs.shape = sh
+	sb.add_child(cs)
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = sz
+	bm.material = mat
+	mi.mesh = bm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sb.add_child(mi)
+
+
+## Rutas de sigilo y coberturas rediseñadas para Stage 1 (pasarela elevada de andamio + furgoneta central + cajas de cobertura).
+func _build_stealth_routes_and_cover() -> void:
+	var stealth_root: Node3D = Node3D.new()
+	stealth_root.name = "StealthRoutesAndCover"
+	add_child(stealth_root)
+
+	var metal_mat: Material = _make_gritty_alley_mat(2, Color(0.24, 0.27, 0.30, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.72, 0.62, 0.65, 0.42, 0.76)
+	var wood_mat: Material = _make_gritty_alley_mat(1, Color(0.68, 0.56, 0.44, 1.0), Color(0.18, 0.12, 0.08, 1.0), 0.72, 0.58, 0.52, 0.68, 0.04)
+	var van_mat: StandardMaterial3D = _make_wet_mat(Color(0.055, 0.065, 0.08, 1.0), 0.22, 0.55)
+	var concrete_mat: Material = _make_gritty_alley_mat(0, Color(0.46, 0.48, 0.50, 1.0), Color(0.18, 0.16, 0.14, 1.0), 0.75, 0.60, 0.66, 0.62, 0.06)
+
+	# 1. RUTA DE SIGILO ELEVADA (Andamio metálico lateral Este, z = +10.2 .. -5.2, y = 2.05m):
+	#    Caja de acceso a y=0.90m (z=+11.4) -> plataforma caminable (env_parkour_platform) con parapeto bajo para agacharse!
+	_add_climbable_platform_box(stealth_root, "StealthAccessCrate_E", Vector3(3.85, 0.45, 11.4), Vector3(1.5, 0.90, 1.4), wood_mat, true)
+	_add_climbable_platform_box(stealth_root, "StealthCatwalk_Deck", Vector3(3.95, 1.96, 2.5), Vector3(1.85, 0.18, 15.6), metal_mat, true)
+	# Soportes verticales del andamio y murete bajo de cobertura visual (0.68m de alto para esconderse en sigilo)
+	for sz: float in [9.8, 4.8, -0.2, -5.0]:
+		_add_cylinder(stealth_root, Vector3(3.12, 0.98, sz), 0.055, 0.055, 1.96, metal_mat)
+		_add_cylinder(stealth_root, Vector3(4.78, 0.98, sz), 0.055, 0.055, 1.96, metal_mat)
+	# Parapeto bajo opaco a lo largo del andamio para permitir sigilo agachado sin caer accidentalmente
+	_add_box(stealth_root, Vector3(3.06, 2.40, 2.5), Vector3(0.08, 0.72, 13.4), metal_mat)
+	var catwalk_cover: StaticBody3D = StaticBody3D.new()
+	catwalk_cover.name = "StealthCatwalk_CoverRail"
+	catwalk_cover.position = Vector3(3.06, 2.38, 2.5)
+	catwalk_cover.collision_layer = 1
+	catwalk_cover.collision_mask = 0
+	catwalk_cover.add_to_group(&"env_no_climb")
+	stealth_root.add_child(catwalk_cover)
+	var cw_col: CollisionShape3D = CollisionShape3D.new()
+	var cw_sh: BoxShape3D = BoxShape3D.new()
+	cw_sh.size = Vector3(0.14, 0.70, 13.4)
+	cw_col.shape = cw_sh
+	catwalk_cover.add_child(cw_col)
+	# Caja de descenso seguro al extremo norte del andamio (z = -6.0)
+	_add_climbable_platform_box(stealth_root, "StealthExitCrate_E", Vector3(3.85, 0.48, -6.0), Vector3(1.5, 0.96, 1.4), wood_mat, true)
+
+	# 2. PATIO DE CARGA (Z = -5 .. -20): Furgoneta oscura estacionada dividiendo el callejón en 2 carriles (sigilo por oeste o este)
+	var van_body: StaticBody3D = StaticBody3D.new()
+	van_body.name = "MidAlley_ParkedVan"
+	van_body.position = Vector3(0.55, 0.96, -11.4)
+	van_body.collision_layer = 1
+	van_body.collision_mask = 0
+	van_body.add_to_group(&"env_wall")
+	van_body.add_to_group(&"env_no_climb")
+	van_body.set_meta(&"env_damage_bonus", 12.0)
+	van_body.set_meta(&"env_structure_bonus", 32.0)
+	stealth_root.add_child(van_body)
+	var vcol: CollisionShape3D = CollisionShape3D.new()
+	var vsh: BoxShape3D = BoxShape3D.new()
+	vsh.size = Vector3(2.05, 1.92, 4.65)
+	vcol.shape = vsh
+	van_body.add_child(vcol)
+	_add_box(van_body, Vector3(0.0, 0.02, 0.0), Vector3(2.02, 1.48, 4.55), van_mat)
+	_add_box(van_body, Vector3(0.0, 0.44, -2.28), Vector3(1.70, 0.56, 0.06), metal_mat)
+	for wx: float in [-0.94, 0.94]:
+		for wz: float in [-1.45, 1.45]:
+			_add_box(van_body, Vector3(wx, -0.62, wz), Vector3(0.24, 0.66, 0.66), metal_mat)
+
+	# Coberturas tácticas bajas (`env_low_obstacle`) para infiltración silenciosa y parkour en los 3 tramos
+	_add_low_cover_box(stealth_root, "StealthCover_SouthW", Vector3(-2.6, 0.45, 11.2), Vector3(1.9, 0.90, 1.05), wood_mat)
+	_add_low_cover_box(stealth_root, "StealthCover_MidW1", Vector3(-3.0, 0.46, -9.2), Vector3(1.7, 0.92, 1.25), wood_mat)
+	_add_low_cover_box(stealth_root, "StealthCover_MidW2", Vector3(-2.6, 0.46, -16.8), Vector3(1.9, 0.92, 1.10), wood_mat)
+	_add_low_cover_box(stealth_root, "StealthCover_NorthE", Vector3(2.6, 0.48, -24.0), Vector3(2.0, 0.96, 1.15), concrete_mat)
+	_add_low_cover_box(stealth_root, "StealthCover_NorthW", Vector3(-2.5, 0.48, -31.8), Vector3(2.0, 0.96, 1.15), concrete_mat)
+	# Plataforma de carga escalable en Plaza Norte (Oeste, y = 1.15m) para flanqueo elevado
+	_add_climbable_platform_box(stealth_root, "NorthLoadingDock_Platform", Vector3(-3.8, 0.58, -35.8), Vector3(2.1, 1.16, 4.4), concrete_mat, true)
+
+
+func _add_alley_wall_box(parent_node: Node3D, node_name: String, pos: Vector3, sz: Vector3, mat: Material) -> void:
+	var sb: StaticBody3D = StaticBody3D.new()
+	sb.name = node_name
+	sb.position = pos
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	sb.add_to_group(&"env_wall")
+	sb.add_to_group(&"env_no_climb")
+	sb.set_meta(&"env_damage_bonus", 12.0)
+	sb.set_meta(&"env_structure_bonus", 30.0)
+	parent_node.add_child(sb)
+	var cs: CollisionShape3D = CollisionShape3D.new()
+	var sh: BoxShape3D = BoxShape3D.new()
+	sh.size = sz
+	cs.shape = sh
+	sb.add_child(cs)
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = sz
+	bm.material = mat
+	mi.mesh = bm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sb.add_child(mi)
+
+
+func _add_invisible_boundary(parent_node: Node3D, node_name: String, pos: Vector3, sz: Vector3) -> void:
+	var sb: StaticBody3D = StaticBody3D.new()
+	sb.name = node_name
+	sb.position = pos
+	sb.collision_layer = 65 # World (1) + PlayerBlocker (64)
+	sb.collision_mask = 0
+	sb.add_to_group(&"env_boundary")
+	sb.add_to_group(&"env_no_climb")
+	parent_node.add_child(sb)
+	var cs: CollisionShape3D = CollisionShape3D.new()
+	var sh: BoxShape3D = BoxShape3D.new()
+	sh.size = sz
+	cs.shape = sh
+	sb.add_child(cs)
+
+
+func _add_climbable_platform_box(parent_node: Node3D, node_name: String, pos: Vector3, sz: Vector3, mat: Material, climbable: bool) -> void:
+	var sb: StaticBody3D = StaticBody3D.new()
+	sb.name = node_name
+	sb.position = pos
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	if climbable:
+		sb.add_to_group(&"env_parkour_platform")
+		sb.set_meta(&"env_climbable", true)
+	parent_node.add_child(sb)
+	var cs: CollisionShape3D = CollisionShape3D.new()
+	var sh: BoxShape3D = BoxShape3D.new()
+	sh.size = sz
+	cs.shape = sh
+	sb.add_child(cs)
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = sz
+	bm.material = mat
+	mi.mesh = bm
+	sb.add_child(mi)
+
+
+func _add_low_cover_box(parent_node: Node3D, node_name: String, pos: Vector3, sz: Vector3, mat: Material) -> void:
+	var sb: StaticBody3D = StaticBody3D.new()
+	sb.name = node_name
+	sb.position = pos
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	sb.add_to_group(&"env_low_obstacle")
+	sb.set_meta(&"env_vault_height", sz.y)
+	sb.set_meta(&"env_structure_bonus", 24.0)
+	parent_node.add_child(sb)
+	var cs: CollisionShape3D = CollisionShape3D.new()
+	var sh: BoxShape3D = BoxShape3D.new()
+	sh.size = sz
+	cs.shape = sh
+	sb.add_child(cs)
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = sz
+	bm.material = mat
+	mi.mesh = bm
+	sb.add_child(mi)
+
+
+func _make_wet_brick_wall_mat() -> Material:
+	var sh: Shader = load("res://shaders/wet_brick_wall.gdshader") as Shader
+	if sh == null:
+		return _make_pbr_prop_mat("brick", Color(0.52, 0.47, 0.44, 1.0), 0.72, 0.04, Vector3(4.0, 2.0, 1.0))
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = sh
+	var alb: Texture2D = load("res://assets/textures/pbr/brick_albedo.jpg") as Texture2D
+	var nrm: Texture2D = load("res://assets/textures/pbr/brick_normal.png") as Texture2D
+	var orm: Texture2D = load("res://assets/textures/pbr/brick_orm.png") as Texture2D
+	if alb != null:
+		sm.set_shader_parameter(&"albedo_tex", alb)
+	if nrm != null:
+		sm.set_shader_parameter(&"normal_tex", nrm)
+	if orm != null:
+		sm.set_shader_parameter(&"orm_tex", orm)
+	sm.set_shader_parameter(&"use_textures", true)
+	sm.set_shader_parameter(&"texture_scale", 0.72)
+	sm.set_shader_parameter(&"normal_strength", 1.5)
+	sm.set_shader_parameter(&"wall_tint", Color(0.52, 0.47, 0.44, 1.0))
+	sm.set_shader_parameter(&"wetness", 0.80)
+	sm.set_shader_parameter(&"parallax_depth", 0.028 if not _is_low_perf else 0.012)
+	return sm
 
 
 func _add_prop_collider(parent_node: Node3D, pos: Vector3, sz: Vector3) -> void:

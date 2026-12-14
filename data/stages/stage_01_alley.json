@@ -2,6 +2,8 @@
   "stage_id": "stage_01_alley",
   "stage_name": "Stage 1: El Callejón",
   "next_stage_scene": "res://scenes/stages/daredevil_hallway_stage_02.tscn",
+  "stealth_exit_trigger_id": "alley_stealth_exit",
+  "start_alert_banner": "STAGE 1: EL CALLEJÓN — [C] Sigilo | Infiltrate por cobertura/andamio o pelea contra la banda",
   "camera": {
     "exploration_spring_length": 2.35,
     "combat_spring_length": 2.65,
@@ -26,49 +28,89 @@
   ],
   "escalation_waves": [
     {
-      "wave_name": "Emboscada del Callejón",
-      "trigger_when_alive_lte": 1,
-      "delay": 0.65,
+      "wave_name": "Patrulla — Patio de Carga",
+      "trigger_zone_id": "alley_mid_trigger",
+      "stealth_patrol": true,
+      "trigger_when_alive_lte": 6,
+      "delay": 0.12,
       "spawns": [
         {
-          "spawner_id": "alley_north_exit",
+          "spawner_id": "alley_mid_patrol_west",
           "archetype": "BRAWLER",
-          "stats_path": "res://resources/stats_enemy_brawler.tres"
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "patrol_offsets": [[0.0, 0.0, 0.0], [0.0, 0.0, -7.2], [2.2, 0.0, -7.2], [2.2, 0.0, -0.8]]
         },
         {
-          "spawner_id": "alley_side_door",
+          "spawner_id": "alley_mid_lookout_east",
           "archetype": "RUSHER",
-          "stats_path": "res://resources/stats_enemy_rusher.tres"
-        },
-        {
-          "spawner_id": "alley_south_rear",
-          "archetype": "BRAWLER",
-          "stats_path": "res://resources/stats_enemy_brawler.tres"
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "patrol_offsets": [[0.0, 0.0, 0.0], [-1.8, 0.0, -4.6], [0.0, 0.0, -4.6]]
         }
       ]
     },
     {
-      "wave_name": "El Líder y la Banda Completa",
-      "trigger_when_alive_lte": 4,
-      "delay": 4.2,
+      "wave_name": "Emboscada — Pasillos Oscuros del Sur",
+      "combat_only": true,
+      "trigger_when_alive_lte": 2,
+      "delay": 0.65,
       "spawns": [
         {
-          "spawner_id": "alley_north_exit",
+          "spawner_id": "alley_dark_west_south",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres"
+        },
+        {
+          "spawner_id": "alley_dark_east_mid",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        }
+      ]
+    },
+    {
+      "wave_name": "Patrulla — Plaza Norte",
+      "trigger_zone_id": "alley_north_trigger",
+      "stealth_patrol": true,
+      "trigger_when_alive_lte": 6,
+      "delay": 0.12,
+      "spawns": [
+        {
+          "spawner_id": "alley_north_guard_west",
+          "archetype": "BRAWLER",
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "partner_index": 1
+        },
+        {
+          "spawner_id": "alley_north_guard_east",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "partner_index": 0
+        },
+        {
+          "spawner_id": "alley_north_heavy_post",
+          "archetype": "HEAVY_LEADER",
+          "stats_path": "res://resources/stats_enemy_heavy.tres",
+          "patrol_offsets": [[0.0, 0.0, 0.0], [-3.2, 0.0, 0.0], [3.2, 0.0, 0.0]]
+        }
+      ]
+    },
+    {
+      "wave_name": "Refuerzos — Pasillos Oscuros del Fondo",
+      "combat_only": true,
+      "trigger_when_alive_lte": 3,
+      "delay": 1.6,
+      "spawns": [
+        {
+          "spawner_id": "alley_dark_west_north",
+          "archetype": "RUSHER",
+          "stats_path": "res://resources/stats_enemy_rusher.tres"
+        },
+        {
+          "spawner_id": "alley_dark_north_exit",
           "archetype": "HEAVY_LEADER",
           "stats_path": "res://resources/stats_enemy_heavy.tres"
         },
         {
-          "spawner_id": "alley_side_door",
-          "archetype": "RUSHER",
-          "stats_path": "res://resources/stats_enemy_rusher.tres"
-        },
-        {
-          "spawner_id": "alley_south_rear",
-          "archetype": "RUSHER",
-          "stats_path": "res://resources/stats_enemy_rusher.tres"
-        },
-        {
-          "spawner_id": "alley_north_exit",
+          "spawner_id": "alley_dark_north_exit",
           "archetype": "BRAWLER",
           "stats_path": "res://resources/stats_enemy_brawler.tres"
         }

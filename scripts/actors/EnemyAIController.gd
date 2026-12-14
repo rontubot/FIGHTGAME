@@ -43,6 +43,14 @@ var _attacks_performed_with_token: int = 0
 var _max_combo_per_token: int = 2
 var _talk_offset: float = 0.0
 var _last_suspicious_pos: Vector3 = Vector3.ZERO
+var _post_home_pos: Vector3 = Vector3.ZERO
+var _patrol_points: Array[Vector3] = []
+var _patrol_index: int = 0
+var _patrol_wait_timer: float = 0.0
+var _is_investigating_noise: bool = false
+var _investigate_timer: float = 0.0
+var _investigate_pause_timer: float = 0.0
+var _noise_grunt_cooldown: float = 0.0
 var _confront_timer: float = 0.0
 var _shove_done: bool = false
 var _warning_line: String = ""
@@ -139,9 +147,11 @@ func _ready() -> void:
 	_wall_slide_sign = 1.0 if randf() < 0.5 else -1.0
 	_stuck_last_pos = global_position
 	_boss_anchor_pos = global_position
+	_post_home_pos = global_position
 	CombatDirector.tactical_assignment_updated.connect(_on_tactical_assignment_updated)
 	CombatDirector.token_granted.connect(_on_token_granted)
 	CombatDirector.token_revoked.connect(_on_token_revoked)
+	CombatDirector.noise_emitted.connect(_on_world_noise_emitted)
 
 	if combat_component != null:
 		combat_component.state_changed.connect(_on_enemy_state_changed)
@@ -178,6 +188,8 @@ func _exit_tree() -> void:
 			CombatDirector.token_granted.disconnect(_on_token_granted)
 		if CombatDirector.token_revoked.is_connected(_on_token_revoked):
 			CombatDirector.token_revoked.disconnect(_on_token_revoked)
+		if CombatDirector.noise_emitted.is_connected(_on_world_noise_emitted):
+			CombatDirector.noise_emitted.disconnect(_on_world_noise_emitted)
 		CombatDirector.unregister_enemy(self)
 
 
@@ -197,6 +209,62 @@ func set_entry_route(points: Array[Vector3], max_duration: float = 6.5) -> void:
 	for pt: Vector3 in points:
 		_entry_route.append(pt)
 	_entry_route_timer = max_duration if not _entry_route.is_empty() else 0.0
+
+
+## Asigna una ruta de patrulla pre-combate (para niveles con zonas de sigilo táctico).
+func set_patrol_route(points: Array[Vector3]) -> void:
+	_patrol_points.clear()
+	for pt: Vector3 in points:
+		_patrol_points.append(pt)
+	_patrol_index = 0
+	_patrol_wait_timer = randf_range(0.6, 1.8)
+	if not _patrol_points.is_empty():
+		_post_home_pos = _patrol_points[0]
+
+
+func _on_world_noise_emitted(
+	world_pos: Vector3,
+	radius: float,
+	loudness: float,
+	source_node: Node3D,
+	noise_type: StringName
+) -> void:
+	if is_practice_dummy or is_boss_waiting or is_combat_active:
+		return
+	if combat_component == null or not combat_component.is_alive() or threat_perception == null:
+		return
+	if source_node == self:
+		return
+	if source_node != null and source_node.is_in_group(&"enemies") and noise_type != &"distraction":
+		return
+
+	var res: Dictionary = threat_perception.evaluate_noise_event(world_pos, radius, loudness, noise_type)
+	if not bool(res.get("heard", false)):
+		return
+
+	var gain: float = float(res.get("awareness_gain", 0.0))
+	var is_distraction: bool = bool(res.get("is_distraction", false))
+	_last_suspicious_pos = world_pos
+	if is_distraction:
+		awareness = clampf(maxf(awareness + gain * 0.55, 0.42), 0.0, 0.88)
+	else:
+		awareness = clampf(awareness + gain, 0.0, 1.0)
+
+	if awareness >= 1.0 and not is_distraction:
+		_is_investigating_noise = false
+		_begin_confrontation(true)
+		_notify_partner_confrontation()
+		return
+
+	if is_distraction or awareness >= 0.30:
+		_is_investigating_noise = true
+		_investigate_timer = 5.2 if is_distraction else 3.8
+		_investigate_pause_timer = 0.0
+		_set_alert_state(CombatEnums.NPCAlertState.SUSPICIOUS)
+		if _noise_grunt_cooldown <= 0.0:
+			_noise_grunt_cooldown = 2.6
+			SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.56, 0.0), -4.0, _voice_pitch_mult * 1.04, 380)
+	_refresh_debug_label()
 
 
 func configure_as_boss(wait_for_henchmen: bool) -> void:
@@ -583,9 +651,8 @@ func _physics_process(delta: float) -> void:
 	var dist_to_player: float = to_player.length()
 	var dir_to_player: Vector3 = to_player / dist_to_player if dist_to_player > 0.01 else Vector3.FORWARD
 
-	# Memoria táctica persistente: nunca pierde rastro del jugador al cruzar una puerta, esquina o escalera
-	# y comparte avistamientos con aliados cercanos para emboscadas coordinadas.
-	if absf(player.global_position.y - global_position.y) <= 2.4 and _has_clear_line_to_point(player.global_position):
+	# Memoria táctica persistente (soporta alturas de hasta 5.5m para plataformas/contenedores/balcones)
+	if absf(player.global_position.y - global_position.y) <= 5.5 and _has_clear_line_to_point(player.global_position):
 		_last_known_player_pos = player.global_position
 		_has_known_player_pos = true
 		_player_memory_timer = 14.0
@@ -680,6 +747,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _process_pre_combat_perception(delta: float) -> void:
+	if _noise_grunt_cooldown > 0.0:
+		_noise_grunt_cooldown = maxf(0.0, _noise_grunt_cooldown - delta)
 	var player: FighterBase = CombatDirector.player_target
 	if player == null or not is_instance_valid(player) or threat_perception == null:
 		set_combat_readiness(0.0, 0.0)
@@ -692,9 +761,6 @@ func _process_pre_combat_perception(delta: float) -> void:
 		_process_street_confrontation(delta, player)
 		return
 
-	velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-	velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
-
 	var detection: Dictionary = threat_perception.detect_target_presence(player)
 	var seen: bool = bool(detection.get("seen", false))
 	var heard: bool = bool(detection.get("heard", false))
@@ -703,42 +769,104 @@ func _process_pre_combat_perception(delta: float) -> void:
 	if seen or heard:
 		_last_suspicious_pos = player.global_position
 		awareness = clampf(awareness + rate * delta, 0.0, 1.0)
+		if heard and awareness >= 0.34:
+			_is_investigating_noise = true
+			_investigate_timer = maxf(_investigate_timer, 3.6)
 	else:
-		awareness = maxf(0.0, awareness - 0.42 * delta)
+		var decay: float = 0.16 if _is_investigating_noise else 0.38
+		awareness = maxf(0.0, awareness - decay * delta)
 
 	if awareness >= 1.0:
-		# En vez de empezar a golpes al instante, se acerca, amenaza y empuja primero
+		_is_investigating_noise = false
+		# Si el jugador fue detectado en una altura o corriendo muy fuerte, confrontar o activar combate según distancia vertical
+		if absf(player.global_position.y - global_position.y) > 1.45:
+			activate_combat(true)
+			player_detected_threat.emit(self, player)
+			return
 		_begin_confrontation(true)
 		_notify_partner_confrontation()
 		return
 
-	if awareness >= 0.14:
+	if awareness >= 0.14 or _is_investigating_noise:
 		_set_alert_state(CombatEnums.NPCAlertState.SUSPICIOUS)
-		set_combat_readiness(awareness * 0.35, 0.0)
+		set_combat_readiness(clampf(awareness * 0.42, 0.12, 0.48), 0.0)
 		if stickman_animator != null:
 			stickman_animator.set_conversation_mode(false, true, _talk_offset)
 			stickman_animator.set_confrontation_mode(0)
-		var look_susp: Vector3 = _last_suspicious_pos - global_position
-		look_susp.y = 0.0
-		if look_susp.length_squared() > 0.01:
-			rotate_visual_toward(look_susp, delta * 0.45)
+		if _is_investigating_noise:
+			_investigate_timer -= delta
+			var to_susp: Vector3 = _last_suspicious_pos - global_position
+			to_susp.y = 0.0
+			var dist_susp: float = to_susp.length()
+			if dist_susp > 1.35 and _investigate_timer > 0.0 and combat_component.can_move():
+				var nav_s: Vector3 = _compute_wall_aware_move_dir(_last_suspicious_pos, delta)
+				var inv_spd: float = (stats.move_speed if stats != null else 4.0) * 0.46
+				rotate_visual_toward(nav_s, delta * 0.75)
+				velocity.x = move_toward(velocity.x, nav_s.x * inv_spd, 12.0 * delta)
+				velocity.z = move_toward(velocity.z, nav_s.z * inv_spd, 12.0 * delta)
+				update_door_push_interaction(velocity, delta)
+			else:
+				velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+				velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+				_investigate_pause_timer += delta
+				# Mirar alrededor buscando el origen del ruido antes de volver al puesto
+				var scan_yaw: float = sin(_investigate_pause_timer * 2.2) * 0.65
+				if to_susp.length_squared() > 0.02:
+					rotate_visual_toward(to_susp.rotated(Vector3.UP, scan_yaw), delta * 0.45)
+				if _investigate_pause_timer >= 2.6 or _investigate_timer <= -1.2:
+					_is_investigating_noise = false
+					_investigate_pause_timer = 0.0
+		else:
+			velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+			velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+			var look_susp: Vector3 = _last_suspicious_pos - global_position
+			look_susp.y = 0.0
+			if look_susp.length_squared() > 0.01:
+				rotate_visual_toward(look_susp, delta * 0.52)
 	else:
 		_set_alert_state(CombatEnums.NPCAlertState.CONVERSING_IDLE)
 		set_combat_readiness(0.0, 0.0)
-		var has_alive_partner: bool = (
-			conversation_partner != null
-			and is_instance_valid(conversation_partner)
-			and conversation_partner.combat_component != null
-			and conversation_partner.combat_component.is_alive()
-		)
-		if stickman_animator != null:
-			stickman_animator.set_conversation_mode(has_alive_partner, false, _talk_offset)
-			stickman_animator.set_confrontation_mode(0)
-		if has_alive_partner:
-			var to_partner: Vector3 = conversation_partner.global_position - global_position
-			to_partner.y = 0.0
-			if to_partner.length_squared() > 0.01:
-				rotate_visual_toward(to_partner, delta * 0.35)
+		if _patrol_points.size() >= 2 and combat_component.can_move():
+			if stickman_animator != null:
+				stickman_animator.set_conversation_mode(false, false, _talk_offset)
+				stickman_animator.set_confrontation_mode(0)
+			if _patrol_wait_timer > 0.0:
+				_patrol_wait_timer -= delta
+				velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
+				velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
+			else:
+				var wp: Vector3 = _patrol_points[_patrol_index]
+				var to_wp: Vector3 = wp - global_position
+				to_wp.y = 0.0
+				if to_wp.length() <= 0.72:
+					_patrol_index = (_patrol_index + 1) % _patrol_points.size()
+					_patrol_wait_timer = randf_range(1.4, 2.8)
+					velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
+					velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
+				else:
+					var pat_dir: Vector3 = _compute_wall_aware_move_dir(wp, delta)
+					var pat_spd: float = (stats.move_speed if stats != null else 4.0) * 0.36
+					rotate_visual_toward(pat_dir, delta * 0.55)
+					velocity.x = move_toward(velocity.x, pat_dir.x * pat_spd, 10.0 * delta)
+					velocity.z = move_toward(velocity.z, pat_dir.z * pat_spd, 10.0 * delta)
+					update_door_push_interaction(velocity, delta)
+		else:
+			velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+			velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+			var has_alive_partner: bool = (
+				conversation_partner != null
+				and is_instance_valid(conversation_partner)
+				and conversation_partner.combat_component != null
+				and conversation_partner.combat_component.is_alive()
+			)
+			if stickman_animator != null:
+				stickman_animator.set_conversation_mode(has_alive_partner, false, _talk_offset)
+				stickman_animator.set_confrontation_mode(0)
+			if has_alive_partner:
+				var to_partner: Vector3 = conversation_partner.global_position - global_position
+				to_partner.y = 0.0
+				if to_partner.length_squared() > 0.01:
+					rotate_visual_toward(to_partner, delta * 0.35)
 
 	_refresh_debug_label()
 
@@ -1245,6 +1373,13 @@ func _process_attacker_role(delta: float, player: FighterBase, dir_to_player: Ve
 				nav_dir = _steer_around_walls((nav_dir + tangent * 0.34).normalized(), delta)
 		if not _is_yielding_for_ally:
 			_try_ai_vault_low_obstacle(nav_dir)
+			# Si el jugador está subido a una plataforma/caja/contenedor escalable, el NPC también puede trepar para alcanzarlo!
+			var dy_p: float = player.global_position.y - global_position.y
+			var dist_p_xz: float = Vector2(player.global_position.x - global_position.x, player.global_position.z - global_position.z).length()
+			if dy_p > 0.65 and dy_p <= 2.95 and dist_p_xz < 3.4 and _vault_cooldown <= 0.0 and env_component != null and not env_component.is_vaulting:
+				var ai_cl: Dictionary = env_component.try_platform_mantle(dir_to_player, true)
+				if bool(ai_cl.get("climbed", false)):
+					_vault_cooldown = 1.65
 		var look_dir: Vector3 = dir_to_player if (has_clear_los or _is_yielding_for_ally) else nav_dir
 		rotate_visual_toward(look_dir, delta)
 		_apply_ally_aware_velocity(nav_dir, speed, 18.0, delta)
@@ -1284,6 +1419,13 @@ func _process_flank_ambush_role(delta: float, player: FighterBase, dir_to_player
 		var nav_dir: Vector3 = _compute_wall_aware_move_dir(chase_p, delta)
 		if not _is_yielding_for_ally:
 			_try_ai_vault_low_obstacle(nav_dir)
+			# Si el jugador está subido a una plataforma/caja/contenedor escalable, el NPC también puede trepar para alcanzarlo!
+			var dy_p: float = player.global_position.y - global_position.y
+			var dist_p_xz: float = Vector2(player.global_position.x - global_position.x, player.global_position.z - global_position.z).length()
+			if dy_p > 0.65 and dy_p <= 2.95 and dist_p_xz < 3.4 and _vault_cooldown <= 0.0 and env_component != null and not env_component.is_vaulting:
+				var ai_cl: Dictionary = env_component.try_platform_mantle(dir_to_player, true)
+				if bool(ai_cl.get("climbed", false)):
+					_vault_cooldown = 1.65
 		rotate_visual_toward(dir_to_player if _is_yielding_for_ally else nav_dir, delta)
 		_apply_ally_aware_velocity(nav_dir, base_speed, 16.0, delta)
 		return
@@ -1379,6 +1521,13 @@ func _process_circle_strafe_role(delta: float, dir_to_player: Vector3) -> void:
 		var nav_dir: Vector3 = _compute_wall_aware_move_dir(chase_p, delta)
 		if not _is_yielding_for_ally:
 			_try_ai_vault_low_obstacle(nav_dir)
+			# Si el jugador está subido a una plataforma/caja/contenedor escalable, el NPC también puede trepar para alcanzarlo!
+			var dy_p: float = player.global_position.y - global_position.y
+			var dist_p_xz: float = Vector2(player.global_position.x - global_position.x, player.global_position.z - global_position.z).length()
+			if dy_p > 0.65 and dy_p <= 2.95 and dist_p_xz < 3.4 and _vault_cooldown <= 0.0 and env_component != null and not env_component.is_vaulting:
+				var ai_cl: Dictionary = env_component.try_platform_mantle(dir_to_player, true)
+				if bool(ai_cl.get("climbed", false)):
+					_vault_cooldown = 1.65
 		rotate_visual_toward(dir_to_player if _is_yielding_for_ally else nav_dir, delta)
 		_apply_ally_aware_velocity(nav_dir, base_speed * 1.25, 15.0, delta)
 		return

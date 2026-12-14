@@ -1231,11 +1231,12 @@ func _process(delta: float) -> void:
 		_turn_step_weight = move_toward(_turn_step_weight, 0.0, 6.5 * dt)
 		# Sincronización de zancada con la distancia real recorrida (pasos amplios y poderosos, cero micro-pasos!)
 		var w_stride: float = _get_wounded_loco_weight()
-		var stride_len: float = lerpf(2.55, 1.55, w_stride) if _is_sprinting else (0.94 if _is_stealth_mode else lerpf(lerpf(1.56, 1.04, w_stride), 1.24, _combat_readiness))
+		var stealth_stride: float = lerpf(1.38, 1.72, clampf((planar_speed - 2.2) / 1.4, 0.0, 1.0))
+		var stride_len: float = lerpf(2.55, 1.55, w_stride) if _is_sprinting else (stealth_stride if _is_stealth_mode else lerpf(lerpf(1.56, 1.04, w_stride), 1.24, _combat_readiness))
 		_step_phase = fposmod(_step_phase + (planar_speed * dt / stride_len) * TAU, TAU)
 		var cur_u_l: float = fposmod(_step_phase / TAU, 1.0)
 		var cur_u_r: float = fposmod(cur_u_l + 0.5, 1.0)
-		var step_imp: float = 1.25 if _is_sprinting else (0.28 if _is_stealth_mode else clampf(move_ratio * 0.92, 0.34, 0.96))
+		var step_imp: float = 1.25 if _is_sprinting else (clampf(0.18 + planar_speed * 0.07, 0.18, 0.44) if _is_stealth_mode else clampf(move_ratio * 0.92, 0.34, 0.96))
 		if cur_u_l < _prev_step_u_l and move_ratio > 0.14:
 			footstep_planted.emit(true, step_imp)
 			_apply_footstep_ground_impulse(true, step_imp)
@@ -2893,34 +2894,40 @@ func _apply_true_directional_legs(
 	p["ankle_r"] = Vector3(ankle_r_x, 0.0, -(pel_rot.z + hip_r_z) * 0.55)
 
 
-## Postura de Sigilo agachado profundo y atlético (rodillas bien flexionadas y pasos silenciosos con peso real).
+## Postura de Sigilo agachado ágil, fluido y rápido (rodillas flexionadas, torso perfilado y zancadas fluidas con balanceo natural).
 func _pose_stealth_crouch(move_ratio: float) -> Dictionary:
-	var breath: float = sin(_time * 2.8) * 0.009
-	var lat_norm: float = clampf(_smoothed_local_vel.x / _max_move_speed, -1.0, 1.0)
+	var breath: float = sin(_time * 2.8) * 0.008
+	var planar_spd: float = Vector2(_smoothed_local_vel.x, _smoothed_local_vel.z).length()
+	var stalk_presence: float = clampf(planar_spd / 2.4, 0.0, 1.25)
+	var lat_norm: float = clampf(_smoothed_local_vel.x / maxf(1.6, _max_move_speed * 0.72), -1.0, 1.0)
+	var fwd_norm: float = clampf(-_smoothed_local_vel.z / maxf(1.6, _max_move_speed * 0.72), -1.0, 1.0)
+	var step_c: float = cos(_step_phase) * minf(1.0, stalk_presence)
+	var fast_lean: float = clampf((planar_spd - 2.3) / 1.3, 0.0, 1.0)
 	var p: Dictionary = {
-		"pelvis_pos": Vector3(lat_norm * 0.045, 0.675 + breath - absf(sin(_step_phase)) * 0.018 * move_ratio, -0.04),
-		"pelvis": Vector3(-5.0, -10.0, -lat_norm * 4.0),
-		"waist": Vector3(-18.0, -4.0, -lat_norm * 4.5),
-		"chest": Vector3(-16.0, -4.0, 0.0),
-		"neck": Vector3(14.0, 6.0, 0.0),
-		"head": Vector3(16.0, 6.0, 0.0),
-		# Brazos recogidos en tensión silenciosa listos para agarrar o equilibrar
-		"clavicle_l": Vector3(0.0, 8.0, -4.0),
-		"shoulder_l": Vector3(36.0, 14.0, 10.0),
-		"elbow_l": Vector3(76.0, 0.0, 0.0),
+		"pelvis_pos": Vector3(lat_norm * 0.05, 0.715 + breath - absf(sin(_step_phase)) * 0.022 * minf(1.0, stalk_presence) - fast_lean * 0.025, -0.05 - fwd_norm * 0.03),
+		"pelvis": Vector3(-7.0 - fast_lean * 5.0, -6.0 - step_c * 7.5, -lat_norm * 5.0 + sin(_step_phase) * 2.2 * minf(1.0, stalk_presence)),
+		"waist": Vector3(-16.0 - fast_lean * 7.0, -3.0 + step_c * 6.5, -lat_norm * 4.5),
+		"chest": Vector3(-14.0 - fast_lean * 5.0, -3.0 + step_c * 8.5, 0.0),
+		"neck": Vector3(13.0 + fast_lean * 4.0, 4.0 - step_c * 4.5, 0.0),
+		"head": Vector3(14.0 + fast_lean * 4.0, 4.0 - step_c * 4.0, 0.0),
+		# Brazos atléticos equilibrando el sigilo rápido (acompañan la zancada sin perder perfil bajo)
+		"clavicle_l": Vector3(0.0, 6.0, -3.0),
+		"shoulder_l": Vector3(32.0 - step_c * 18.0, 12.0, 8.0),
+		"elbow_l": Vector3(72.0 - clampf(-step_c, 0.0, 1.0) * 14.0, 0.0, 0.0),
 		"wrist_l": Vector3(0.0, 0.0, 0.0),
-		"clavicle_r": Vector3(0.0, -8.0, 4.0),
-		"shoulder_r": Vector3(34.0, -14.0, -10.0),
-		"elbow_r": Vector3(82.0, 0.0, 0.0),
+		"clavicle_r": Vector3(0.0, -6.0, 3.0),
+		"shoulder_r": Vector3(32.0 + step_c * 18.0, -12.0, -8.0),
+		"elbow_r": Vector3(76.0 - clampf(step_c, 0.0, 1.0) * 14.0, 0.0, 0.0),
 		"wrist_r": Vector3(0.0, 0.0, 0.0),
-		"hip_l": Vector3(52.0, 4.0, -5.0),
-		"knee_l": Vector3(-76.0, 0.0, 0.0),
-		"ankle_l": Vector3(24.0, 0.0, 0.0),
-		"hip_r": Vector3(36.0, -4.0, 5.0),
-		"knee_r": Vector3(-68.0, 0.0, 0.0),
-		"ankle_r": Vector3(28.0, 0.0, 0.0),
+		"hip_l": Vector3(48.0, 4.0, -4.5),
+		"knee_l": Vector3(-70.0, 0.0, 0.0),
+		"ankle_l": Vector3(22.0, 0.0, 0.0),
+		"hip_r": Vector3(36.0, -4.0, 4.5),
+		"knee_r": Vector3(-64.0, 0.0, 0.0),
+		"ankle_r": Vector3(26.0, 0.0, 0.0),
 	}
-	_apply_true_directional_legs(p, move_ratio, 50.0, 34.0, -74.0, -66.0, 22.0, 34.0, 9.0)
+	var stride_amp: float = clampf(move_ratio * 1.15, 0.0, 1.25)
+	_apply_true_directional_legs(p, stride_amp, 48.0, 34.0, -70.0, -62.0, 26.0 + fast_lean * 8.0, 38.0 + fast_lean * 10.0, 11.0)
 	return p
 
 

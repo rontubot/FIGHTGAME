@@ -59,16 +59,16 @@ volumetric_fog_emission = Color(0.008, 0.014, 0.022, 1)
 volumetric_fog_length = 46.0
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_dock_ignition"]
-size = Vector3(11.0, 3.4, 2.8)
+size = Vector3(14.5, 11.0, 3.2)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_pier_mid"]
-size = Vector3(11.0, 3.6, 3.0)
+size = Vector3(14.0, 11.0, 3.4)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_ship_deck"]
-size = Vector3(10.0, 3.8, 3.0)
+size = Vector3(14.0, 11.0, 3.4)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_ship_bridge"]
-size = Vector3(8.0, 4.0, 3.0)
+size = Vector3(13.0, 10.0, 3.4)
 
 [node name="DocksStage03" type="Node3D"]
 
@@ -97,6 +97,14 @@ enemies_container_path = NodePath("../../Actors/Enemies")
 [node name="Toolbox_Dock_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.2, 0.25, 6.4)
 display_name = "Caja de Herramientas"
+
+[node name="Bottle_Dock_Stealth" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.8, 0.25, 11.2)
+display_name = "Botella de Distracción"
+
+[node name="Bottle_Pier_Stealth" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.8, 0.25, -17.6)
+display_name = "Botella de Distracción"
 
 [node name="Crate_Dock_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.6, 0.25, -2.5)
@@ -151,7 +159,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2, 5.45, -89.5)
 [node name="Actors" type="Node3D" parent="."]
 
 [node name="Player" parent="Actors" instance=ExtResource("1_player_scene")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 15.2)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 16.0)
 
 [node name="Enemies" type="Node3D" parent="Actors"]
 
@@ -166,7 +174,7 @@ spawners_container_path = NodePath("../Spawners")
 ignition_trigger_path = NodePath("../DockDealTrigger")
 
 [node name="DockDealTrigger" type="Area3D" parent="StageSystems"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 8.8)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.5, 9.2)
 collision_layer = 32
 collision_mask = 2
 script = ExtResource("5_trigger_zone")
@@ -176,7 +184,7 @@ trigger_id = &"dock_deal_trigger"
 shape = SubResource("BoxShape3D_dock_ignition")
 
 [node name="PierMidTrigger" type="Area3D" parent="StageSystems"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, -16.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.5, -16.5)
 collision_layer = 32
 collision_mask = 2
 script = ExtResource("5_trigger_zone")
@@ -186,7 +194,7 @@ trigger_id = &"pier_mid_trigger"
 shape = SubResource("BoxShape3D_pier_mid")
 
 [node name="ShipDeckTrigger" type="Area3D" parent="StageSystems"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.1, -49.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7.8, -49.5)
 collision_layer = 32
 collision_mask = 2
 script = ExtResource("5_trigger_zone")
@@ -196,7 +204,7 @@ trigger_id = &"ship_deck_trigger"
 shape = SubResource("BoxShape3D_ship_deck")
 
 [node name="ShipBridgeBossTrigger" type="Area3D" parent="StageSystems"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7.2, -88.0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 10.4, -88.0)
 collision_layer = 32
 collision_mask = 2
 script = ExtResource("5_trigger_zone")

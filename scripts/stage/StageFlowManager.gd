@@ -75,10 +75,13 @@ func _enter_phase_exploration() -> void:
 			enemy.player_detected_threat.connect(_on_npc_detected_player)
 			enemy.confrontation_started.connect(_on_npc_confrontation_started)
 
-	# Emparejarlos solo si arrancan conversando tranquilos (no cazando al jugador)
+	# Emparejarlos solo si arrancan conversando tranquilos (no cazando al jugador ni patrullando)
 	if not stage_config.ignition_already_alert and _ignition_enemies.size() >= 2:
-		_ignition_enemies[0].set_conversation_partner(_ignition_enemies[1])
-		_ignition_enemies[1].set_conversation_partner(_ignition_enemies[0])
+		var has_patrol_0: bool = stage_config.ignition_spawns[0].has("patrol_offsets")
+		var has_patrol_1: bool = stage_config.ignition_spawns[1].has("patrol_offsets")
+		if not has_patrol_0 and not has_patrol_1:
+			_ignition_enemies[0].set_conversation_partner(_ignition_enemies[1])
+			_ignition_enemies[1].set_conversation_partner(_ignition_enemies[0])
 
 	var banner: String = stage_config.start_alert_banner
 	if banner.is_empty():
@@ -146,7 +149,7 @@ func _enter_phase_escalation() -> void:
 	_evaluate_escalation_waves()
 
 
-func _enter_phase_stage_clear() -> void:
+func _enter_phase_stage_clear(via_stealth: bool = false) -> void:
 	if current_phase == CombatEnums.StagePhase.STAGE_CLEAR:
 		return
 
@@ -164,11 +167,12 @@ func _enter_phase_stage_clear() -> void:
 		_player.set_exploration_mode(true)
 		_player.transition_camera_spring(stage_config.exploration_spring_length + 0.5, 1.1, -14.0)
 
-	phase_changed.emit(
-		old_phase,
-		current_phase,
-		"FASE 4: ZONA DESPEJADA — %s Completado" % stage_config.stage_name
+	var clear_msg: String = (
+		"FASE 4: INFILTRACIÓN SILENCIOSA — %s Completado en Sigilo" % stage_config.stage_name
+		if via_stealth
+		else "FASE 4: ZONA DESPEJADA — %s Completado" % stage_config.stage_name
 	)
+	phase_changed.emit(old_phase, current_phase, clear_msg)
 	stage_completed.emit(stage_config.stage_id, stage_config.next_stage_scene)
 
 
@@ -179,9 +183,13 @@ func _evaluate_escalation_waves() -> void:
 	var total_waves: int = stage_config.escalation_waves.size()
 	if _spawned_wave_indices.size() >= total_waves:
 		if alive_total == 0:
-			_enter_phase_stage_clear()
+			_enter_phase_stage_clear(false)
 		return
 
+	var is_open_combat: bool = (
+		current_phase == CombatEnums.StagePhase.GANG_ESCALATION
+		or CombatDirector.get_active_enemy_count() > 0
+	)
 	var chosen_idx: int = -1
 	var blocked_triggers: Dictionary = {}
 	for i: int in range(total_waves):
@@ -189,6 +197,12 @@ func _evaluate_escalation_waves() -> void:
 			continue
 		var wave: Dictionary = stage_config.escalation_waves[i]
 		var req_trigger: String = str(wave.get("trigger_zone_id", ""))
+		var is_combat_only: bool = bool(wave.get("combat_only", false))
+		var is_stealth_patrol: bool = bool(wave.get("stealth_patrol", false))
+		if is_combat_only and not is_open_combat:
+			continue
+		if not is_open_combat and not is_stealth_patrol:
+			continue
 		# Mantener orden secuencial dentro del mismo piso/trigger (incluyendo "" para Stage 1 y Piso 1)
 		if blocked_triggers.has(req_trigger):
 			continue
@@ -196,7 +210,7 @@ func _evaluate_escalation_waves() -> void:
 			blocked_triggers[req_trigger] = true
 			continue
 		var threshold: int = int(wave.get("trigger_when_alive_lte", 2))
-		if alive_total <= threshold:
+		if alive_total <= threshold or (is_stealth_patrol and not is_open_combat):
 			chosen_idx = i
 			break
 		blocked_triggers[req_trigger] = true
@@ -207,14 +221,15 @@ func _evaluate_escalation_waves() -> void:
 	var chosen_wave: Dictionary = stage_config.escalation_waves[chosen_idx]
 	_spawned_wave_indices[chosen_idx] = true
 	_wave_spawn_in_progress = true
-	var delay: float = float(chosen_wave.get("delay", 0.6))
+	var spawn_stealth: bool = bool(chosen_wave.get("stealth_patrol", false)) and not is_open_combat
+	var delay: float = 0.08 if spawn_stealth else float(chosen_wave.get("delay", 0.6))
 	var tree: SceneTree = get_tree()
 	if tree == null:
 		return
 	tree.create_timer(delay).timeout.connect(func() -> void:
 		if not is_instance_valid(self) or not is_inside_tree():
 			return
-		await _spawn_wave(chosen_wave)
+		await _spawn_wave(chosen_wave, not spawn_stealth)
 		if not is_instance_valid(self) or not is_inside_tree():
 			return
 		_wave_spawn_in_progress = false
@@ -235,10 +250,11 @@ func _count_total_alive_enemies() -> int:
 	return count
 
 
-func _spawn_wave(wave: Dictionary) -> void:
+func _spawn_wave(wave: Dictionary, start_active: bool = true) -> void:
 	var wave_name: String = str(wave.get("wave_name", "Refuerzos"))
 	var raw_spawns: Variant = wave.get("spawns", [])
 	var spawned_count: int = 0
+	var wave_enemies: Array[EnemyAIController] = []
 
 	if raw_spawns is Array:
 		var spawns_arr: Array = raw_spawns as Array
@@ -246,13 +262,28 @@ func _spawn_wave(wave: Dictionary) -> void:
 		for idx: int in range(spawns_arr.size()):
 			var item: Variant = spawns_arr[idx]
 			if item is Dictionary:
-				var spawned: EnemyAIController = _spawn_from_entry(item as Dictionary, true)
+				var entry_dict: Dictionary = item as Dictionary
+				var entry_force_alert: bool = start_active or bool(entry_dict.get("already_knows_target", false))
+				var spawned: EnemyAIController = _spawn_from_entry(entry_dict, entry_force_alert)
 				if spawned != null:
 					spawned_count += 1
+					wave_enemies.append(spawned)
+					if not entry_force_alert:
+						spawned.player_detected_threat.connect(_on_npc_detected_player)
+						spawned.confrontation_started.connect(_on_npc_confrontation_started)
 				if stagger_web and idx + 1 < spawns_arr.size() and is_inside_tree():
 					await get_tree().process_frame
 					if not is_instance_valid(self) or not is_inside_tree():
 						return
+
+	# Si la oleada apareció en patrulla sigilosa y hay pareja sin patrulla, emparejar conversación orgánica
+	if not start_active and wave_enemies.size() >= 2 and raw_spawns is Array:
+		var s_arr: Array = raw_spawns as Array
+		for k: int in range(mini(wave_enemies.size(), s_arr.size())):
+			if s_arr[k] is Dictionary:
+				var partner_idx: int = int((s_arr[k] as Dictionary).get("partner_index", -1))
+				if partner_idx >= 0 and partner_idx < wave_enemies.size() and partner_idx != k:
+					wave_enemies[k].set_conversation_partner(wave_enemies[partner_idx])
 
 	wave_spawned.emit(wave_name, spawned_count)
 	var wave_banner: String = str(wave.get("banner_text", ""))
@@ -293,6 +324,16 @@ func _spawn_from_entry(entry: Dictionary, start_active: bool) -> EnemyAIControll
 		if entry_is_boss:
 			enemy.boss_duel_started.connect(_on_boss_duel_started)
 			enemy.configure_as_boss(wait_for_henchmen)
+		elif not spawn_active:
+			var raw_patrol: Variant = entry.get("patrol_offsets", [])
+			if raw_patrol is Array and not (raw_patrol as Array).is_empty():
+				var pts: Array[Vector3] = [enemy.global_position]
+				for off_v: Variant in (raw_patrol as Array):
+					if off_v is Array and (off_v as Array).size() >= 3:
+						var oa: Array = off_v as Array
+						pts.append(enemy.global_position + Vector3(float(oa[0]), float(oa[1]), float(oa[2])))
+				if pts.size() >= 2:
+					enemy.set_patrol_route(pts)
 	return enemy
 
 
@@ -395,9 +436,24 @@ func _on_stage_trigger_entered(trigger_id: StringName, player_node: PlayerContro
 	var tid: String = String(trigger_id)
 	_activated_triggers[tid] = true
 
+	# Zona de Salida Sigilosa opcional: permite completar niveles sin activar combate si lograste pasar en silencio
+	if stage_config != null and not stage_config.stealth_exit_trigger_id.is_empty() and tid == stage_config.stealth_exit_trigger_id:
+		if CombatDirector.get_active_enemy_count() == 0:
+			_enter_phase_stage_clear(true)
+			return
+		# Si ya hay combate activo, el jugador debe terminar la pelea para despejar la zona
+		phase_changed.emit(current_phase, current_phase, "ZONA EN ALERTA — Neutraliza a los atacantes para salir")
+		return
+
 	if _ignition_trigger_node != null and _ignition_trigger_node.trigger_id == trigger_id:
 		_on_ignition_trigger_entered(trigger_id, player_node)
 		return
+
+	# Si el jugador avanza sin ser detectado a una nueva zona cuyas oleadas soportan sigilo, desplegar guardias en patrulla
+	if current_phase == CombatEnums.StagePhase.EXPLORATION and CombatDirector.get_active_enemy_count() == 0:
+		if _has_stealth_wave_for_trigger(tid):
+			_evaluate_escalation_waves()
+			return
 
 	# Si el jugador avanza a un nuevo piso / zona con oleada ligada a este trigger, activar escalada y evaluar
 	if current_phase == CombatEnums.StagePhase.EXPLORATION or current_phase == CombatEnums.StagePhase.IGNITION_1V2:
@@ -406,6 +462,15 @@ func _on_stage_trigger_entered(trigger_id: StringName, player_node: PlayerContro
 			return
 	if current_phase == CombatEnums.StagePhase.GANG_ESCALATION:
 		_evaluate_escalation_waves()
+
+
+func _has_stealth_wave_for_trigger(tid: String) -> bool:
+	if stage_config == null:
+		return false
+	for wave: Dictionary in stage_config.escalation_waves:
+		if str(wave.get("trigger_zone_id", "")) == tid and bool(wave.get("stealth_patrol", false)):
+			return true
+	return false
 
 
 func _has_wave_for_trigger(tid: String) -> bool:
@@ -449,7 +514,11 @@ func _on_npc_detected_player(detector: EnemyAIController, _player_node: FighterB
 func _on_stage_enemy_died(_victim: Node3D) -> void:
 	_total_defeated += 1
 	if current_phase == CombatEnums.StagePhase.EXPLORATION:
-		# Si el jugador neutralizó en sigilo a los 2 vigías iniciales, entra la Fase 3 cuando llega la banda
+		# Si el jugador neutralizó en sigilo sin levantar alarma, evaluar oleadas sigilosas sin forzar combate abierto
+		var has_stealth_routes: bool = not stage_config.stealth_exit_trigger_id.is_empty() or _has_any_stealth_patrol_wave()
+		if has_stealth_routes:
+			_evaluate_escalation_waves()
+			return
 		var remaining_ignition: int = 0
 		for thug: EnemyAIController in _ignition_enemies:
 			if is_instance_valid(thug) and thug.combat_component != null and thug.combat_component.is_alive():
@@ -461,6 +530,15 @@ func _on_stage_enemy_died(_victim: Node3D) -> void:
 			_enter_phase_escalation()
 	elif current_phase == CombatEnums.StagePhase.GANG_ESCALATION:
 		_evaluate_escalation_waves()
+
+
+func _has_any_stealth_patrol_wave() -> bool:
+	if stage_config == null:
+		return false
+	for wave: Dictionary in stage_config.escalation_waves:
+		if bool(wave.get("stealth_patrol", false)):
+			return true
+	return false
 
 
 func _on_director_state_changed(_active_tokens: int, _max_tokens: int, total_enemies: int) -> void:

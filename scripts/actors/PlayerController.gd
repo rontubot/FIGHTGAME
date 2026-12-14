@@ -19,12 +19,13 @@ signal stealth_state_changed(is_stealth: bool, stealth_target_ready: bool)
 @export var combat_camera_distance: float = 1.76
 
 @export_group("Grounded Footwork & Stealth")
-@export var acceleration: float = 13.5
-@export var friction: float = 15.0
-@export var combat_footwork_speed_scale: float = 0.82
-@export var sprint_speed: float = 4.65
-@export var sprint_stamina_cost_per_sec: float = 9.0
-@export var stealth_move_speed: float = 1.25
+@export var acceleration: float = 18.0
+@export var friction: float = 19.0
+@export var combat_footwork_speed_scale: float = 0.86
+@export var sprint_speed: float = 5.15
+@export var sprint_stamina_cost_per_sec: float = 8.5
+@export var stealth_move_speed: float = 2.65
+@export var stealth_fast_speed: float = 3.55
 @export var stagger_retreat_speed: float = 1.25
 
 @export_group("Combat Directional Dash (Shift Tap)")
@@ -39,6 +40,10 @@ signal stealth_state_changed(is_stealth: bool, stealth_target_ready: bool)
 
 var is_exploration_mode: bool = true
 var is_sprinting: bool = false
+var is_stealth_fast: bool = false
+var _current_noise_level: float = 0.0
+var _last_safe_grounded_pos: Vector3 = Vector3.ZERO
+var _has_safe_grounded_pos: bool = false
 var _camera_pitch: float = -0.18
 var _camera_tween: Tween = null
 var _fov_tween: Tween = null
@@ -100,6 +105,10 @@ func _ready() -> void:
 		combat_component.leg_stumble_triggered.connect(_on_player_leg_stumble)
 	if env_component != null:
 		env_component.obstacle_bumped.connect(_on_obstacle_bumped)
+	if stickman_animator != null and not stickman_animator.footstep_planted.is_connected(_on_player_footstep_noise):
+		stickman_animator.footstep_planted.connect(_on_player_footstep_noise)
+	_last_safe_grounded_pos = global_position
+	_has_safe_grounded_pos = true
 
 
 func _notification(what: int) -> void:
@@ -232,7 +241,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif env_component.try_use_nearest_throwable_toward(target_pos):
 				environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_THROWABLE)
 	elif event.is_action_pressed(&"interact_pickup"):
-		# PRIORIDAD 1: Contraataque `[E]` siempre gana en combate si hay golpe/proyectil entrante
+		# PRIORIDAD 1: Contraataque `[E]` siempre gana en combate si un NPC ataca y el jugador pulsa [E] a tiempo.
+		# (Solo en ese caso —si además hay un objeto/superficie adyacente— ejecutará el ataque ambiental con el entorno.)
 		if not combat_component.try_arkham_counter():
 			var visible_target: Node3D = combat_component.find_soft_lock_target(aim_dir, 7.0)
 			if env_component != null and env_component.has_held_small_prop():
@@ -244,23 +254,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				var action: StringName = env_component.try_contextual_interact(visible_target, _get_camera_relative_input(), cam_orig, cam_fwd)
 				if action != &"":
 					environment_action_performed.emit(action)
-				else:
-					# Agarrar a un rival cercano con [E] y llevarlo para estamparlo contra pared, mesa, caja o barandal!
-					var grab_target: Node3D = combat_component.find_soft_lock_target(aim_dir, 2.30)
-					var slammed_env: bool = false
-					if grab_target != null and is_instance_valid(grab_target):
-						var pref_dir: Vector3 = _get_camera_relative_input()
-						if pref_dir.length_squared() < 0.01:
-							pref_dir = aim_dir
-						var surf: Dictionary = env_component.find_environmental_slam_surface(grab_target.global_position, pref_dir, 3.6)
-						if bool(surf.get("found", false)):
-							slammed_env = combat_component.try_environmental_grapple_slam(grab_target, surf, false)
-					if slammed_env:
-						_exit_stealth()
-						environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_WALL)
-					elif CombatDirector.get_active_enemy_count() > 0:
-						# Penaliza spamear [E] al vacío en combate cuando no apuntas a ningún objeto ni rival estampable
-						combat_component.trigger_counter_whiff()
+				elif CombatDirector.get_active_enemy_count() > 0:
+					# Penaliza spamear [E] al vacío en combate cuando no hay ataque entrante ni objeto apuntado
+					combat_component.trigger_counter_whiff()
 	elif event.is_action_pressed(&"dodge"):
 		# Toque rápido de [ESPACIO]: esquive situacional de boxeo (Slip / Duck / Pull-Back).
 		# Mantener [ESPACIO] > 0.22s entra suavemente en Guardia Plantada.
@@ -300,9 +296,18 @@ func _physics_process(delta: float) -> void:
 	_mouse_idle_timer += delta
 	_situation_poll_timer -= delta
 	_combat_dash_cooldown_timer = maxf(0.0, _combat_dash_cooldown_timer - delta)
+	_current_noise_level = move_toward(_current_noise_level, 0.0, 1.85 * delta)
 	_update_wounded_cardiac_state(delta)
 	_update_camera_shake(delta)
 	_update_protagonist_breathing(delta)
+
+	# Seguro anti-vacío global: si alguna física anómala arrojase al jugador al abismo, rescatarlo al último suelo firme
+	if is_on_floor() and (env_component == null or not env_component.is_vaulting) and global_position.y > -1.2:
+		_last_safe_grounded_pos = global_position
+		_has_safe_grounded_pos = true
+	elif global_position.y < -6.5 and _has_safe_grounded_pos:
+		global_position = _last_safe_grounded_pos + Vector3(0.0, 0.28, 0.0)
+		velocity = Vector3.ZERO
 
 	if combat_component == null or not combat_component.is_alive():
 		_force_release_sprint_state(true)
@@ -499,18 +504,30 @@ func _physics_process(delta: float) -> void:
 						sprint_held_now
 						and (not in_combat_stance or _shift_hold_time >= shift_sprint_hold_threshold)
 					)
+					var wants_fast_stalk: bool = (
+						is_stealthing
+						and sprint_held_now
+						and move_dir.length_squared() > 0.01
+						and combat_component.current_state != CombatEnums.CombatState.GUARDING
+						and combat_component.has_stamina(3.0 if not is_stealth_fast else 0.4)
+					)
 					var wants_sprint: bool = (
-						shift_held_for_sprint
+						(not is_stealthing)
+						and shift_held_for_sprint
 						and move_dir.length_squared() > 0.01
 						and combat_component.current_state != CombatEnums.CombatState.GUARDING
 						and combat_component.has_stamina(5.0 if not is_sprinting else 0.5)
 					)
-					if wants_sprint:
-						if is_stealthing:
-							_exit_stealth()
+					if wants_fast_stalk:
+						is_stealth_fast = true
+						is_sprinting = false
+						combat_component.drain_stamina(sprint_stamina_cost_per_sec * 0.35 * delta)
+					elif wants_sprint:
+						is_stealth_fast = false
 						is_sprinting = true
 						combat_component.drain_stamina(sprint_stamina_cost_per_sec * lerpf(1.0, 1.36, _injury_intensity) * delta)
 					else:
+						is_stealth_fast = false
 						is_sprinting = false
 
 					if stickman_animator != null:
@@ -521,22 +538,24 @@ func _physics_process(delta: float) -> void:
 					var stam_mv: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
 					var target_speed: float = (sprint_speed * lerpf(0.62, 1.0, clampf((leg_mult - 0.56) / 0.44, 0.0, 1.0)) * lerpf(1.0, 0.72, stam_fat)) if is_sprinting else _get_active_move_speed()
 
-					# Juego de pies realista: retroceder es más pausado y controlado que avanzar (salvo al correr libre)
+					# Juego de pies ágil: en sigilo apenas penaliza retroceder para poder rodear cobertura con fluidez
 					if not is_sprinting and move_dir.length_squared() > 0.01 and move_dir.dot(look_fwd) < -0.35:
-						target_speed *= 0.76
+						target_speed *= (0.90 if is_stealthing else 0.80)
 					elif is_sprinting and move_dir.length_squared() > 0.01:
 						# Al esprintar, el cuerpo gira orgánicamente hacia la dirección de carrera
-						rotate_visual_toward(move_dir, delta * 0.9 * stam_mv)
+						rotate_visual_toward(move_dir, delta * 1.15 * stam_mv)
 
 					if combat_component.current_state == CombatEnums.CombatState.GUARDING:
 						target_speed *= 0.45
 
 					var desired_vel: Vector3 = move_dir * target_speed
 					update_door_push_interaction(desired_vel, delta)
-					# Inercia atlética real: al correr acelera con impulso y frena con peso; giros cerrados conservan momento
-					var heaviness_accel: float = lerpf(1.0, 0.50, stam_fat)
-					var sprint_inertia: float = 0.88 if is_sprinting else 1.0
-					var blend: float = (acceleration * heaviness_accel * sprint_inertia) if move_dir.length_squared() > 0.01 else (friction * lerpf(1.0, 0.64, stam_fat))
+					# Respuesta ágil y precisa (especialmente en sigilo para control instantáneo detrás de cobertura)
+					var heaviness_accel: float = lerpf(1.0, 0.56, stam_fat)
+					var base_acc: float = 24.0 if is_stealthing else acceleration
+					var base_fric: float = 23.0 if is_stealthing else friction
+					var sprint_inertia: float = 0.90 if is_sprinting else 1.0
+					var blend: float = (base_acc * heaviness_accel * sprint_inertia) if move_dir.length_squared() > 0.01 else (base_fric * lerpf(1.0, 0.70, stam_fat))
 					velocity.x = move_toward(velocity.x, desired_vel.x, blend * delta)
 					velocity.z = move_toward(velocity.z, desired_vel.z, blend * delta)
 
@@ -545,7 +564,7 @@ func _physics_process(delta: float) -> void:
 					_handle_dynamic_object_collisions(desired_vel, false)
 					# Detección de superficie/cornisa/plataforma delante:
 					# - Al topar contra escalón/plataforma baja o media (0.14..1.12m) sube automáticamente.
-					# - Si mantienes [Shift] presionado, escala cornisas y bordes altos (hasta 3.15m) agarrándose con las 2 manos!
+					# - Si mantienes [Shift] presionado, escala cornisas y bordes altos (hasta 2.95m) agarrándose con las 2 manos!
 					var moved_planar: float = Vector2(global_position.x - pre_slide_pos.x, global_position.z - pre_slide_pos.z).length() / maxf(0.001, delta)
 					var desired_planar: float = Vector2(desired_vel.x, desired_vel.z).length()
 					var shift_held_climb: bool = sprint_held_now
@@ -556,13 +575,18 @@ func _physics_process(delta: float) -> void:
 							var auto_cl: Dictionary = env_component.try_platform_mantle(move_dir, shift_held_climb)
 							if bool(auto_cl.get("climbed", false)):
 								_platform_push_timer = 0.0
-								_exit_stealth()
+								var cl_rise: float = float(auto_cl.get("rise", 0.0))
+								if cl_rise > 1.15:
+									_exit_stealth()
 								is_sprinting = false
 								if stickman_animator != null:
 									stickman_animator.set_sprinting(false)
 								var cost_s: float = float(auto_cl.get("stamina_cost", 0.0))
 								if cost_s > 0.0:
 									combat_component.drain_stamina(cost_s)
+								if CombatDirector != null:
+									var m_rad: float = 2.8 if is_stealthing else (8.4 if cl_rise > 1.15 else 5.2)
+									CombatDirector.emit_noise(global_position, m_rad, 0.35 if is_stealthing else 0.85, self, &"parkour")
 					else:
 						_platform_push_timer = 0.0
 					update_locomotion_animation(velocity)
@@ -617,10 +641,51 @@ func _physics_process(delta: float) -> void:
 
 func set_stealth_enabled(enabled: bool) -> void:
 	is_stealthing = enabled
+	if not enabled:
+		is_stealth_fast = false
 	if stickman_animator != null:
 		stickman_animator.set_stealth_mode(enabled)
 	var stealth_ready: bool = combat_component != null and combat_component.find_stealth_takedown_candidate() != null
 	stealth_state_changed.emit(is_stealthing, stealth_ready)
+
+
+func get_noise_level() -> float:
+	return clampf(_current_noise_level, 0.0, 1.0)
+
+
+func _on_player_footstep_noise(_is_left: bool, intensity: float) -> void:
+	if CombatDirector == null or combat_component == null or not combat_component.is_alive():
+		return
+	var speed_h: float = Vector2(velocity.x, velocity.z).length()
+	if speed_h < 0.25 and intensity < 0.30:
+		return
+	var radius: float = 5.8
+	var loudness: float = 0.68
+	var n_type: StringName = &"footstep"
+	var hud_lvl: float = 0.45
+	if is_sprinting or speed_h >= 4.1:
+		radius = 12.5
+		loudness = 1.35
+		n_type = &"sprint_step"
+		hud_lvl = 1.0
+	elif is_stealthing:
+		if is_stealth_fast:
+			radius = 3.5
+			loudness = 0.42
+			n_type = &"stealth_fast_step"
+			hud_lvl = 0.32
+		else:
+			radius = 1.55
+			loudness = 0.14
+			n_type = &"stealth_step"
+			hud_lvl = 0.12
+	else:
+		var spd_f: float = clampf(speed_h / 3.2, 0.55, 1.15)
+		radius = 5.8 * spd_f
+		loudness = 0.65 * spd_f
+		hud_lvl = 0.52 * spd_f
+	_current_noise_level = maxf(_current_noise_level, hud_lvl)
+	CombatDirector.emit_noise(global_position, radius, loudness, self, n_type)
 
 
 func _exit_stealth() -> void:
@@ -652,18 +717,22 @@ func _try_start_shift_parkour() -> bool:
 	if combat_component.has_stamina(4.5):
 		var pk: Dictionary = env_component.try_parkour_vault(probe_dir, true, is_sprinting)
 		if bool(pk.get("vaulted", false)):
-			_exit_stealth()
+			# Permitir saltar cobertura baja silenciosamente SIN perder el modo sigilo
 			is_sprinting = false
 			if stickman_animator != null:
 				stickman_animator.set_sprinting(false)
-			combat_component.drain_stamina(5.5)
+			combat_component.drain_stamina(4.0 if is_stealthing else 5.5)
 			_combat_dash_cooldown_timer = combat_dash_cooldown * lerpf(1.0, 1.35, _injury_intensity)
+			if CombatDirector != null:
+				CombatDirector.emit_noise(global_position, 3.0 if is_stealthing else 7.8, 0.32 if is_stealthing else 0.85, self, &"parkour")
 			environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
 			return true
-		# Si no hubo salto sobre obstáculo bajo, detectar plataforma o borde alto para trepar (hasta 3.20m con [Shift])
+		# Si no hubo salto sobre obstáculo bajo, detectar plataforma o borde alto para trepar (hasta 2.95m con [Shift])
 		var cl: Dictionary = env_component.try_platform_mantle(probe_dir, true)
 		if bool(cl.get("climbed", false)):
-			_exit_stealth()
+			var cl_rise_s: float = float(cl.get("rise", 0.0))
+			if cl_rise_s > 1.15:
+				_exit_stealth()
 			is_sprinting = false
 			if stickman_animator != null:
 				stickman_animator.set_sprinting(false)
@@ -671,6 +740,8 @@ func _try_start_shift_parkour() -> bool:
 			if cl_cost > 0.0:
 				combat_component.drain_stamina(cl_cost)
 			_combat_dash_cooldown_timer = 0.34
+			if CombatDirector != null:
+				CombatDirector.emit_noise(global_position, 3.2 if is_stealthing else (8.6 if cl_rise_s > 1.15 else 5.5), 0.36 if is_stealthing else 0.92, self, &"parkour")
 			environment_action_performed.emit(EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE)
 			return true
 		if bool(pk.get("blocked", false)) and (dodge_component == null or not dodge_component.has_active_incoming_threat()):
@@ -1274,7 +1345,8 @@ func _update_camera_shake(delta: float) -> void:
 	else:
 		_sprint_cam_phase = fmod(_sprint_cam_phase, TAU)
 
-	var target_pos: Vector3 = _camera_base_offset + sway_offset + dodge_cam_offset + run_cam_offset
+	var stealth_cam_offset: Vector3 = Vector3(0.0, -0.28, 0.08) if is_stealthing else Vector3.ZERO
+	var target_pos: Vector3 = _camera_base_offset + sway_offset + dodge_cam_offset + run_cam_offset + stealth_cam_offset
 	if _camera_shake > 0.001:
 		camera_pivot.position = target_pos + Vector3(
 			randf_range(-_camera_shake, _camera_shake),
@@ -1342,7 +1414,8 @@ func _get_active_move_speed() -> float:
 	var stam_mult: float = combat_component.get_stamina_move_multiplier() if combat_component != null else 1.0
 	var wound_mult: float = lerpf(1.0, 0.82, _injury_intensity)
 	if is_stealthing:
-		return stealth_move_speed * leg_mult * lerpf(1.0, stam_mult, 0.6) * wound_mult
+		var s_spd: float = stealth_fast_speed if is_stealth_fast else stealth_move_speed
+		return s_spd * leg_mult * lerpf(1.0, stam_mult, 0.5) * wound_mult
 	if stats == null:
 		return (3.0 if is_exploration_mode else 4.2) * leg_mult * stam_mult * wound_mult
 	var base_s: float = stats.exploration_walk_speed if is_exploration_mode else (stats.move_speed * combat_footwork_speed_scale)

@@ -25,8 +25,11 @@ signal surround_context_updated(context: Dictionary)
 @export var check_line_of_sight: bool = true
 
 @export_group("Stealth & Acoustic Detection (Symmetric)")
-@export var hearing_radius_standing: float = 3.1
-@export var hearing_radius_stealth: float = 0.70
+@export var hearing_radius_standing: float = 5.8
+@export var hearing_radius_sprinting: float = 12.5
+@export var hearing_radius_stealth: float = 1.65
+@export var hearing_radius_stealth_fast: float = 3.5
+@export var vertical_perception_range: float = 5.5
 
 @export_group("Threat Scoring Weights")
 @export var hysteresis_bonus: float = 0.75
@@ -88,7 +91,7 @@ func evaluate_threats() -> void:
 			continue
 
 		var to_enemy: Vector3 = enemy.global_position - origin
-		if absf(to_enemy.y) > 3.2:
+		if absf(to_enemy.y) > vertical_perception_range:
 			continue
 		to_enemy.y = 0.0
 		var dist: float = to_enemy.length()
@@ -182,7 +185,7 @@ func _evaluate_surround_context() -> void:
 		# Ignorar NPCs desprevenidos que no están en combate ni dentro de visión (respeta el sigilo)
 		var is_unaware: bool = bool(profile.get("is_unaware_for_stealth", false))
 		var to_enemy: Vector3 = enemy.global_position - origin
-		if absf(to_enemy.y) > 3.2:
+		if absf(to_enemy.y) > vertical_perception_range:
 			continue
 		to_enemy.y = 0.0
 		var dist: float = to_enemy.length()
@@ -392,8 +395,8 @@ func _query_enemy_profile(enemy: Node3D) -> Dictionary:
 	}
 
 
-## Evaluación simétrica de detección visual y sonora (usada por NPCs para detectar al jugador
-## respetando cobertura física, sigilo agachado y puntos ciegos).
+## Evaluación simétrica de detección visual 3D (incluye alturas/plataformas) y sonora
+## respetando cobertura física, sigilo agachado, velocidad de pasos/carrera y puntos ciegos.
 func detect_target_presence(target: Node3D) -> Dictionary:
 	if owner_body == null or target == null or not is_instance_valid(target):
 		return {"seen": false, "heard": false, "distance": 99.0, "detection_rate": 0.0}
@@ -403,48 +406,119 @@ func detect_target_presence(target: Node3D) -> Dictionary:
 		return {"seen": false, "heard": false, "distance": 99.0, "detection_rate": 0.0}
 
 	var is_stealth: bool = bool(profile.get("is_stealthing", false))
+	var is_stealth_fast: bool = bool(profile.get("is_stealth_fast", false))
+	var is_sprinting_t: bool = bool(profile.get("is_sprinting", false))
 	var move_speed_now: float = float(profile.get("current_speed", 0.0))
 
 	var to_target: Vector3 = target.global_position - owner_body.global_position
-	if absf(to_target.y) > 1.9:
+	var dy: float = to_target.y
+	if absf(dy) > vertical_perception_range:
 		return {"seen": false, "heard": false, "distance": 99.0, "detection_rate": 0.0}
-	to_target.y = 0.0
-	var dist: float = to_target.length()
-	if dist > perception_range:
-		return {"seen": false, "heard": false, "distance": dist, "detection_rate": 0.0}
+	var flat_to: Vector3 = Vector3(to_target.x, 0.0, to_target.z)
+	var dist: float = flat_to.length()
+	var dist_3d: float = to_target.length()
+	if dist_3d > perception_range + 1.5:
+		return {"seen": false, "heard": false, "distance": dist_3d, "detection_rate": 0.0}
 
-	var dir_to_target: Vector3 = to_target / maxf(0.01, dist)
+	var dir_to_target: Vector3 = flat_to / maxf(0.01, dist)
 	var dot_val: float = _get_look_forward().dot(dir_to_target)
 
-	var effective_sight_range: float = perception_range * (0.62 if is_stealth else 1.0)
-	var in_focus: bool = dot_val >= _cos_focused
-	var in_peripheral: bool = dot_val >= _cos_peripheral
+	# Ángulo vertical de visión (permite detectar jugadores subidos a cajas, contenedores o balcones hasta ~56°)
+	var elev_angle_deg: float = rad_to_deg(atan2(dy, maxf(0.35, dist)))
+	var within_pitch: bool = elev_angle_deg >= -52.0 and elev_angle_deg <= 58.0
+
+	# En altura abierta sin agacharse el jugador destaca contra el cielo; en sigilo agachado se reduce el rango visual
+	var height_vis_mult: float = 1.08 if (dy > 1.2 and not is_stealth) else (0.72 if (dy > 1.2 and is_stealth) else 1.0)
+	var effective_sight_range: float = perception_range * (0.64 if is_stealth else 1.0) * height_vis_mult
+	var in_focus: bool = dot_val >= _cos_focused and within_pitch
+	var in_peripheral: bool = dot_val >= _cos_peripheral and within_pitch
 
 	var has_los_wall: bool = not check_line_of_sight or _has_line_of_sight(target, false)
 	var seen: bool = false
-	if dist <= effective_sight_range and (in_focus or (in_peripheral and dist < 4.5)):
+	if dist_3d <= effective_sight_range and (in_focus or (in_peripheral and dist_3d < 5.2)):
 		if not check_line_of_sight or _has_line_of_sight(target, is_stealth):
 			seen = true
 
-	# Detección auditiva: las paredes sólidas bloquean los pasos normales (no detectan a través de cuartos cerrados)
-	var hear_rad: float = hearing_radius_stealth if is_stealth else hearing_radius_standing
-	var heard: bool = (not seen) and has_los_wall and dist <= hear_rad and move_speed_now > (2.6 if is_stealth else 1.45)
+	# Detección auditiva continua según postura y velocidad (pasos normales < carrera; sigilo muy silencioso):
+	# - Sin paredes: 100% del radio auditivo.
+	# - Con pared/esquina intermedia: atenuado al 48% (correr cerca de una esquina sí se oye, sigilo no).
+	var hear_rad: float = hearing_radius_standing
+	var min_audible_speed: float = 0.85
+	if is_sprinting_t or move_speed_now >= 4.0:
+		hear_rad = hearing_radius_sprinting
+		min_audible_speed = 1.6
+	elif is_stealth:
+		hear_rad = hearing_radius_stealth_fast if is_stealth_fast else hearing_radius_stealth
+		min_audible_speed = 2.65 if is_stealth_fast else 3.15
+	if not has_los_wall:
+		hear_rad *= 0.48
+
+	var heard: bool = (not seen) and dist_3d <= hear_rad and move_speed_now >= min_audible_speed
 
 	var rate: float = 0.0
 	if seen:
-		var prox: float = clampf(1.0 - (dist / effective_sight_range), 0.15, 1.0)
-		rate = (1.15 + prox * 2.4) * (1.0 if in_focus else 0.48) * (0.62 if is_stealth else 1.0)
-		if dist < 2.8 and not is_stealth:
-			rate *= 1.8
+		var prox: float = clampf(1.0 - (dist_3d / maxf(1.0, effective_sight_range)), 0.16, 1.0)
+		rate = (1.15 + prox * 2.45) * (1.0 if in_focus else 0.52) * (0.58 if is_stealth else 1.0)
+		if dist_3d < 3.0 and not is_stealth:
+			rate *= 1.85
 	elif heard:
-		rate = 0.85
+		var h_prox: float = clampf(1.0 - (dist_3d / maxf(0.5, hear_rad)), 0.18, 1.0)
+		var sprint_boost: float = 1.75 if (is_sprinting_t or move_speed_now >= 4.0) else 0.82
+		rate = (0.55 + h_prox * 1.15) * sprint_boost * (1.0 if has_los_wall else 0.62)
 
 	return {
 		"seen": seen,
 		"heard": heard,
 		"in_focus": in_focus,
-		"distance": dist,
+		"distance": dist_3d,
 		"detection_rate": rate,
+	}
+
+
+## Evalúa un evento sonoro puntual (pisada, carrera, caída o lanzamiento de objeto de distracción).
+func evaluate_noise_event(
+	noise_pos: Vector3,
+	noise_radius: float,
+	loudness: float,
+	noise_type: StringName = &"footstep"
+) -> Dictionary:
+	if owner_body == null or noise_radius <= 0.1:
+		return {"heard": false, "awareness_gain": 0.0, "distance": 99.0, "is_distraction": false}
+	var diff: Vector3 = noise_pos - owner_body.global_position
+	if absf(diff.y) > vertical_perception_range + 1.0:
+		return {"heard": false, "awareness_gain": 0.0, "distance": 99.0, "is_distraction": false}
+	var dist_3d: float = diff.length()
+	if dist_3d > noise_radius:
+		return {"heard": false, "awareness_gain": 0.0, "distance": dist_3d, "is_distraction": false}
+
+	# Atenuación acústica realista a través de paredes
+	var occluded: bool = false
+	if check_line_of_sight and owner_body.get_world_3d() != null and owner_body.get_world_3d().direct_space_state != null:
+		var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+			owner_body.global_position + Vector3(0.0, 1.42, 0.0),
+			noise_pos + Vector3(0.0, 0.45, 0.0),
+			1
+		)
+		q.exclude = [owner_body.get_rid()]
+		occluded = not space.intersect_ray(q).is_empty()
+
+	var eff_radius: float = noise_radius * (0.52 if occluded else 1.0)
+	if dist_3d > eff_radius:
+		return {"heard": false, "awareness_gain": 0.0, "distance": dist_3d, "is_distraction": false}
+
+	var prox: float = clampf(1.0 - (dist_3d / maxf(0.5, eff_radius)), 0.15, 1.0)
+	var is_distraction: bool = (noise_type == &"distraction")
+	var gain: float = loudness * (0.28 + prox * 0.65) * (0.62 if occluded else 1.0)
+	if is_distraction:
+		# Las distracciones llaman fuertemente la atención hacia el objeto pero no revelan al jugador al instante
+		gain = clampf(gain, 0.36, 0.72)
+
+	return {
+		"heard": true,
+		"awareness_gain": gain,
+		"distance": dist_3d,
+		"is_distraction": is_distraction,
 	}
 
 

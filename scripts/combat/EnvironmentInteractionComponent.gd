@@ -20,6 +20,11 @@ const GROUP_LEDGE: StringName = &"env_ledge"
 const GROUP_LOW_OBSTACLE: StringName = &"env_low_obstacle"
 const GROUP_THROWABLE: StringName = &"env_throwable"
 const GROUP_WEAPON: StringName = &"env_weapon"
+const GROUP_NO_CLIMB: StringName = &"env_no_climb"
+const GROUP_BOUNDARY: StringName = &"env_boundary"
+const GROUP_PLAYER_BLOCKER: StringName = &"env_player_blocker"
+const GROUP_PARKOUR_PLATFORM: StringName = &"env_parkour_platform"
+const LAYER_WORLD_AND_BLOCKER: int = 65
 
 @export_group("Interaction Radii")
 @export var pickup_radius: float = 1.72
@@ -136,13 +141,10 @@ func consume_weapon_durability(amount: int = 1) -> bool:
 
 
 ## Evalúa interacción contextual con `[E]` exigiendo que la vista/mouse apunte al objeto pequeño o arma
-## (para no robar jamás el `[E]` de contraataque en medio de una pelea).
+## (nunca roba el `[E]` de contraataque ni ejecuta agarres/estampados sin que un NPC esté atacando).
 func try_contextual_interact(preferred_target: Node3D, _preferred_move_dir: Vector3 = Vector3.ZERO, cam_origin: Vector3 = Vector3.ZERO, cam_fwd: Vector3 = Vector3.ZERO) -> StringName:
 	if owner_body == null or is_vaulting or is_interacting_env:
 		return &""
-
-	if preferred_target != null and try_ledge_throw(preferred_target):
-		return GROUP_LEDGE
 
 	var use_view_aim: bool = cam_fwd.length_squared() > 0.01
 	if use_view_aim:
@@ -968,7 +970,8 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 		search_dir = search_dir.normalized()
 	var right_dir: Vector3 = search_dir.cross(Vector3.UP).normalized()
 
-	var max_rise: float = 3.20 if allow_high_climb else 1.12
+	var mask: int = _get_parkour_collision_mask()
+	var max_rise: float = 2.95 if allow_high_climb else 1.12
 	var min_rise: float = 0.14
 	var base_y: float = owner_body.global_position.y
 
@@ -984,7 +987,7 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 			var sample_xz: Vector3 = owner_body.global_position + search_dir * pd + right_dir * lat
 			var ray_from: Vector3 = Vector3(sample_xz.x, base_y + max_rise + 0.36, sample_xz.z)
 			var ray_to: Vector3 = Vector3(sample_xz.x, base_y + min_rise - 0.04, sample_xz.z)
-			var q_down: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_from, ray_to, 1)
+			var q_down: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_from, ray_to, mask)
 			q_down.exclude = [owner_body.get_rid()]
 			var h: Dictionary = space.intersect_ray(q_down)
 			if h.is_empty():
@@ -992,35 +995,67 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 			var col_obj: Object = h.get("collider", null)
 			if not (col_obj is StaticBody3D):
 				continue
-			if (col_obj as Node).is_in_group(GROUP_DOOR):
+			var col_body: StaticBody3D = col_obj as StaticBody3D
+			if not _is_collider_climbable(col_body):
 				continue
 			var nrm: Vector3 = h.get("normal", Vector3.UP) as Vector3
-			if nrm.y < 0.65:
+			if nrm.y < 0.72:
 				continue
 			var hp: Vector3 = h["position"] as Vector3
 			var rise_c: float = hp.y - base_y
 			if rise_c < min_rise or rise_c > max_rise:
 				continue
 
+			# Rechazar muros finos / barandillas: exigir profundidad caminable real >= 0.44m detrás del borde
+			var depth_pt: Vector3 = hp + search_dir * 0.42
+			var q_depth: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+				depth_pt + Vector3(0.0, 0.38, 0.0),
+				depth_pt - Vector3(0.0, 0.35, 0.0),
+				1
+			)
+			q_depth.exclude = [owner_body.get_rid()]
+			var h_depth: Dictionary = space.intersect_ray(q_depth)
+			if h_depth.is_empty():
+				continue
+			var depth_col: Object = h_depth.get("collider", null)
+			if depth_col is StaticBody3D and not _is_collider_climbable(depth_col as StaticBody3D):
+				continue
+			if (h_depth.get("normal", Vector3.UP) as Vector3).y < 0.70 or absf((h_depth["position"] as Vector3).y - hp.y) > 0.24:
+				continue
+
 			# Verificar espacio libre (headroom) encima del punto de aterrizaje para no atravesar techos ni muros cerrados
 			var q_head: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
 				hp + Vector3(0.0, 0.14, 0.0),
-				hp + Vector3(0.0, 1.68, 0.0),
-				1
+				hp + Vector3(0.0, 1.76, 0.0),
+				mask
 			)
 			q_head.exclude = [owner_body.get_rid()]
 			if not space.intersect_ray(q_head).is_empty():
 				continue
 
-			# Verificar que no haya una pared maciza bloqueando el paso por encima de la superficie entre el jugador y el borde
-			var clear_y: float = maxf(base_y + 1.35, hp.y + 0.45)
+			# Verificar que no haya pared, techo ni barrera invisible bloqueando el acceso al borde (a dos alturas)
+			var clear_y: float = maxf(base_y + 1.38, hp.y + 0.55)
 			var q_path: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
 				Vector3(owner_body.global_position.x, clear_y, owner_body.global_position.z),
 				Vector3(hp.x, clear_y, hp.z),
-				1
+				mask
 			)
 			q_path.exclude = [owner_body.get_rid()]
 			if not space.intersect_ray(q_path).is_empty():
+				continue
+
+			var q_head_path: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+				Vector3(owner_body.global_position.x, hp.y + 1.35, owner_body.global_position.z),
+				Vector3(hp.x, hp.y + 1.35, hp.z),
+				mask
+			)
+			q_head_path.exclude = [owner_body.get_rid()]
+			if not space.intersect_ray(q_head_path).is_empty():
+				continue
+
+			# Comprobar que la cápsula real del jugador cabe sin solapar muros ni barreras arriba de la plataforma
+			var test_land: Vector3 = Vector3(depth_pt.x, (h_depth["position"] as Vector3).y + 0.04, depth_pt.z)
+			if not _is_capsule_clear_at(space, test_land, mask, [owner_body.get_rid()], 0.34, 1.66):
 				continue
 
 			var horiz_d: float = Vector2(hp.x - owner_body.global_position.x, hp.z - owner_body.global_position.z).length()
@@ -1076,6 +1111,10 @@ func try_platform_mantle(preferred_world_dir: Vector3 = Vector3.ZERO, allow_high
 		var ihp: Vector3 = in_hit["position"] as Vector3
 		if absf(ihp.y - top_pos.y) < 0.35:
 			end_pos = ihp + Vector3(0.0, 0.02, 0.0)
+
+	# Validación final de cápsula en el destino exacto (evita incrustar al jugador dentro de paredes/techos)
+	if not _is_capsule_clear_at(space, end_pos, mask, [owner_body.get_rid()], 0.34, 1.66):
+		return {"climbed": false}
 
 	var style: StringName
 	var duration: float
@@ -1268,6 +1307,23 @@ func _step_active_vault(delta: float) -> void:
 		var omt: float = 1.0 - t
 		next_pos = (omt * omt) * _vault_start_pos + (2.0 * omt * t) * _vault_apex_pos + (t * t) * _vault_end_pos
 
+	# Protección anti-clipping en vivo: nunca atravesar paredes sólidas ni barreras invisibles durante el salto/escalada
+	var prev_pos: Vector3 = owner_body.global_position
+	var world_v: World3D = owner_body.get_world_3d()
+	if world_v != null and world_v.direct_space_state != null and prev_pos.distance_squared_to(next_pos) > 0.0004:
+		var excl_v: Array[RID] = [owner_body.get_rid()]
+		if _vault_obstacle != null and is_instance_valid(_vault_obstacle) and _vault_obstacle is CollisionObject3D:
+			excl_v.append((_vault_obstacle as CollisionObject3D).get_rid())
+		var seg_q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+			prev_pos + Vector3(0.0, 1.05, 0.0),
+			next_pos + Vector3(0.0, 1.05, 0.0),
+			_get_parkour_collision_mask()
+		)
+		seg_q.exclude = excl_v
+		if not world_v.direct_space_state.intersect_ray(seg_q).is_empty():
+			_abort_active_vault(prev_pos)
+			return
+
 	owner_body.global_position = next_pos
 	owner_body.velocity = _vault_dir * (3.2 if not _vault_uses_ledge_ik else 1.8)
 
@@ -1361,6 +1417,76 @@ func _get_obstacle_box_size(obstacle: Node3D) -> Vector3:
 	return Vector3(1.2, float(obstacle.get_meta(&"env_vault_height", 0.92)), 1.2)
 
 
+func _abort_active_vault(safe_pos: Vector3) -> void:
+	var driver: HumanoidSkeletonDriver = _get_humanoid_driver()
+	if driver != null:
+		driver.clear_parkour_ledge_hand_ik()
+	if _vault_obstacle != null and is_instance_valid(_vault_obstacle) and _vault_obstacle is PhysicsBody3D and owner_body != null:
+		owner_body.remove_collision_exception_with(_vault_obstacle as PhysicsBody3D)
+	if owner_body != null:
+		var dodge_c: AdaptiveDodgeComponent = owner_body.get_node_or_null("Components/AdaptiveDodgeComponent") as AdaptiveDodgeComponent
+		if dodge_c != null:
+			dodge_c.is_evade_iframe_active = false
+		owner_body.global_position = safe_pos
+		owner_body.velocity = Vector3.ZERO
+	var finished_obs: Node3D = _vault_obstacle
+	is_vaulting = false
+	_vault_uses_ledge_ik = false
+	active_vault_style = &""
+	_vault_obstacle = null
+	vault_finished.emit(finished_obs)
+
+
+func _get_parkour_collision_mask() -> int:
+	if owner_body != null and owner_body.is_in_group(&"player"):
+		return LAYER_WORLD_AND_BLOCKER
+	return 1
+
+
+func _is_collider_climbable(col: StaticBody3D) -> bool:
+	if col == null:
+		return false
+	if (
+		col.is_in_group(GROUP_NO_CLIMB)
+		or col.is_in_group(GROUP_BOUNDARY)
+		or col.is_in_group(GROUP_PLAYER_BLOCKER)
+		or col.is_in_group(GROUP_DOOR)
+		or col.is_in_group(GROUP_LEDGE)
+	):
+		return false
+	if (col.collision_layer & 64) != 0:
+		return false
+	if col.is_in_group(GROUP_PARKOUR_PLATFORM) or bool(col.get_meta(&"env_climbable", false)):
+		return true
+	# Los muros estructurales (`env_wall`) NO son escalables salvo que se marquen explícitamente como `env_climbable`
+	if col.is_in_group(GROUP_WALL):
+		return false
+	return true
+
+
+func _is_capsule_clear_at(
+	space: PhysicsDirectSpaceState3D,
+	foot_pos: Vector3,
+	mask: int,
+	excl: Array[RID],
+	radius: float = 0.34,
+	height: float = 1.66
+) -> bool:
+	if space == null:
+		return true
+	var cap: CapsuleShape3D = CapsuleShape3D.new()
+	cap.radius = radius
+	cap.height = height
+	var sq: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	sq.shape = cap
+	sq.transform = Transform3D(Basis.IDENTITY, foot_pos + Vector3(0.0, height * 0.5 + 0.08, 0.0))
+	sq.collision_mask = mask
+	sq.exclude = excl
+	sq.collide_with_areas = false
+	sq.collide_with_bodies = true
+	return space.intersect_shape(sq, 2).is_empty()
+
+
 func _validate_vault_landing(obstacle: Node3D, apex_pos: Vector3, end_pos: Vector3, start_y: float) -> Dictionary:
 	if owner_body == null:
 		return {"valid": false}
@@ -1368,15 +1494,26 @@ func _validate_vault_landing(obstacle: Node3D, apex_pos: Vector3, end_pos: Vecto
 	if space == null:
 		return {"valid": true, "ground_y": start_y}
 
+	var mask: int = _get_parkour_collision_mask()
 	var excl: Array[RID] = [owner_body.get_rid()]
 	if obstacle is CollisionObject3D:
 		excl.append((obstacle as CollisionObject3D).get_rid())
 
-	# 1. Comprobar que el arco superior hacia la zona de aterrizaje no golpea una pared/puerta
+	# 0. Comprobar que el tramo directo desde el pecho del jugador hacia el aterrizaje no atraviese un muro o barrera
+	var q_direct: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		owner_body.global_position + Vector3(0.0, 1.32, 0.0),
+		end_pos + Vector3(0.0, 1.32, 0.0),
+		mask
+	)
+	q_direct.exclude = excl
+	if not space.intersect_ray(q_direct).is_empty():
+		return {"valid": false}
+
+	# 1. Comprobar que el arco superior hacia la zona de aterrizaje no golpea una pared/puerta/barrera
 	var q_arc: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
 		apex_pos + Vector3(0.0, 0.35, 0.0),
 		end_pos + Vector3(0.0, 0.95, 0.0),
-		1
+		mask
 	)
 	q_arc.exclude = excl
 	if not space.intersect_ray(q_arc).is_empty():
@@ -1386,7 +1523,7 @@ func _validate_vault_landing(obstacle: Node3D, apex_pos: Vector3, end_pos: Vecto
 	var q_low: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
 		apex_pos + Vector3(0.0, 0.15, 0.0),
 		end_pos + Vector3(0.0, 0.35, 0.0),
-		1
+		mask
 	)
 	q_low.exclude = excl
 	if not space.intersect_ray(q_low).is_empty():
@@ -1404,6 +1541,11 @@ func _validate_vault_landing(obstacle: Node3D, apex_pos: Vector3, end_pos: Vecto
 		return {"valid": false}
 	var gy: float = (floor_hit["position"] as Vector3).y
 	if absf(gy - start_y) > 0.85:
+		return {"valid": false}
+
+	# 4. Verificación 3D real de cápsula libre en el aterrizaje (cero clipping contra paredes/esquinas)
+	var land_foot: Vector3 = Vector3(end_pos.x, gy + 0.02, end_pos.z)
+	if not _is_capsule_clear_at(space, land_foot, mask, excl, 0.34, 1.62):
 		return {"valid": false}
 	return {"valid": true, "ground_y": gy}
 
@@ -1590,6 +1732,29 @@ func _resolve_door_controller(col_node: Node) -> InteractiveDoor:
 			return p as InteractiveDoor
 		p = p.get_parent()
 	return null
+
+
+## Busca un objeto pequeño arrojable (`env_throwable`) adyacente a la pelea para usarlo dentro de un contraataque `[E]`.
+func find_adjacent_counter_prop(defender_pos: Vector3, attacker_pos: Vector3, max_dist: float = 2.15) -> ThrowableProp:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return null
+	var mid_pos: Vector3 = (defender_pos + attacker_pos) * 0.5
+	var best: ThrowableProp = null
+	var best_d: float = max_dist
+	for node: Node in tree.get_nodes_in_group(GROUP_THROWABLE):
+		if not (node is ThrowableProp):
+			continue
+		var prop: ThrowableProp = node as ThrowableProp
+		if not prop.can_be_thrown() or prop.is_thrown_weapon:
+			continue
+		if absf(prop.global_position.y - defender_pos.y) > 1.35:
+			continue
+		var d: float = minf(defender_pos.distance_to(prop.global_position), mid_pos.distance_to(prop.global_position))
+		if d < best_d:
+			best_d = d
+			best = prop
+	return best
 
 
 func find_nearest_throwable(max_radius: float) -> ThrowableProp:

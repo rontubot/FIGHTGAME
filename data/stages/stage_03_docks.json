@@ -27,6 +27,7 @@
   "escalation_waves": [
     {
       "wave_name": "Patrulla entre Contenedores",
+      "combat_only": true,
       "trigger_when_alive_lte": 1,
       "delay": 0.65,
       "spawns": [
@@ -45,52 +46,61 @@
     {
       "wave_name": "Muelle Puerto 04 — Contrabandistas",
       "trigger_zone_id": "pier_mid_trigger",
+      "stealth_patrol": true,
       "trigger_when_alive_lte": 4,
       "delay": 0.35,
       "spawns": [
         {
           "spawner_id": "pier_shed_door",
           "archetype": "BRAWLER",
-          "stats_path": "res://resources/stats_enemy_brawler.tres"
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "patrol_offsets": [[3.2, 0.0, 0.0], [3.2, 0.0, -5.2]]
         },
         {
           "spawner_id": "pier_mid_center",
           "archetype": "RUSHER",
-          "stats_path": "res://resources/stats_enemy_rusher.tres"
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "patrol_offsets": [[0.0, 0.0, 0.0], [0.0, 0.0, -6.5]]
         },
         {
           "spawner_id": "pier_north_heavy",
           "archetype": "HEAVY_LEADER",
-          "stats_path": "res://resources/stats_enemy_heavy.tres"
+          "stats_path": "res://resources/stats_enemy_heavy.tres",
+          "patrol_offsets": [[0.0, 0.0, 0.0], [-2.2, 0.0, 1.8]]
         }
       ]
     },
     {
       "wave_name": "Abordaje — Cubierta del S.S. Nocturno",
       "trigger_zone_id": "ship_deck_trigger",
+      "stealth_patrol": true,
       "trigger_when_alive_lte": 4,
       "delay": 0.35,
       "spawns": [
         {
           "spawner_id": "ship_deck_west",
           "archetype": "RUSHER",
-          "stats_path": "res://resources/stats_enemy_rusher.tres"
+          "stats_path": "res://resources/stats_enemy_rusher.tres",
+          "patrol_offsets": [[0.0, 0.0, 0.0], [1.8, 0.0, -4.8]]
         },
         {
           "spawner_id": "ship_deck_east",
           "archetype": "BRAWLER",
-          "stats_path": "res://resources/stats_enemy_brawler.tres"
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "patrol_offsets": [[0.0, 0.0, 0.0], [-1.8, 0.0, -5.2]]
         },
         {
           "spawner_id": "ship_deck_north",
           "archetype": "BRAWLER",
-          "stats_path": "res://resources/stats_enemy_brawler.tres"
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "patrol_offsets": [[0.0, 0.0, 0.0], [2.4, 0.0, 1.6]]
         }
       ]
     },
     {
       "wave_name": "Tripulación Armada — Escotilla del Barco",
       "trigger_zone_id": "ship_deck_trigger",
+      "combat_only": true,
       "trigger_when_alive_lte": 1,
       "delay": 0.85,
       "spawns": [

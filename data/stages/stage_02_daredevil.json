@@ -2,6 +2,7 @@
   "stage_id": "stage_02_daredevil",
   "stage_name": "Stage 2: Pasillos (3 Pisos)",
   "next_stage_scene": "res://scenes/stages/docks_stage_03.tscn",
+  "start_alert_banner": "STAGE 2: PASILLOS — [C] Sigilo | Usa los cuartos conectados del ala Oeste para flanquear o pelea de frente",
   "camera": {
     "exploration_spring_length": 2.25,
     "combat_spring_length": 2.45,
@@ -27,6 +28,7 @@
   "escalation_waves": [
     {
       "wave_name": "Piso 1 — Puertas Laterales",
+      "combat_only": true,
       "trigger_when_alive_lte": 1,
       "delay": 0.55,
       "spawns": [
@@ -44,6 +46,7 @@
     },
     {
       "wave_name": "Piso 1 — Fondo del Pasillo",
+      "combat_only": true,
       "trigger_when_alive_lte": 1,
       "delay": 0.85,
       "spawns": [
@@ -60,15 +63,17 @@
       ]
     },
     {
-      "wave_name": "Piso 2 — Emboscada en los Apartamentos",
+      "wave_name": "Piso 2 — Patrulla de Apartamentos",
       "trigger_zone_id": "floor2_trigger",
+      "stealth_patrol": true,
       "trigger_when_alive_lte": 4,
-      "delay": 0.35,
+      "delay": 0.25,
       "spawns": [
         {
-          "spawner_id": "f2_door_left_south",
+          "spawner_id": "f2_lounge_center",
           "archetype": "BRAWLER",
-          "stats_path": "res://resources/stats_enemy_brawler.tres"
+          "stats_path": "res://resources/stats_enemy_brawler.tres",
+          "patrol_offsets": [[0.0, 0.0, 0.0], [1.8, 0.0, -2.6], [-1.8, 0.0, -2.6], [0.0, 0.0, 2.2]]
         },
         {
           "spawner_id": "f2_door_right_south",
@@ -76,7 +81,7 @@
           "stats_path": "res://resources/stats_enemy_rusher.tres"
         },
         {
-          "spawner_id": "f2_lounge_center",
+          "spawner_id": "f2_door_left_north",
           "archetype": "BRAWLER",
           "stats_path": "res://resources/stats_enemy_brawler.tres"
         }
@@ -85,11 +90,12 @@
     {
       "wave_name": "Piso 2 — Guardia de Escalera",
       "trigger_zone_id": "floor2_trigger",
+      "combat_only": true,
       "trigger_when_alive_lte": 1,
       "delay": 0.85,
       "spawns": [
         {
-          "spawner_id": "f2_door_left_north",
+          "spawner_id": "f2_door_left_south",
           "archetype": "RUSHER",
           "stats_path": "res://resources/stats_enemy_rusher.tres"
         },
@@ -103,7 +109,7 @@
     {
       "wave_name": "Piso 3 — El Ático de El Carnicero",
       "trigger_zone_id": "floor3_boss_trigger",
-      "trigger_when_alive_lte": 4,
+      "trigger_when_alive_lte": 6,
       "delay": 0.25,
       "spawns": [
         {

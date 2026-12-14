@@ -1525,11 +1525,19 @@ func _execute_arkham_counter_on(attacker: Node3D, plan: Dictionary) -> bool:
 	var style: CombatEnums.CounterStyle = plan.get("style", CombatEnums.CounterStyle.ARM_TRAP_TAKEDOWN) as CombatEnums.CounterStyle
 	var is_ko: bool = bool(plan.get("is_ko_finisher", false))
 
-	# COMBINACIÓN FÍSICA DE AGARRE + ARRASTRE + ESTAMPA: si hay una mesa, caja, barandal o pared cerca,
-	# el jugador agarra físicamente al rival, lo lleva corriendo hasta el objeto y lo estampa según el tipo de superficie!
-	if style != CombatEnums.CounterStyle.LEDGE_THROW_COUNTER and env_component != null and not _is_node_boss(attacker):
-		var slam_surf: Dictionary = env_component.find_environmental_slam_surface(attacker.global_position, _get_forward_dir(), 3.25)
-		if bool(slam_surf.get("found", false)):
+	# CONDICIÓN 1 CUMPLIDA (el NPC atacó y el jugador presionó [E] a tiempo).
+	# Ahora verificamos CONDICIÓN 2: ¿hay un objeto adyacente (prop pequeño, mesa, caja, barandal, puerta o pared) cerca?
+	if env_component != null and not _is_node_boss(attacker):
+		# 2A. Objeto pequeño adyacente (botella, ladrillo, extintor, caja de herramientas) -> golpe brutal con el objeto en contraataque!
+		var adj_prop: ThrowableProp = env_component.find_adjacent_counter_prop(owner_body.global_position, attacker.global_position, 2.10)
+		var slam_surf: Dictionary = env_component.find_environmental_slam_surface(attacker.global_position, _get_forward_dir(), 3.05)
+		var has_surf: bool = bool(slam_surf.get("found", false))
+		var surf_dist: float = float(slam_surf.get("dist", 99.0)) if has_surf else 99.0
+		if adj_prop != null and (not has_surf or owner_body.global_position.distance_to(adj_prop.global_position) <= surf_dist + 0.35):
+			if _try_environmental_prop_counter_smash(attacker, adj_prop):
+				return true
+		# 2B. Mesa, caja, barandal, puerta o pared adyacente -> redirigir el golpe y estampar contra el objeto!
+		if has_surf and style != CombatEnums.CounterStyle.LEDGE_THROW_COUNTER:
 			if try_environmental_grapple_slam(attacker, slam_surf, true):
 				return true
 
@@ -1618,29 +1626,119 @@ func _execute_arkham_counter_on(attacker: Node3D, plan: Dictionary) -> bool:
 	return true
 
 
-## Agarra físicamente al rival (`[E]`), lo lleva corriendo hacia el objeto/superficie (mesa, caja, barandal o pared)
-## y ejecuta una estampa diferenciada con animación dedicada, cámara lenta breve, sacudida e impacto real del objeto.
+## Contraataque ambiental con objeto pequeño adyacente (botella, ladrillo, extintor, caja de herramientas).
+## SOLO puede ocurrir cuando se cumplen las 2 condiciones: contraataque [E] a tiempo + objeto adyacente cerca.
+func _try_environmental_prop_counter_smash(victim: Node3D, prop: ThrowableProp) -> bool:
+	if owner_body == null or victim == null or not is_instance_valid(victim) or prop == null or not is_instance_valid(prop):
+		return false
+	var victim_combat: CombatComponent = _get_combat_component(victim)
+	if victim_combat == null or not victim_combat.is_alive():
+		return false
+
+	prop.is_claimed = true
+	prop.set_held_in_hand(true, owner_body)
+	var total_dur: float = 0.54
+	soft_lock_target = victim
+	_face_target_instantly(victim)
+	_set_state(CombatEnums.CombatState.COUNTERING)
+	_state_timer = total_dur
+	victim_combat.enter_grappled_victim_phase(0, total_dur + 0.08, owner_body)
+	_perform_magnetic_lunge(victim, 1.04, 0.14)
+
+	var prop_title: String = "★ CONTRA CON %s" % prop.display_name.to_upper()
+	counter_choreography_phase.emit(CombatEnums.CounterStyle.SLIP_RIGHT_PULL_CROSS, 0)
+	arkham_counter_executed.emit(victim, {"title": prop_title, "env_object_combo": 1})
+	if target_group == &"enemies":
+		_trigger_counter_slowmo(counter_slowmo_scale, 0.42)
+
+	var att_anim: ProceduralStickmanAnimator = visual_root.get_node_or_null("StickmanAnimator") as ProceduralStickmanAnimator if visual_root != null else null
+	if att_anim != null:
+		att_anim.play_env_interaction(&"env_slam_crate", total_dur)
+
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		prop.set_held_in_hand(false, owner_body)
+		prop.is_claimed = false
+		return false
+
+	# Mover brevemente el prop hacia la mano derecha y estrellarlo en el rostro del atacante en el pico del contraataque
+	var hand_pos: Vector3 = owner_body.global_position + Vector3(0.0, 1.25, 0.0)
+	if owner_body.has_method(&"get_socket_global_position"):
+		var hp_v: Variant = owner_body.call(&"get_socket_global_position", &"hand_r")
+		if hp_v is Vector3:
+			hand_pos = hp_v as Vector3
+	prop.global_position = hand_pos
+
+	tree.create_timer(0.15).timeout.connect(func() -> void:
+		if not is_instance_valid(self) or not is_alive() or not is_instance_valid(victim):
+			return
+		_face_target_instantly(victim)
+		counter_choreography_phase.emit(CombatEnums.CounterStyle.SLIP_RIGHT_PULL_CROSS, 1)
+		if victim_combat != null and victim_combat.is_alive():
+			victim_combat.advance_grappled_victim_phase(1)
+		if is_instance_valid(prop):
+			prop.global_position = victim.global_position + Vector3(0.0, 1.32, 0.0)
+	)
+
+	tree.create_timer(0.30).timeout.connect(func() -> void:
+		if not is_instance_valid(self) or not is_alive() or not is_instance_valid(victim):
+			if is_instance_valid(prop):
+				prop.set_held_in_hand(false, owner_body)
+				prop.is_claimed = false
+			return
+		_face_target_instantly(victim)
+		counter_choreography_phase.emit(CombatEnums.CounterStyle.SLIP_RIGHT_PULL_CROSS, 2)
+		if victim_combat != null and victim_combat.is_alive():
+			victim_combat.advance_grappled_victim_phase(2)
+
+		var fx_pos: Vector3 = victim.global_position + Vector3(0.0, 1.38, 0.0)
+		if is_instance_valid(prop):
+			prop.global_position = fx_pos
+			prop.set_held_in_hand(false, owner_body)
+			prop.remaining_uses = 0
+			prop.call(&"_shatter_prop")
+
+		SoundManager.play_sfx_3d(&"wall_slam", fx_pos, 2.5, 1.18, 100)
+		SoundManager.play_sfx_3d(&"punch_heavy", fx_pos, 2.5, 0.88, 100)
+		camera_impact_impulse.emit(0.64)
+
+		var vic_c: CombatComponent = _get_combat_component(victim)
+		var should_ko: bool = (
+			vic_c != null
+			and (vic_c.current_hp <= vic_c.max_hp * 0.60 or vic_c.current_structure <= vic_c.max_structure * 0.48)
+		)
+		var prop_atk: AttackData = AttackData.new()
+		prop_atk.attack_id = &"env_counter_prop_smash"
+		prop_atk.display_name = prop_title
+		prop_atk.attack_type = CombatEnums.AttackType.ENVIRONMENTAL
+		prop_atk.attack_height = CombatEnums.AttackHeight.HIGH
+		prop_atk.hp_damage = maxf(34.0, vic_c.current_hp + 15.0) if (should_ko and vic_c != null) else 34.0
+		prop_atk.structure_damage = 84.0
+		prop_atk.guard_break = true
+		prop_atk.is_ko_finisher = true
+		prop_atk.knockback_force = 5.8
+
+		var push_d: Vector3 = victim.global_position - owner_body.global_position
+		push_d.y = 0.0
+		push_d = push_d.normalized() if push_d.length_squared() > 0.01 else _get_forward_dir()
+		if victim.has_method(&"receive_hit"):
+			victim.call(&"receive_hit", owner_body, prop_atk, push_d, fx_pos)
+	)
+	return true
+
+
+## Estampa ambiental durante un CONTRAATAQUE `[E]` (exige estrictamente `from_counter == true`):
+## 1) Un NPC atacó y el jugador pulsó `[E]` a tiempo.
+## 2) Existe un objeto/superficie adyacente (mesa, caja, barandal, puerta o pared) cerca.
 func try_environmental_grapple_slam(victim: Node3D, surface: Dictionary, from_counter: bool = false) -> bool:
+	if not from_counter:
+		return false
 	if owner_body == null or victim == null or not is_instance_valid(victim) or not is_alive():
 		return false
 	if not bool(surface.get("found", false)):
 		return false
 	if _is_node_boss(victim):
 		return false
-	if not from_counter:
-		if _env_grapple_slam_cooldown > 0.0:
-			return false
-		if current_state not in [
-			CombatEnums.CombatState.IDLE,
-			CombatEnums.CombatState.MOVING,
-			CombatEnums.CombatState.GUARDING,
-			CombatEnums.CombatState.PLANTED_SLIP,
-		]:
-			return false
-		if not has_stamina(12.0):
-			return false
-		if owner_body.global_position.distance_to(victim.global_position) > 2.35:
-			return false
 
 	var victim_combat: CombatComponent = _get_combat_component(victim)
 	if victim_combat == null or not victim_combat.is_alive():
@@ -1674,9 +1772,32 @@ func try_environmental_grapple_slam(victim: Node3D, surface: Dictionary, from_co
 	var surf_node: Node3D = surface.get("node", null) as Node3D
 
 	# Destinos físicos exactos: víctima pegada a la cara del objeto, jugador justo detrás conduciéndola con las manos
-	var victim_stand_offset: float = 0.36 if surf_kind in ["table", "crate", "railing"] else 0.44
+	var victim_stand_offset: float = 0.42 if surf_kind in ["table", "crate", "railing"] else 0.50
 	var victim_dest: Vector3 = Vector3(contact_pt.x, owner_body.global_position.y, contact_pt.z) + surf_normal * victim_stand_offset
 	var attacker_dest: Vector3 = victim_dest - drive_dir * 0.78
+
+	# Protección anti-clipping: asegurar que ni el jugador ni la víctima traspasen paredes/barreras durante el arrastre
+	var world_slam: World3D = owner_body.get_world_3d()
+	if world_slam != null and world_slam.direct_space_state != null:
+		var sp_slam: PhysicsDirectSpaceState3D = world_slam.direct_space_state
+		var slam_mask: int = 65 if owner_body.is_in_group(&"player") else 1
+		var excl_slam: Array[RID] = [owner_body.get_rid()]
+		if victim is CollisionObject3D:
+			excl_slam.append((victim as CollisionObject3D).get_rid())
+		var q_att: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+			owner_body.global_position + Vector3(0.0, 1.0, 0.0),
+			attacker_dest + Vector3(0.0, 1.0, 0.0),
+			slam_mask
+		)
+		q_att.exclude = excl_slam
+		var h_att: Dictionary = sp_slam.intersect_ray(q_att)
+		if not h_att.is_empty():
+			var hp_a: Vector3 = h_att["position"] as Vector3
+			var back_a: Vector3 = (owner_body.global_position - attacker_dest)
+			back_a.y = 0.0
+			back_a = back_a.normalized() if back_a.length_squared() > 0.001 else -drive_dir
+			attacker_dest = Vector3(hp_a.x, owner_body.global_position.y, hp_a.z) + back_a * 0.46
+			victim_dest = attacker_dest + drive_dir * 0.74
 	var carry_start_vic: Vector3 = owner_body.global_position + drive_dir * 0.74
 	carry_start_vic.y = victim.global_position.y
 

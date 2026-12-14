@@ -582,6 +582,8 @@ func _on_body_entered(body: Node) -> void:
 			_finish_impact(true)
 	elif _launch_grace_timer <= 0.0 and (body.is_in_group(&"env_wall") or linear_velocity.length() > 5.5):
 		SoundManager.play_sfx_3d(&"block_impact" if is_thrown_weapon else &"wall_slam", global_position, -1.5 if is_thrown_weapon else -3.5, 0.95 if is_thrown_weapon else 1.15, 90)
+		if CombatDirector != null:
+			CombatDirector.emit_noise(global_position, 11.5, 1.12, thrower, &"distraction")
 		if is_thrown_weapon:
 			_finish_weapon_surface_impact(body.is_in_group(&"env_wall"))
 		else:
@@ -742,6 +744,8 @@ func _shatter_prop() -> void:
 		return
 	_is_broken = true
 	SoundManager.play_sfx_3d(&"wall_slam", global_position, 0.5, randf_range(1.25, 1.50), 60)
+	if CombatDirector != null:
+		CombatDirector.emit_noise(global_position, 12.0, 1.18, thrower, &"distraction")
 	_spawn_shatter_debris()
 	prop_shattered.emit(self)
 	queue_free()
