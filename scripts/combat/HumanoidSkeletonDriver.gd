@@ -740,6 +740,9 @@ func _process(delta: float) -> void:
 				slerp_rate = maxf(slerp_rate, 48.0)
 			elif _stickman.is_parkour_airborne():
 				slerp_rate = maxf(slerp_rate, 46.0)
+			elif _stickman.get_leg_ik_weight() > 0.5 and slerp_rate >= 55.0:
+				# Las piernas ya vienen suavizadas y clavadas en mundo por el planificador IK: seguir casi 1:1 sin lag extra
+				slerp_rate = 85.0
 			var alpha: float = 1.0 - exp(-slerp_rate * dt)
 			applied_q = prev_q.slerp(target_q, alpha).normalized()
 		_smoothed_bone_rot[bone_idx] = applied_q
@@ -970,20 +973,22 @@ func _compute_grounded_foot_target(
 
 	if pin_active:
 		var pin_char: Vector3 = _visual_root.to_local(pin_world)
+		var stickman_ik_active: bool = _stickman != null and _stickman.get_leg_ik_weight() > 0.5
 		# Mantener cada pie dentro de su carril lateral anatómico natural (cero postura de cangrejo/sumo y cero cruce de piernas)
 		if is_left:
-			pin_char.x = clampf(pin_char.x, -0.24, -0.02)
+			pin_char.x = clampf(pin_char.x, -0.34 if stickman_ik_active else -0.24, -0.02)
 		else:
-			pin_char.x = clampf(pin_char.x, 0.02, 0.24)
+			pin_char.x = clampf(pin_char.x, 0.02, 0.34 if stickman_ik_active else 0.24)
 		var off_xz: Vector2 = Vector2(pin_char.x - fk_foot_char.x, pin_char.z - fk_foot_char.z)
-		var max_pin_stretch: float = 0.16
+		var max_pin_stretch: float = 0.24 if stickman_ik_active else 0.16
 		if off_xz.length() > max_pin_stretch:
 			off_xz = off_xz.normalized() * max_pin_stretch
 			pin_char.x = fk_foot_char.x + off_xz.x
 			pin_char.z = fk_foot_char.z + off_xz.y
 			pin_world = _visual_root.to_global(Vector3(pin_char.x, ground_y, pin_char.z))
-		# Sujeción moderada en caminata para evitar patinaje SIN jamás acortar ni tirar hacia atrás el paso
-		var pin_w: float = smoothstep(0.42, 0.85, plant) * 0.55
+		# Con el planificador IK activo, anclaje firme al suelo (0.90) eliminando deriva por diferencias de escala del modelo 3D
+		var pin_strength: float = 0.90 if stickman_ik_active else 0.55
+		var pin_w: float = smoothstep(0.42, 0.85, plant) * pin_strength
 		target.x = lerpf(fk_foot_char.x, pin_char.x, pin_w)
 		target.z = lerpf(fk_foot_char.z, pin_char.z, pin_w)
 

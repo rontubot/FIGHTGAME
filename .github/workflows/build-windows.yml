@@ -52,7 +52,7 @@ jobs:
           GODOT_BIN="/tmp/godot-cache/Godot_v${{ env.GODOT_TAG }}_linux.x86_64"
           "$GODOT_BIN" --headless --editor --path . --quit || true
           "$GODOT_BIN" --headless --path . --export-release "Windows Desktop" "builds/TheLastManStanding.exe"
-          ls -lh builds/TheLastManStanding.exe
+          ls -lh builds/TheLastManStanding.exe builds/TheLastManStanding.pck
 
       - name: Generate version.json and portable ZIP package
         env:
@@ -74,7 +74,7 @@ jobs:
               json.dump(data, f, indent=2, ensure_ascii=False)
           EOF
           cd builds
-          zip -9 -r TheLastManStanding-Windows.zip TheLastManStanding.exe version.json
+          zip -9 -r TheLastManStanding-Windows.zip TheLastManStanding.exe TheLastManStanding.pck version.json
           ls -lh TheLastManStanding-Windows.zip version.json
 
       - name: Publish rolling 'latest' GitHub Release

@@ -267,6 +267,45 @@ var _on_stair_steps: bool = false
 var _strike_aim_pitch_deg: float = 0.0
 var _guard_aim_pitch_deg: float = 0.0
 
+## Locomoción procedural con pies plantados en el mundo + IK analítico de 2 huesos (cero patinaje real)
+const LEG_THIGH_LEN: float = 0.43
+const LEG_SHIN_LEN: float = 0.43
+const FOOT_ANKLE_H: float = 0.02
+const FOOT_HEEL_OFF: Vector3 = Vector3(0.0, -0.02, 0.055)
+const FOOT_BALL_OFF: Vector3 = Vector3(0.0, -0.02, -0.125)
+const LEG_IK_KEYS: Array[StringName] = [&"hip_l", &"knee_l", &"ankle_l", &"hip_r", &"knee_r", &"ankle_r"]
+var _leg_ik_weight: float = 0.0
+var _feet_ready: bool = false
+var _ft_planted: Array[bool] = [true, true]
+var _ft_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _ft_yaw: Array[float] = [0.0, 0.0]
+var _ft_from: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _ft_from_yaw: Array[float] = [0.0, 0.0]
+var _ft_target: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _ft_target_yaw: Array[float] = [0.0, 0.0]
+var _ft_t: Array[float] = [1.0, 1.0]
+var _ft_dur: Array[float] = [0.3, 0.3]
+var _ft_lift: Array[float] = [0.08, 0.08]
+var _ft_cyclic_swing: Array[bool] = [false, false]
+var _ft_stance_time: Array[float] = [0.0, 0.0]
+var _ft_pitch: Array[float] = [0.0, 0.0]
+var _ik_pelvis_offset: float = 0.0
+var _ik_pelvis_applied: float = 0.0
+var _ft_reach_deficit: Array[float] = [0.0, 0.0]
+var _gait_pelvis_bob: float = 0.0
+var _authored_pelvis_y: float = 0.9
+var _gait_run_w: float = 0.0
+var _gait_duty: float = 0.62
+var _gait_cycle_t: float = 1.0
+var _gait_stride_len: float = 1.56
+var _gait_cyclic: bool = false
+var _gait_cyc_blend: float = 0.0
+var _gait_stealth_w: float = 0.0
+var _gait_sprint_w: float = 0.0
+var _idle_step_cooldown: float = 0.0
+var _leg_prev_rot: Dictionary = {}
+var _prev_target_rot: Dictionary = {}
+
 
 func _ready() -> void:
 	_persona_seed = randf() * TAU
@@ -380,8 +419,6 @@ func set_stealth_mode(enabled: bool) -> void:
 
 
 func set_sprinting(enabled: bool) -> void:
-	if _is_sprinting != enabled:
-		_begin_state_crossfade(0.18)
 	_is_sprinting = enabled
 
 
@@ -739,6 +776,12 @@ func is_upright_grounded() -> bool:
 func get_foot_plant_weight(is_left: bool) -> float:
 	if not is_upright_grounded() or _is_airborne:
 		return 0.0
+	# Con la locomoción IK de pies plantados: estado de apoyo real del planificador (exacto, sin estimar por fase)
+	if _leg_ik_weight > 0.5 and _feet_ready:
+		var fi: int = 0 if is_left else 1
+		if _ft_planted[fi]:
+			return 1.0
+		return smoothstep(0.90, 1.0, _ft_t[fi])
 	# Durante patadas o golpes aéreos, liberar el pie que patea mientras la pierna de apoyo queda 100% clavada al suelo
 	if _combat_state in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.RECOVERY]:
 		var anim_l: String = String(_active_attack_state).to_lower()
@@ -790,7 +833,12 @@ func get_foot_plant_weight(is_left: bool) -> float:
 
 
 func can_pin_stance_feet() -> bool:
-	if not is_upright_grounded() or _is_airborne or _is_sprinting:
+	if not is_upright_grounded() or _is_airborne:
+		return false
+	# Los pies del planificador IK ya están clavados en el mundo: el anclaje es seguro incluso al esprintar
+	if _leg_ik_weight > 0.5 and _feet_ready:
+		return true
+	if _is_sprinting:
 		return false
 	if _combat_state not in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
 		return false
@@ -1226,21 +1274,22 @@ func _process(delta: float) -> void:
 
 	var abs_yaw_rate: float = absf(_smoothed_angular_vel)
 	var is_turning_in_place: bool = (planar_speed <= 0.12 and abs_yaw_rate > 0.55 and not _is_airborne and is_upright_grounded())
+	_gait_stealth_w = move_toward(_gait_stealth_w, 1.0 if _is_stealth_mode else 0.0, 4.2 * dt)
+	_gait_sprint_w = move_toward(_gait_sprint_w, 1.0 if (_is_sprinting and move_ratio > 0.25) else 0.0, (5.5 if _is_sprinting else 4.0) * dt)
+	var ik_owns_steps: bool = _leg_ik_weight > 0.5
 
 	if planar_speed > 0.07:
 		_turn_step_weight = move_toward(_turn_step_weight, 0.0, 6.5 * dt)
-		# Sincronización de zancada con la distancia real recorrida (pasos amplios y poderosos, cero micro-pasos!)
-		var w_stride: float = _get_wounded_loco_weight()
-		var stealth_stride: float = lerpf(1.38, 1.72, clampf((planar_speed - 2.2) / 1.4, 0.0, 1.0))
-		var stride_len: float = lerpf(2.55, 1.55, w_stride) if _is_sprinting else (stealth_stride if _is_stealth_mode else lerpf(lerpf(1.56, 1.04, w_stride), 1.24, _combat_readiness))
+		# Cadencia biomecánica real: longitud de paso y tiempo de apoyo derivados de la velocidad (caminar/trotar/esprintar/sigilo)
+		var stride_len: float = _compute_gait_stride(planar_speed)
 		_step_phase = fposmod(_step_phase + (planar_speed * dt / stride_len) * TAU, TAU)
 		var cur_u_l: float = fposmod(_step_phase / TAU, 1.0)
 		var cur_u_r: float = fposmod(cur_u_l + 0.5, 1.0)
-		var step_imp: float = 1.25 if _is_sprinting else (clampf(0.18 + planar_speed * 0.07, 0.18, 0.44) if _is_stealth_mode else clampf(move_ratio * 0.92, 0.34, 0.96))
-		if cur_u_l < _prev_step_u_l and move_ratio > 0.14:
+		var step_imp: float = _footstep_intensity(planar_speed, move_ratio)
+		if not ik_owns_steps and cur_u_l < _prev_step_u_l and move_ratio > 0.14:
 			footstep_planted.emit(true, step_imp)
 			_apply_footstep_ground_impulse(true, step_imp)
-		if cur_u_r < _prev_step_u_r and move_ratio > 0.14:
+		if not ik_owns_steps and cur_u_r < _prev_step_u_r and move_ratio > 0.14:
 			footstep_planted.emit(false, step_imp)
 			_apply_footstep_ground_impulse(false, step_imp)
 		_prev_step_u_l = cur_u_l
@@ -1252,10 +1301,10 @@ func _process(delta: float) -> void:
 		_step_phase = fposmod(_step_phase + abs_yaw_rate * 2.15 * dt, TAU)
 		var cur_u_lt: float = fposmod(_step_phase / TAU, 1.0)
 		var cur_u_rt: float = fposmod(cur_u_lt + 0.5, 1.0)
-		if cur_u_lt < _prev_step_u_l:
+		if not ik_owns_steps and cur_u_lt < _prev_step_u_l:
 			footstep_planted.emit(true, 0.36 * _turn_step_weight)
 			_apply_footstep_ground_impulse(true, 0.32 * _turn_step_weight)
-		if cur_u_rt < _prev_step_u_r:
+		if not ik_owns_steps and cur_u_rt < _prev_step_u_r:
 			footstep_planted.emit(false, 0.36 * _turn_step_weight)
 			_apply_footstep_ground_impulse(false, 0.32 * _turn_step_weight)
 		_prev_step_u_l = cur_u_lt
@@ -1319,8 +1368,13 @@ func _process(delta: float) -> void:
 	if _state_blend_duration > 0.001 and _state_blend_elapsed < _state_blend_duration and not _state_blend_from.is_empty():
 		var raw_u: float = clampf(_state_blend_elapsed / _state_blend_duration, 0.0, 1.0)
 		target_pose = _blend_poses_organic(_state_blend_from, target_pose, raw_u)
+	# Altura de pelvis: se restaura el estado propio del resorte antes de integrar (el ajuste IK se aplica después, sin retardo)
+	if pelvis != null and absf(_ik_pelvis_applied) > 0.0:
+		pelvis.position.y -= _ik_pelvis_applied
+		_ik_pelvis_applied = 0.0
 	_enforce_anatomical_pose_limits(target_pose)
 	_integrate_spring_physics(target_pose, dt)
+	_update_leg_ik(dt, move_ratio)
 
 
 ## Onda cinética de apoyo en el suelo: cada pisada transmite compresión real a la rodilla/tobillo de apoyo,
@@ -1345,6 +1399,514 @@ func _apply_footstep_ground_impulse(is_left: bool, intensity: float) -> void:
 	var a_key: StringName = &"ankle_l" if is_left else &"ankle_r"
 	_add_joint_impulse(k_key, Vector3(-1.55 * s, 0.0, 0.0))
 	_add_joint_impulse(a_key, Vector3(0.95 * s, 0.0, 0.0))
+
+
+## =====================================================================================
+## LOCOMOCIÓN PROCEDURAL CON PIES PLANTADOS EN EL MUNDO + IK ANALÍTICO DE 2 HUESOS
+## - Cada pie de apoyo queda clavado en coordenadas de mundo (cero patinaje por construcción).
+## - El pie en vuelo viaja con trayectoria de mínimo jerk hacia el punto de aterrizaje predicho
+##   (velocidad + giro del cuerpo), con despegue de punta, golpe de talón y rodilla alineada sobre el pie.
+## - Cadencia, longitud de paso y fase de apoyo salen de la velocidad real (caminar, trotar, esprintar, sigilo, boxeo).
+## - En reposo, giros en el sitio y frenadas: pasos discretos de equilibrio que reacomodan los pies.
+## =====================================================================================
+
+func get_leg_ik_weight() -> float:
+	return _leg_ik_weight
+
+
+func _footstep_intensity(speed: float, move_ratio: float) -> float:
+	if _is_sprinting and move_ratio > 0.25:
+		return 1.25
+	if _is_stealth_mode:
+		return clampf(0.18 + speed * 0.07, 0.18, 0.44)
+	return clampf(move_ratio * 0.92, 0.34, 0.96)
+
+
+## Modelo de marcha humana derivado de datos biomecánicos: longitud de paso ~ lineal con la velocidad,
+## transición caminar -> trotar ~2.2 m/s, fase de apoyo 62% al caminar / 38% al trotar / 32% al esprintar.
+func _compute_gait_stride(speed: float) -> float:
+	var v: float = maxf(0.0, speed)
+	var box_w: float = 0.0 if _is_sprinting else clampf(_combat_readiness, 0.0, 1.0)
+	if _combat_state == CombatEnums.CombatState.GUARDING:
+		box_w = 1.0
+	var stealth_w: float = 0.0 if _is_sprinting else _gait_stealth_w
+	var run_w: float = smoothstep(1.95, 2.9, v)
+	if _is_sprinting:
+		run_w = maxf(run_w, smoothstep(1.2, 2.2, v))
+	var stand_step: float = lerpf(0.30 + 0.28 * v, 0.34 + 0.19 * v, run_w)
+	var stand_duty: float = lerpf(0.62, lerpf(0.42, 0.32, smoothstep(3.4, 5.4, v)), run_w)
+	var crouch_run_w: float = smoothstep(2.2, 3.6, v) * 0.5
+	var crouch_step: float = 0.30 + 0.17 * v
+	var crouch_duty: float = lerpf(0.62, 0.44, smoothstep(1.6, 3.4, v))
+	var box_step: float = 0.30 + 0.16 * v
+	var box_duty: float = 0.56
+
+	var step_len: float = lerpf(stand_step, crouch_step, stealth_w)
+	var duty: float = lerpf(stand_duty, crouch_duty, stealth_w)
+	var rw: float = lerpf(run_w, crouch_run_w, stealth_w)
+	step_len = lerpf(step_len, box_step, box_w)
+	duty = lerpf(duty, box_duty, box_w)
+	rw = lerpf(rw, 0.0, box_w)
+
+	# Pasos laterales y de espaldas: más cortos y rápidos, con más tiempo de doble apoyo
+	if v > 0.05:
+		var dir2: Vector2 = Vector2(_smoothed_local_vel.x, _smoothed_local_vel.z)
+		if dir2.length_squared() > 0.0001:
+			dir2 = dir2.normalized()
+			var lat_abs: float = absf(dir2.x)
+			var back_w: float = clampf(dir2.y, 0.0, 1.0)
+			step_len *= lerpf(1.0, lerpf(0.68, 0.82, box_w), lat_abs) * lerpf(1.0, 0.84, back_w)
+			duty = lerpf(duty, minf(duty, 0.56), lat_abs)
+			rw *= (1.0 - lat_abs * 0.6)
+
+	var w_loco: float = _get_wounded_loco_weight()
+	step_len *= lerpf(1.0, 0.76, w_loco) * _persona_stride_bias
+	step_len = maxf(0.20, step_len)
+	var gait_smooth: float = 1.0 - exp(-10.0 * (1.0 / 60.0))
+	_gait_run_w = lerpf(_gait_run_w, clampf(rw, 0.0, 1.0), gait_smooth)
+	_gait_duty = lerpf(_gait_duty, clampf(duty, 0.28, 0.70), gait_smooth)
+	_gait_stride_len = lerpf(_gait_stride_len, step_len * 2.0, gait_smooth)
+	_gait_cycle_t = _gait_stride_len / maxf(0.08, v)
+	return _gait_stride_len
+
+
+func _compute_leg_ik_target_weight() -> float:
+	if not _built or _is_airborne or not is_upright_grounded():
+		return 0.0
+	if _env_action_type != &"" or _combat_dash_active:
+		return 0.0
+	if _current_stance == CombatEnums.Stance.CROUCHED:
+		return 0.0
+	if _is_planted_stance:
+		return 1.0
+	match _combat_state:
+		CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING, CombatEnums.CombatState.PLANTED_SLIP:
+			return 1.0
+		CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.RECOVERY:
+			var anim_l: String = String(_active_attack_state).to_lower()
+			var is_leg_attack: bool = (
+				anim_l.contains("kick") or anim_l.contains("knee") or anim_l.contains("stomp")
+				or anim_l.contains("superman") or _active_attack_socket in [&"foot_l", &"foot_r", &"knee_l", &"knee_r"]
+			)
+			return 0.0 if is_leg_attack else 0.85
+	return 0.0
+
+
+func _anim_world_yaw() -> float:
+	var f: Vector3 = -global_transform.basis.z
+	f.y = 0.0
+	if f.length_squared() < 0.000001:
+		return 0.0
+	return atan2(-f.x, -f.z)
+
+
+func _anim_world_scale() -> float:
+	return maxf(0.05, global_transform.basis.get_scale().y)
+
+
+## Postura neutra de pies (x, z, yaw) en el marco del personaje: relajado, sigilo agachado y guardia ortodoxa de boxeo.
+func _rest_foot_local(i: int, speed: float) -> Vector3:
+	var side: float = -1.0 if i == 0 else 1.0
+	var box_w: float = 0.0 if _is_sprinting else clampf(_combat_readiness, 0.0, 1.0)
+	if _combat_state == CombatEnums.CombatState.GUARDING:
+		box_w = 1.0
+	var stealth_w: float = 0.0 if _is_sprinting else _gait_stealth_w
+
+	var rx: float = 0.108 * side
+	var rz: float = 0.0 if i == 0 else 0.012
+	var ryaw: float = deg_to_rad(-side * 7.0)
+	var sx: float = 0.158 * side
+	var sz: float = -0.09 if i == 0 else 0.06
+	var syaw: float = deg_to_rad(6.0) if i == 0 else deg_to_rad(-14.0)
+	var bx: float = -0.135 if i == 0 else 0.152
+	var bz: float = -0.16 if i == 0 else 0.24
+	var byaw: float = deg_to_rad(-18.0) if i == 0 else deg_to_rad(-38.0)
+
+	var x: float = lerpf(rx, sx, stealth_w)
+	var z: float = lerpf(rz, sz, stealth_w)
+	var yaw: float = lerpf(ryaw, syaw, stealth_w)
+	x = lerpf(x, bx, box_w)
+	z = lerpf(z, bz, box_w)
+	yaw = lerpf(yaw, byaw, box_w)
+
+	# Al desplazarse, la base de apoyo se estrecha (las pisadas convergen hacia la línea media al trotar)
+	var move_w: float = smoothstep(0.25, 1.4, speed) * (1.0 - box_w)
+	x *= lerpf(1.0, lerpf(0.80, 0.50, _gait_run_w), move_w)
+	z *= (1.0 - move_w * 0.85)
+	yaw *= lerpf(1.0, 0.50, move_w * _gait_run_w)
+	return Vector3(x, z, yaw)
+
+
+func _ground_y_world_at_local(lp: Vector3, i: int, use_steps: bool) -> float:
+	var gy: float = -lp.z * tan(_env_slope_pitch) + lp.x * tan(_env_slope_roll)
+	if use_steps and (_on_stair_steps or absf(_foot_step_l_y) > 0.025 or absf(_foot_step_r_y) > 0.025):
+		gy = _foot_step_l_y if i == 0 else _foot_step_r_y
+	gy = clampf(gy, -0.45, 0.45)
+	return (global_transform * Vector3(lp.x, gy, lp.z)).y
+
+
+## Punto de aterrizaje predicho (mundo) para el pie `i`: posición del cuerpo al aterrizar + adelanto de media fase de apoyo.
+func _compute_foot_target_world(i: int, t_remaining: float, lead_time: float, speed: float) -> Vector4:
+	var rest: Vector3 = _rest_foot_local(i, speed)
+	var dyaw: float = clampf(_angular_vel_y * t_remaining, -0.9, 0.9)
+	var v_loc: Vector3 = Vector3(_local_velocity.x, 0.0, _local_velocity.z)
+	var disp: Vector3 = v_loc.rotated(Vector3.UP, dyaw * 0.5) * t_remaining
+	var lead: Vector3 = v_loc.rotated(Vector3.UP, dyaw) * lead_time
+	var max_lead: float = lerpf(0.50, 0.70, _gait_run_w) * lerpf(1.0, 0.80, _gait_stealth_w)
+	if lead.length() > max_lead:
+		lead = lead.normalized() * max_lead
+	var rel_body: Vector3 = Vector3(rest.x, 0.0, rest.y) + lead.rotated(Vector3.UP, -dyaw)
+	# Jamás cruzar las piernas: cada pie se mantiene en su carril lateral anatómico
+	if i == 0:
+		rel_body.x = clampf(rel_body.x, -0.42, -0.035)
+	else:
+		rel_body.x = clampf(rel_body.x, 0.035, 0.42)
+	var lp: Vector3 = disp + rel_body.rotated(Vector3.UP, dyaw)
+	var wy: float = _ground_y_world_at_local(lp, i, false)
+	var wp: Vector3 = global_transform * Vector3(lp.x, 0.0, lp.z)
+	wp.y = wy + FOOT_ANKLE_H * _anim_world_scale()
+	return Vector4(wp.x, wp.y, wp.z, _anim_world_yaw() + dyaw + rest.z)
+
+
+func _init_feet_from_fk() -> void:
+	var my_yaw: float = _anim_world_yaw()
+	var sy: float = _anim_world_scale()
+	for i: int in range(2):
+		var ank: Node3D = ankle_l if i == 0 else ankle_r
+		if ank == null:
+			continue
+		var p: Vector3 = ank.global_position
+		var lp: Vector3 = to_local(p)
+		var gy: float = _ground_y_world_at_local(lp, i, true)
+		_ft_pos[i] = Vector3(p.x, gy + FOOT_ANKLE_H * sy, p.z)
+		var f: Vector3 = -ank.global_transform.basis.z
+		f.y = 0.0
+		_ft_yaw[i] = atan2(-f.x, -f.z) if f.length_squared() > 0.0001 else my_yaw
+		_ft_planted[i] = true
+		_ft_t[i] = 1.0
+		_ft_stance_time[i] = 0.30
+		_ft_pitch[i] = 0.0
+		_ft_from[i] = _ft_pos[i]
+		_ft_target[i] = _ft_pos[i]
+		_ft_target_yaw[i] = _ft_yaw[i]
+		_ft_cyclic_swing[i] = false
+	_idle_step_cooldown = 0.12
+	_feet_ready = true
+
+
+func _begin_foot_swing(i: int, duration: float, lift: float, cyclic: bool, speed: float) -> void:
+	_ft_planted[i] = false
+	_ft_t[i] = 0.0
+	_ft_dur[i] = clampf(duration, 0.10, 0.60)
+	_ft_lift[i] = clampf(lift, 0.02, 0.42)
+	_ft_cyclic_swing[i] = cyclic
+	_ft_from[i] = _ft_pos[i]
+	_ft_from_yaw[i] = _ft_yaw[i]
+	var stance_dur: float = clampf(_gait_duty * _gait_cycle_t, 0.10, 1.2)
+	var lead_t: float = stance_dur * _gait_lead_factor() if cyclic else clampf(speed / 0.30, 0.0, 1.0) * 0.12
+	var tgt: Vector4 = _compute_foot_target_world(i, _ft_dur[i], lead_t, speed)
+	_ft_target[i] = Vector3(tgt.x, tgt.y, tgt.z)
+	_ft_target_yaw[i] = tgt.w
+
+
+## Fracción del desplazamiento de apoyo que el pie aterriza POR DELANTE de la cadera
+## (al caminar ~42%: el resto lo cubre el despegue de punta; al correr ~36%: se pisa bajo la cadera y se empuja largo atrás).
+func _gait_lead_factor() -> float:
+	var box_w: float = 0.0 if _is_sprinting else clampf(_combat_readiness, 0.0, 1.0)
+	return lerpf(lerpf(0.36, 0.32, _gait_run_w), 0.48, box_w)
+
+
+func _plant_foot(i: int, speed: float, move_ratio: float) -> void:
+	_ft_planted[i] = true
+	_ft_t[i] = 1.0
+	_ft_stance_time[i] = 0.0
+	_ft_pos[i] = _ft_target[i]
+	_ft_yaw[i] = _ft_target_yaw[i]
+	var imp: float = _footstep_intensity(speed, move_ratio) if _ft_cyclic_swing[i] else (0.26 if not _is_stealth_mode else 0.16)
+	footstep_planted.emit(i == 0, imp)
+	_apply_footstep_ground_impulse(i == 0, imp * (1.0 if _ft_cyclic_swing[i] else 0.55))
+
+
+func _foot_rest_error_local(i: int, speed: float) -> float:
+	var rest: Vector3 = _rest_foot_local(i, speed)
+	var lp: Vector3 = to_local(_ft_pos[i])
+	return Vector2(lp.x - rest.x, lp.z - rest.y).length()
+
+
+static func _min_jerk(t: float) -> float:
+	var tc: float = clampf(t, 0.0, 1.0)
+	return tc * tc * tc * (10.0 + tc * (-15.0 + tc * 6.0))
+
+
+func _update_foot_planner(dt: float, move_ratio: float) -> void:
+	var speed: float = Vector2(_local_velocity.x, _local_velocity.z).length()
+	var sy: float = _anim_world_scale()
+	var my_yaw: float = _anim_world_yaw()
+	var allow_steps: bool = _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING] and not _is_planted_stance
+	_gait_cyclic = allow_steps and speed > (0.16 if _gait_cyclic else 0.26)
+	_gait_cyc_blend = move_toward(_gait_cyc_blend, 1.0 if _gait_cyclic else 0.0, (7.0 if _gait_cyclic else 4.0) * dt)
+	if speed > 0.07:
+		_compute_gait_stride(speed)
+	var duty: float = _gait_duty
+	var cyc_t: float = _gait_cycle_t
+	var stance_dur: float = clampf(duty * cyc_t, 0.10, 1.2)
+	var swing_dur: float = clampf((1.0 - duty) * cyc_t, 0.11, 0.50)
+	var u_base: float = fposmod(_step_phase / TAU, 1.0)
+	var box_w: float = 0.0 if _is_sprinting else clampf(_combat_readiness, 0.0, 1.0)
+	var cyc_lift: float = lerpf(0.075 + 0.018 * speed, 0.10 + 0.05 * speed, _gait_run_w)
+	cyc_lift = lerpf(cyc_lift, 0.055 + 0.015 * speed, _gait_stealth_w * (1.0 - _gait_sprint_w))
+	cyc_lift = lerpf(cyc_lift, 0.05, box_w)
+	var step_hold_lim: float = deg_to_rad(52.0)
+
+	for i: int in range(2):
+		var other: int = 1 - i
+		var u: float = fposmod(u_base + (0.0 if i == 0 else 0.5), 1.0)
+		if _ft_planted[i]:
+			_ft_stance_time[i] += dt
+			# En escalones físicos: la suela sigue la huella real medida bajo cada pie
+			if _on_stair_steps or absf(_foot_step_l_y) > 0.025 or absf(_foot_step_r_y) > 0.025:
+				var lp_s: Vector3 = to_local(_ft_pos[i])
+				var gy_s: float = _ground_y_world_at_local(lp_s, i, true) + FOOT_ANKLE_H * sy
+				_ft_pos[i].y = lerpf(_ft_pos[i].y, gy_s, 1.0 - exp(-12.0 * dt))
+			# Pivote sobre la bola del pie si la cadera se tuerce más allá de lo anatómico
+			var rel_yaw: float = wrapf(_ft_yaw[i] - my_yaw, -PI, PI)
+			if absf(rel_yaw) > step_hold_lim:
+				_ft_yaw[i] = my_yaw + clampf(rel_yaw, -step_hold_lim, step_hold_lim)
+			if _gait_cyclic:
+				var want_lift: bool = false
+				var lift_dur: float = swing_dur
+				if u >= duty and u < minf(0.995, duty + 0.32):
+					if _ft_planted[other] or _gait_run_w > 0.35:
+						want_lift = true
+						lift_dur = clampf((1.0 - u) * cyc_t, 0.11, 0.50)
+				if not want_lift and _ft_planted[other]:
+					var stretch_lim: float = lerpf(0.70, 0.95, _gait_run_w) * lerpf(1.0, 0.82, _gait_stealth_w)
+					if _foot_rest_error_local(i, speed) > stretch_lim:
+						want_lift = true
+						lift_dur = clampf(swing_dur * 0.8, 0.12, 0.30)
+				# La pierna trasera ya no alcanza el suelo: despega antes (nunca se arrastra ni se estira de forma imposible)
+				if not want_lift and _ft_reach_deficit[i] > 0.012 and _ft_stance_time[i] > stance_dur * 0.35 and (_ft_planted[other] or _gait_run_w > 0.35):
+					want_lift = true
+					lift_dur = clampf(swing_dur, 0.11, 0.45)
+				if want_lift:
+					_begin_foot_swing(i, lift_dur, cyc_lift, true, speed)
+		else:
+			var adv: float = dt / maxf(0.08, _ft_dur[i])
+			# Re-sincronizar suavemente con la fase global si el pie se retrasó (sin jamás dar saltos bruscos de velocidad)
+			if _gait_cyclic and _ft_cyclic_swing[i] and u < duty * 0.45 and _ft_t[i] > 0.35:
+				adv *= 1.38
+			_ft_t[i] = minf(1.0, _ft_t[i] + adv)
+			var t_rem: float = (1.0 - _ft_t[i]) * _ft_dur[i]
+			var lead_t: float = stance_dur * _gait_lead_factor() if _gait_cyclic else clampf(speed / 0.30, 0.0, 1.0) * 0.12
+			var tgt: Vector4 = _compute_foot_target_world(i, t_rem, lead_t, speed)
+			var k_t: float = 1.0 - exp(-26.0 * dt)
+			_ft_target[i] = _ft_target[i].lerp(Vector3(tgt.x, tgt.y, tgt.z), k_t)
+			_ft_target_yaw[i] = lerp_angle(_ft_target_yaw[i], tgt.w, k_t)
+			var heel_kick: float = (0.45 * _gait_run_w) if _ft_cyclic_swing[i] else 0.0
+			var s: float = _min_jerk(pow(_ft_t[i], 1.0 + heel_kick))
+			var pos: Vector3 = _ft_from[i].lerp(_ft_target[i], s)
+			pos.y += _ft_lift[i] * sy * sin(PI * pow(_ft_t[i], 0.78))
+			_ft_pos[i] = pos
+			_ft_yaw[i] = lerp_angle(_ft_from_yaw[i], _ft_target_yaw[i], s)
+			if _ft_t[i] >= 1.0:
+				_plant_foot(i, speed, move_ratio)
+
+	# Pasos discretos de equilibrio: reposo, frenada, arrastre lento o giro en el sitio
+	if not _gait_cyclic and allow_steps:
+		_idle_step_cooldown = maxf(0.0, _idle_step_cooldown - dt)
+		if _ft_planted[0] and _ft_planted[1] and _idle_step_cooldown <= 0.0:
+			var best_i: int = -1
+			var best_score: float = 1.0
+			var best_err: float = 0.0
+			for i2: int in range(2):
+				var lead_t2: float = clampf(speed / 0.30, 0.0, 1.0) * 0.14
+				var tg2: Vector4 = _compute_foot_target_world(i2, 0.25, lead_t2, speed)
+				var lp_cur: Vector3 = to_local(_ft_pos[i2])
+				var lp_tg: Vector3 = to_local(Vector3(tg2.x, tg2.y, tg2.z))
+				var pos_err: float = Vector2(lp_cur.x - lp_tg.x, lp_cur.z - lp_tg.z).length()
+				var yaw_err: float = absf(angle_difference(_ft_yaw[i2], tg2.w))
+				var score: float = pos_err / 0.10 + yaw_err / deg_to_rad(24.0)
+				if score > best_score:
+					best_score = score
+					best_i = i2
+					best_err = pos_err
+			if best_i >= 0:
+				var d_err: float = clampf(best_err / 0.30, 0.0, 1.0)
+				_begin_foot_swing(best_i, lerpf(0.24, 0.30, d_err), lerpf(0.045, 0.085, d_err), false, speed)
+				_idle_step_cooldown = 0.04
+
+	# Rodamiento talón -> planta -> punta (heel-strike, apoyo plano, despegue de punta)
+	var run_w: float = _gait_run_w
+	var strike_pitch: float = deg_to_rad(lerpf(lerpf(13.0, 4.0, run_w), 6.0, _gait_stealth_w)) * (1.0 - box_w * 0.7)
+	var toe_pitch: float = deg_to_rad(lerpf(lerpf(34.0, 50.0, run_w), 26.0, _gait_stealth_w)) * (1.0 - box_w * 0.5)
+	var rise_start: float = lerpf(0.58, 0.40, run_w)
+	for i3: int in range(2):
+		var target_pitch: float = 0.0
+		if _ft_planted[i3]:
+			var p: float = clampf(_ft_stance_time[i3] / stance_dur, 0.0, 1.0)
+			if p < 0.14:
+				target_pitch = strike_pitch * (1.0 - smoothstep(0.0, 0.14, p)) * (1.0 - run_w * 0.6)
+			elif p > rise_start:
+				target_pitch = -toe_pitch * smoothstep(rise_start, 1.05, p)
+			target_pitch *= _gait_cyc_blend
+		elif _ft_cyclic_swing[i3]:
+			target_pitch = lerpf(-toe_pitch * 0.9, strike_pitch, smoothstep(0.20, 0.85, _ft_t[i3])) * _gait_cyc_blend
+		else:
+			target_pitch = -0.10 * sin(PI * _ft_t[i3])
+		_ft_pitch[i3] = lerpf(_ft_pitch[i3], target_pitch, 1.0 - exp(-28.0 * dt))
+
+	# Compresión elástica: al trotar/esprintar la rodilla de apoyo cede a mitad del apoyo (modelo masa-resorte)
+	var bob: float = 0.0
+	if _gait_cyclic:
+		var comp: float = lerpf(0.010, 0.050, run_w) * lerpf(1.0, 0.6, _gait_stealth_w)
+		for i4: int in range(2):
+			if _ft_planted[i4]:
+				var p4: float = clampf(_ft_stance_time[i4] / stance_dur, 0.0, 1.0)
+				bob -= comp * sin(PI * p4)
+		if not _ft_planted[0] and not _ft_planted[1]:
+			bob += 0.012 * run_w
+	_gait_pelvis_bob = lerpf(_gait_pelvis_bob, bob * _gait_cyc_blend, 1.0 - exp(-20.0 * dt))
+
+
+## Posición final del tobillo (mundo) aplicando el rodamiento del pie sobre talón o bola según el pitch.
+func _foot_ankle_world(i: int) -> Vector3:
+	var anchor: Vector3 = _ft_pos[i]
+	var pitch: float = _ft_pitch[i]
+	if absf(pitch) < 0.0005:
+		return anchor
+	var s: float = _anim_world_scale()
+	var yb: Basis = Basis(Vector3.UP, _ft_yaw[i])
+	var pivot_local: Vector3 = FOOT_HEEL_OFF if pitch > 0.0 else FOOT_BALL_OFF
+	var rot_rel: Vector3 = Basis(Vector3.RIGHT, pitch) * (-pivot_local)
+	return anchor + yb * ((pivot_local + rot_rel) * s)
+
+
+func _update_leg_ik(dt: float, move_ratio: float) -> void:
+	if not _built or pelvis == null or hip_l == null or hip_r == null:
+		return
+	var target_w: float = _compute_leg_ik_target_weight()
+	if target_w > 0.01 and not _feet_ready:
+		_init_feet_from_fk()
+	var w_rate: float = 9.0 if target_w > _leg_ik_weight else 12.0
+	_leg_ik_weight = move_toward(_leg_ik_weight, target_w, w_rate * dt)
+	if _leg_ik_weight <= 0.001:
+		_feet_ready = false
+		_ik_pelvis_offset = lerpf(_ik_pelvis_offset, 0.0, 1.0 - exp(-10.0 * dt))
+		_gait_pelvis_bob = lerpf(_gait_pelvis_bob, 0.0, 1.0 - exp(-10.0 * dt))
+		_leg_prev_rot.clear()
+		return
+
+	_update_foot_planner(dt, move_ratio)
+
+	# Alcance real de las piernas plantadas: baja la pelvis lo justo para no estirar la rodilla de forma robótica
+	var reach: float = (LEG_THIGH_LEN + LEG_SHIN_LEN) * 0.972
+	var pel_b: Basis = pelvis.transform.basis.orthonormalized()
+	var max_pel_y: float = INF
+	var ankles_local: Array[Vector3] = []
+	var box_w2: float = 0.0 if _is_sprinting else clampf(_combat_readiness, 0.0, 1.0)
+	var max_drop: float = lerpf(0.12, lerpf(lerpf(0.06, 0.085, _gait_run_w), 0.10, _gait_stealth_w), _gait_cyc_blend)
+	max_drop = lerpf(max_drop, 0.08, box_w2 * _gait_cyc_blend)
+	for i: int in range(2):
+		var a_loc: Vector3 = to_local(_foot_ankle_world(i))
+		ankles_local.append(a_loc)
+		_ft_reach_deficit[i] = 0.0
+		var support: bool = _ft_planted[i] or _ft_t[i] > 0.86
+		if not support:
+			continue
+		var hip_off: Vector3 = pel_b * (hip_l.position if i == 0 else hip_r.position)
+		var hx: float = pelvis.position.x + hip_off.x - a_loc.x
+		var hz: float = pelvis.position.z + hip_off.z - a_loc.z
+		var vert: float = sqrt(maxf(0.0016, reach * reach - (hx * hx + hz * hz)))
+		var need_pel_y: float = a_loc.y + vert - hip_off.y
+		max_pel_y = minf(max_pel_y, need_pel_y)
+		_ft_reach_deficit[i] = maxf(0.0, (pelvis.position.y - max_drop) - need_pel_y)
+	var off_target: float = 0.0
+	if max_pel_y < INF:
+		off_target = clampf(max_pel_y - pelvis.position.y, -max_drop, 0.0)
+	# Bajar es inmediato (la pierna de apoyo nunca se queda corta); recuperar altura es suave y orgánico
+	var off_rate: float = 60.0 if off_target < _ik_pelvis_offset else 14.0
+	_ik_pelvis_offset = lerpf(_ik_pelvis_offset, off_target, 1.0 - exp(-off_rate * dt))
+	_ik_pelvis_applied = (_ik_pelvis_offset + _gait_pelvis_bob) * _leg_ik_weight
+	pelvis.position.y += _ik_pelvis_applied
+
+	var my_yaw: float = _anim_world_yaw()
+	for i2: int in range(2):
+		var rel_yaw: float = wrapf(_ft_yaw[i2] - my_yaw, -PI, PI)
+		_solve_leg_ik(i2, ankles_local[i2], rel_yaw, _ft_pitch[i2], dt)
+
+
+## IK analítico exacto de 2 huesos (cadera-rodilla-tobillo) con polo de rodilla alineado sobre la punta del pie.
+func _solve_leg_ik(i: int, target_local: Vector3, foot_rel_yaw: float, foot_pitch: float, dt: float) -> void:
+	var hip_n: Node3D = hip_l if i == 0 else hip_r
+	var knee_n: Node3D = knee_l if i == 0 else knee_r
+	var ankle_n: Node3D = ankle_l if i == 0 else ankle_r
+	if hip_n == null or knee_n == null or ankle_n == null:
+		return
+	var side: float = -1.0 if i == 0 else 1.0
+	var pel_b: Basis = pelvis.transform.basis.orthonormalized()
+	var hip_pos: Vector3 = pelvis.transform * hip_n.position
+	var d: Vector3 = target_local - hip_pos
+	var dist: float = d.length()
+	if dist < 0.0001:
+		return
+	var l1: float = LEG_THIGH_LEN
+	var l2: float = LEG_SHIN_LEN
+	var max_leg: float = l1 + l2
+	var soft_start: float = max_leg * 0.935
+	var soft_cap: float = max_leg * 0.992
+	var dist_c: float = clampf(dist, 0.20, soft_cap)
+	if dist > soft_start:
+		var span: float = soft_cap - soft_start
+		dist_c = soft_start + span * tanh((dist - soft_start) / span)
+	var d_hat: Vector3 = d / dist
+	var foot_fwd: Vector3 = Vector3(-sin(foot_rel_yaw), 0.0, -cos(foot_rel_yaw))
+	var pole: Vector3 = (foot_fwd + Vector3(side * 0.10, 0.0, 0.0)).normalized()
+	var n: Vector3 = d_hat.cross(pole)
+	if n.length_squared() < 0.00001:
+		n = pel_b.x
+	n = n.normalized()
+	var cos_a: float = clampf((l1 * l1 + dist_c * dist_c - l2 * l2) / (2.0 * l1 * dist_c), -1.0, 1.0)
+	var thigh_dir: Vector3 = d_hat.rotated(n, acos(cos_a))
+	var cos_k: float = clampf((l1 * l1 + l2 * l2 - dist_c * dist_c) / (2.0 * l1 * l2), -1.0, 1.0)
+	var flex: float = PI - acos(cos_k)
+
+	var y_ax: Vector3 = -thigh_dir
+	var x_ax: Vector3 = (n - y_ax * n.dot(y_ax)).normalized()
+	var z_ax: Vector3 = x_ax.cross(y_ax)
+	var hip_global: Basis = Basis(x_ax, y_ax, z_ax)
+	var hip_e: Vector3 = (pel_b.inverse() * hip_global).get_euler()
+	hip_e.x = clampf(hip_e.x, deg_to_rad(-60.0), deg_to_rad(125.0))
+	hip_e.y = clampf(hip_e.y, deg_to_rad(-55.0), deg_to_rad(55.0))
+	hip_e.z = clampf(hip_e.z, deg_to_rad(-45.0), deg_to_rad(45.0))
+	var knee_e: Vector3 = Vector3(-flex, 0.0, 0.0)
+	var hip_applied: Basis = pel_b * Basis.from_euler(hip_e)
+	var knee_global: Basis = hip_applied * Basis.from_euler(knee_e)
+	var foot_b: Basis = Basis(Vector3.UP, foot_rel_yaw) * Basis(Vector3.RIGHT, foot_pitch)
+	var ankle_e: Vector3 = (knee_global.inverse() * foot_b).get_euler()
+	ankle_e.x = clampf(ankle_e.x, deg_to_rad(-55.0), deg_to_rad(58.0))
+	ankle_e.y = clampf(ankle_e.y, deg_to_rad(-35.0), deg_to_rad(35.0))
+	ankle_e.z = clampf(ankle_e.z, deg_to_rad(-28.0), deg_to_rad(28.0))
+
+	var w: float = _leg_ik_weight
+	var nodes: Array[Node3D] = [hip_n, knee_n, ankle_n]
+	var eulers: Array[Vector3] = [hip_e, knee_e, ankle_e]
+	var is_planted_leg: bool = _ft_planted[i]
+	var land_lock: float = smoothstep(0.62, 0.94, _ft_t[i])
+	var swing_alpha: float = lerpf(1.0 - exp(-40.0 * dt), 1.0, land_lock)
+	for j: int in range(3):
+		var key: StringName = LEG_IK_KEYS[i * 3 + j]
+		var nd: Node3D = nodes[j]
+		var sp: Vector3 = nd.rotation
+		var ik: Vector3 = eulers[j]
+		var out: Vector3 = Vector3(lerp_angle(sp.x, ik.x, w), lerp_angle(sp.y, ik.y, w), lerp_angle(sp.z, ik.z, w))
+		var prev: Vector3 = _leg_prev_rot.get(key, out) as Vector3
+		if not is_planted_leg and swing_alpha < 0.999:
+			out = Vector3(lerp_angle(prev.x, out.x, swing_alpha), lerp_angle(prev.y, out.y, swing_alpha), lerp_angle(prev.z, out.z, swing_alpha))
+		nd.rotation = out
+		if _springs.has(key):
+			var entry: Dictionary = _springs[key] as Dictionary
+			entry["vel"] = ((out - prev) / maxf(0.004, dt)).limit_length(30.0)
+		_leg_prev_rot[key] = out
 
 
 ## Overlay de acoplamiento físico completo al arrancar, frenar, girar, estar en el aire o absorber un aterrizaje.
@@ -1686,9 +2248,15 @@ func _update_idle_and_feint_timers(dt: float, move_ratio: float) -> void:
 
 
 func _compute_target_pose(move_ratio: float, delta: float) -> Dictionary:
-	# Transición escalonada biomecánica de postura relajada/sigilo -> guardia de combate:
+	# Transición continua y orgánica entre caminata callejera, sigilo agachado y guardia de combate:
 	# 1) Pies y cadera bajan centro de gravedad -> 2) Torso y mentón se perfilan -> 3) Brazos suben en arco
-	var relaxed_pose: Dictionary = _pose_stealth_crouch(move_ratio) if _is_stealth_mode else _pose_relaxed_street(move_ratio)
+	var relaxed_pose: Dictionary
+	if _gait_stealth_w <= 0.005:
+		relaxed_pose = _pose_relaxed_street(move_ratio)
+	elif _gait_stealth_w >= 0.995:
+		relaxed_pose = _pose_stealth_crouch(move_ratio)
+	else:
+		relaxed_pose = _blend_poses_organic(_pose_relaxed_street(move_ratio), _pose_stealth_crouch(move_ratio), _gait_stealth_w)
 	var boxing_pose: Dictionary = _pose_real_boxer_stance(move_ratio)
 	var base_pose: Dictionary = _blend_combat_readiness_staggered(relaxed_pose, boxing_pose, _combat_readiness)
 
@@ -1773,12 +2341,13 @@ func _compute_target_pose(move_ratio: float, delta: float) -> Dictionary:
 	if _current_stance == CombatEnums.Stance.CROUCHED:
 		return _pose_boxing_evasion(CombatEnums.DodgeManeuver.DUCK)
 
-	if _is_sprinting and move_ratio > 0.25 and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
+	if _gait_sprint_w > 0.005 and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
 		var sprint_pose: Dictionary = _pose_athletic_sprint(move_ratio)
-		_apply_door_push_overlay(sprint_pose)
-		_apply_held_prop_carry_overlay(sprint_pose)
-		_apply_vital_condition_overlay(sprint_pose)
-		return sprint_pose
+		var blended_run: Dictionary = sprint_pose if _gait_sprint_w >= 0.995 else _blend_poses_organic(base_pose, sprint_pose, _gait_sprint_w)
+		_apply_door_push_overlay(blended_run)
+		_apply_held_prop_carry_overlay(blended_run)
+		_apply_vital_condition_overlay(blended_run)
+		return blended_run
 
 	_apply_door_push_overlay(base_pose)
 	_apply_held_prop_carry_overlay(base_pose)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -2062,6 +2063,40 @@ namespace TheLastManStandingLauncher
                 });
                 waitThread.IsBackground = true;
                 waitThread.Start();
+            }
+            catch (Win32Exception wex)
+            {
+                ShowInTaskbar = true;
+                Show();
+                if (wex.NativeErrorCode == 4551)
+                {
+                    DialogResult openDir = MessageBox.Show(
+                        "Windows 11 bloqueó la ejecución del juego mediante 'Control inteligente de aplicaciones' (Smart App Control).\n\n" +
+                        "¿Por qué ocurre?\n" +
+                        "Este es un juego independiente cuyo ejecutable aún no tiene una firma digital comercial de Microsoft.\n\n" +
+                        "Cómo solucionarlo:\n" +
+                        "1. Abre Seguridad de Windows → Control de aplicaciones y navegador → Configuración de Control inteligente de aplicaciones.\n" +
+                        "2. Si está en 'Activado', Windows 11 bloquea ejecutables sin firma digital (sin permitir excepciones individuales).\n" +
+                        "3. También puedes verificar en Propiedades del .exe si aparece la casilla 'Desbloquear'.\n\n" +
+                        "¿Deseas abrir la carpeta del juego ahora?",
+                        "Bloqueado por Control de aplicaciones de Windows",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning
+                    );
+                    if (openDir == DialogResult.Yes)
+                    {
+                        OpenGameFolder();
+                    }
+                }
+                else
+                {
+                    MessageBox.Show(
+                        "No se pudo iniciar el juego (código " + wex.NativeErrorCode + "):\n\n" + wex.Message,
+                        "Error al ejecutar",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error
+                    );
+                }
             }
             catch (Exception ex)
             {
