@@ -158,6 +158,8 @@ func _on_player_died(_victim: Node3D) -> void:
 		_settings_btn.visible = false
 		_next_stage_btn.visible = false
 		_retry_btn.text = "REINTENTAR STAGE"
+		if _stage_mgr != null and not _stage_mgr.get_defeat_report().is_empty():
+			_show_survival_results(_stage_mgr.get_defeat_report())
 		_esc_hint_label.visible = false
 		_show_overlay_animated()
 		get_tree().paused = true
@@ -165,16 +167,54 @@ func _on_player_died(_victim: Node3D) -> void:
 	)
 
 
+## Resultado de la prueba de resistencia: tiempo aguantado y rivales incapacitados en grande, con récord.
+func _show_survival_results(report: Dictionary) -> void:
+	var gold: Color = Color(1.0, 0.74, 0.30, 1.0)
+	var kos: int = int(report.get("kos", 0))
+	var is_record: bool = bool(report.get("record_time", false)) or bool(report.get("record_kos", false))
+	_kicker_label.text = "NUEVO RÉCORD" if is_record else "HAS CAÍDO"
+	if is_record:
+		_apply_overlay_theme(gold)
+	_title_label.text = "FIN DE LA PELEA"
+	_title_label.add_theme_font_size_override("font_size", 30)
+	_title_label.modulate = Color(0.97, 0.98, 1.0, 1.0)
+	_stats_label.visible = false
+	_subtitle_label.text = "Mejor marca: %s aguantados  ·  %d incapacitados" % [
+		SurvivalStageManager.format_time(float(report.get("best_time", 0.0))), int(report.get("best_kos", 0)),
+	]
+	_retry_btn.text = "VOLVER A LA JAULA"
+	var col: Node = _title_label.get_parent()
+	var at: int = _title_label.get_index() + 1
+	var boss_kos: int = int(report.get("boss_kos", 0))
+	var rows: Array = [
+		[SurvivalStageManager.format_time(float(report.get("time", 0.0))), "TIEMPO SOBREVIVIDO", bool(report.get("record_time", false))],
+		[str(kos), ("RIVAL INCAPACITADO" if kos == 1 else "RIVALES INCAPACITADOS") + ("  ·  %d %s" % [boss_kos, "JEFE" if boss_kos == 1 else "JEFES"] if boss_kos > 0 else ""), bool(report.get("record_kos", false))],
+	]
+	for row: Array in rows:
+		var num: Label = Label.new()
+		num.text = str(row[0])
+		num.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		num.add_theme_font_size_override("font_size", 64)
+		num.add_theme_constant_override("line_spacing", 0)
+		num.modulate = gold if bool(row[2]) else Color(1.0, 0.95, 0.88, 1.0)
+		var cap: Label = Label.new()
+		cap.text = str(row[1])
+		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		cap.add_theme_font_size_override("font_size", 12)
+		cap.modulate = Color(0.74, 0.80, 0.86, 0.9)
+		col.add_child(num)
+		col.move_child(num, at)
+		col.add_child(cap)
+		col.move_child(cap, at + 1)
+		at += 2
+
+
 func _refresh_stats_line() -> void:
 	if _stats_label == null:
 		return
 	if _stage_mgr != null:
 		var stage_title: String = _stage_mgr.stage_config.stage_name if _stage_mgr.stage_config != null else "Stage"
-		_stats_label.text = "%s   •   %d / %d" % [
-			stage_title.to_upper(),
-			_stage_mgr.get_total_defeated(),
-			_stage_mgr.get_total_expected(),
-		]
+		_stats_label.text = "%s   •   %s" % [stage_title.to_upper(), _stage_mgr.get_progress_line()]
 		_stats_label.visible = true
 	else:
 		_stats_label.visible = false

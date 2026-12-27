@@ -1,0 +1,200 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/actors/Player.tscn" id="1_player_scene"]
+[ext_resource type="PackedScene" path="res://scenes/props/ThrowableProp.tscn" id="2_throwable_scene"]
+[ext_resource type="PackedScene" path="res://scenes/props/WeaponPickup.tscn" id="3_weapon_scene"]
+[ext_resource type="Script" path="res://scripts/stage/SurvivalStageManager.gd" id="4_survival"]
+[ext_resource type="Script" path="res://scripts/stage/CageAtmosphereBuilder.gd" id="5_cage"]
+[ext_resource type="Script" path="res://scripts/stage/ArenaCrowd.gd" id="6_crowd"]
+[ext_resource type="Script" path="res://scripts/ui/CombatHUD.gd" id="7_combat_hud"]
+[ext_resource type="Script" path="res://scripts/ui/StagePauseMenu.gd" id="8_pause_menu"]
+[ext_resource type="Script" path="res://scripts/ui/SurvivalHUD.gd" id="9_survival_hud"]
+[ext_resource type="Shader" path="res://shaders/night_moon_sky.gdshader" id="10_moon_sky_shader"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_cage_sky"]
+shader = ExtResource("10_moon_sky_shader")
+shader_parameter/zenith_color = Color(0.012, 0.014, 0.026, 1)
+shader_parameter/horizon_color = Color(0.070, 0.052, 0.050, 1)
+shader_parameter/moon_size = 0.02
+
+[sub_resource type="Sky" id="Sky_cage"]
+sky_material = SubResource("ShaderMaterial_cage_sky")
+
+[sub_resource type="Environment" id="Environment_cage"]
+background_mode = 2
+sky = SubResource("Sky_cage")
+ambient_light_source = 2
+ambient_light_color = Color(0.40, 0.38, 0.42, 1)
+ambient_light_energy = 0.42
+tonemap_mode = 3
+tonemap_exposure = 1.0
+tonemap_white = 6.0
+ssao_enabled = true
+ssao_radius = 0.7
+ssao_intensity = 1.8
+glow_enabled = true
+glow_intensity = 0.6
+glow_bloom = 0.10
+glow_blend_mode = 1
+glow_hdr_threshold = 1.15
+fog_enabled = true
+fog_light_color = Color(0.10, 0.075, 0.06, 1)
+fog_density = 0.010
+fog_sky_affect = 0.1
+
+[node name="CageArenaStage05" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_cage")
+
+[node name="Environment" type="Node3D" parent="."]
+
+[node name="CageAtmosphereBuilder" type="Node3D" parent="Environment"]
+script = ExtResource("5_cage")
+
+[node name="InteractiveProps" type="Node3D" parent="."]
+
+[node name="Botella_01" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.6, 0.25, 2.4)
+display_name = "Botella"
+
+[node name="Botella_02" parent="InteractiveProps" instance=ExtResource("2_throwable_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.4, 0.25, -2.7)
+display_name = "Botella"
+
+[node name="Tubo_01" parent="InteractiveProps" instance=ExtResource("3_weapon_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.7, 0.05, 4.6)
+
+[node name="Actors" type="Node3D" parent="."]
+
+[node name="Player" parent="Actors" instance=ExtResource("1_player_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 1.5)
+
+[node name="Enemies" type="Node3D" parent="Actors"]
+
+[node name="StageSystems" type="Node3D" parent="."]
+
+[node name="SurvivalStageManager" type="Node" parent="StageSystems"]
+script = ExtResource("4_survival")
+arena_path = NodePath("../../Environment/CageAtmosphereBuilder")
+stage_config_path = "res://data/stages/stage_05_cage.json"
+player_path = NodePath("../../Actors/Player")
+enemies_container_path = NodePath("../../Actors/Enemies")
+
+[node name="ArenaCrowd" type="Node3D" parent="StageSystems"]
+script = ExtResource("6_crowd")
+arena_path = NodePath("../../Environment/CageAtmosphereBuilder")
+player_path = NodePath("../../Actors/Player")
+stage_manager_path = NodePath("../SurvivalStageManager")
+
+[node name="CombatHUD" type="CanvasLayer" parent="."]
+script = ExtResource("7_combat_hud")
+player_path = NodePath("../Actors/Player")
+stage_manager_path = NodePath("../StageSystems/SurvivalStageManager")
+
+[node name="MarginContainer" type="MarginContainer" parent="CombatHUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 16
+
+[node name="TopLeftVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 0
+
+[node name="HPLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "SALUD (HP)"
+
+[node name="HPBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 20)
+layout_mode = 2
+modulate = Color(0.25, 0.88, 0.42, 1)
+value = 100.0
+show_percentage = false
+
+[node name="StaminaLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "ESTAMINA"
+
+[node name="StaminaBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 16)
+layout_mode = 2
+modulate = Color(0.24, 0.8, 1, 1)
+value = 100.0
+show_percentage = false
+
+[node name="StructureLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "EQUILIBRIO (BALANCE)"
+
+[node name="StructureBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 16)
+layout_mode = 2
+modulate = Color(0.95, 0.78, 0.2, 1)
+value = 100.0
+show_percentage = false
+
+[node name="DamageStatusLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+modulate = Color(0.24, 0.92, 0.48, 1)
+text = "Estado Físico: COMO NUEVO"
+
+[node name="WeaponLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "Estilo: Boxeo Ortodoxo"
+
+[node name="ThreatLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "Amenaza a la Vista: Ninguna"
+
+[node name="SituationLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+modulate = Color(0.75, 0.92, 1, 0.92)
+text = "Situación: Sin rival fijado"
+
+[node name="TopCenterVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 4
+size_flags_vertical = 0
+
+[node name="PhaseLabel" type="Label" parent="CombatHUD/MarginContainer/TopCenterVBox"]
+layout_mode = 2
+text = "STAGE 5: LA JAULA — Aguanta todo lo que puedas"
+horizontal_alignment = 1
+
+[node name="FeedbackLabel" type="Label" parent="CombatHUD/MarginContainer/TopCenterVBox"]
+layout_mode = 2
+horizontal_alignment = 1
+
+[node name="TopRightVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 8
+size_flags_vertical = 0
+
+[node name="DirectorLabel" type="Label" parent="CombatHUD/MarginContainer/TopRightVBox"]
+layout_mode = 2
+text = "CombatDirector Tokens: 0 / 2"
+horizontal_alignment = 2
+
+[node name="ControlsHint" type="Label" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 8
+modulate = Color(0.85, 0.88, 0.95, 0.82)
+text = "[WASD] Mover | [Shift] Correr | [Espacio] Esquivar / Mantener Guardia | [Q] Bloqueo/Parry | [LMB/RMB] Boxeo | [MMB] Lanzar Arma | [E] Contra/Puerta | [C] Sigilo | [F] Remate | [ESC] Pausa"
+
+[node name="SurvivalHUD" type="CanvasLayer" parent="."]
+script = ExtResource("9_survival_hud")
+stage_manager_path = NodePath("../StageSystems/SurvivalStageManager")
+
+[node name="StagePauseMenu" type="CanvasLayer" parent="."]
+script = ExtResource("8_pause_menu")
+player_path = NodePath("../Actors/Player")
+stage_manager_path = NodePath("../StageSystems/SurvivalStageManager")

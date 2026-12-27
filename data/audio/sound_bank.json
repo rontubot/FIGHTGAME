@@ -363,6 +363,49 @@
 			"pitch_min": 0.88,
 			"pitch_max": 1.04,
 			"max_distance": 16.0
+		},
+		"crowd_murmur_loop": {
+			"files": [
+				"res://audio/crowd/murmullo_loop.wav"
+			],
+			"volume_db": -6.0,
+			"loop": true
+		},
+		"crowd_hype_loop": {
+			"files": [
+				"res://audio/crowd/euforia_loop.wav"
+			],
+			"volume_db": -6.0,
+			"loop": true
+		},
+		"crowd_cheer": {
+			"files": [
+				"res://audio/crowd/ovacion_01.wav",
+				"res://audio/crowd/ovacion_02.wav",
+				"res://audio/crowd/ovacion_03.wav"
+			],
+			"volume_db": -7.0
+		},
+		"crowd_epic": {
+			"files": [
+				"res://audio/crowd/epico_01.wav",
+				"res://audio/crowd/epico_02.wav"
+			],
+			"volume_db": -5.0
+		},
+		"crowd_ooh": {
+			"files": [
+				"res://audio/crowd/uuh_01.wav",
+				"res://audio/crowd/uuh_02.wav",
+				"res://audio/crowd/uuh_03.wav"
+			],
+			"volume_db": -8.0
+		},
+		"crowd_groan": {
+			"files": [
+				"res://audio/crowd/lamento_01.wav"
+			],
+			"volume_db": -6.0
 		}
 	}
 }

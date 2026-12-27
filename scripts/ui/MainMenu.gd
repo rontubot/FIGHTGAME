@@ -784,6 +784,8 @@ func _select_stage(index: int) -> void:
 			_target_accent = Color(0.28, 0.86, 1.0, 1.0)
 	elif stage_id.contains("practice"):
 		_target_accent = Color(0.28, 0.86, 1.0, 1.0)
+	elif stage_id.contains("cage"):
+		_target_accent = Color(1.0, 0.44, 0.20, 1.0)
 	elif stage_id.contains("stairwell"):
 		_target_accent = Color(0.96, 0.24, 0.18, 1.0)
 	elif stage_id.contains("daredevil"):

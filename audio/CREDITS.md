@@ -11,6 +11,7 @@ All real combat, foley, vocal, and ambience audio files in `res://audio/` were s
 - **High Traffic Road Sounds** (CC0) — `audio/ambience/street_traffic_loop.ogg`, `audio/ambience/car_pass_street.ogg`
 - **100 CC0 SFX & 100 CC0 Metal and Wood SFX** (CC0) — `audio/foley/door_*.ogg`, `audio/combat/wall_slam_*.ogg`, `audio/combat/ko_finisher_*.ogg`, `audio/combat/counter_lock_*.ogg`, `audio/combat/punch_heavy_07..08.ogg`
 - **Footsteps Leather / Cloth / Armor** (OpenGameArt) — `audio/foley/footstep_*.ogg`
+- **Público de la jaula** — `audio/crowd/*.wav`: mezcla propia (`models/_originales_mixamo/hornear_sonido_publico.gd`) hecha con las voces CC0 de HaelDB más coros, palmas y pisotones sintetizados.
 - **Falling Body** (OpenGameArt) — `audio/combat/body_fall_01.wav`
 - **Punch, Slap 'n' Kick** (CC-BY 3.0) — `audio/combat/punch_light_*.ogg`, `audio/combat/punch_heavy_01..06.ogg`, `audio/combat/guard_block_*.ogg`, `audio/combat/shove_*.ogg`
 - **Electric Sound Effects Library** (CC-BY 3.0) — `audio/ambience/neon_hum_loop.mp3`, `audio/ambience/neon_flicker_*.mp3`, `audio/ambience/hallway_hum_loop.mp3`

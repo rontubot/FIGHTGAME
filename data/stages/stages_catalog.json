@@ -46,8 +46,19 @@
       "unlocked": true
     },
     {
-      "stage_id": "stage_practice_sandbox",
+      "stage_id": "stage_05_cage",
       "stage_number": 5,
+      "title": "La Jaula",
+      "subtitle": "Prueba de resistencia sin final: cuatro portones, gradas llenas y cada vez más gente",
+      "description": "Pelea clandestina en una jaula rodeada de público. Entran rivales por los cuatro portones sin parar; si tardas en incapacitarlos, la jaula se llena. No hay final: aguanta todo lo que puedas y supera tu mejor tiempo y tu mejor cuenta de incapacitados.",
+      "difficulty": "SIN FINAL",
+      "scene_path": "res://scenes/stages/cage_arena_stage_05.tscn",
+      "config_path": "res://data/stages/stage_05_cage.json",
+      "unlocked": true
+    },
+    {
+      "stage_id": "stage_practice_sandbox",
+      "stage_number": 6,
       "title": "Modo Práctica / Editor",
       "subtitle": "Cuarto blanco infinito cuadriculado, sparring y editor de escenarios",
       "description": "Entrena combos, esquives, agarres/lanzamientos e Inspiración en un espacio blanco infinito cuadriculado, o construye tus propios escenarios 3D con paredes, puertas, armas y enemigos para guardarlos en MIS CREACIONES.",

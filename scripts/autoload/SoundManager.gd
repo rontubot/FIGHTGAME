@@ -394,6 +394,15 @@ func _prewarm_core_streams() -> void:
 		_ensure_variants_loaded(extra_sid)
 
 
+## Acceso al banco para nodos con canales propios (p. ej. el público de la jaula).
+func get_stream(sound_id: StringName) -> AudioStream:
+	return _pick_stream(sound_id)
+
+
+func get_volume_db(sound_id: StringName) -> float:
+	return _get_meta_float(sound_id, "volume_db", -5.0)
+
+
 func _pick_stream(sound_id: StringName) -> AudioStream:
 	var list: Array[AudioStream] = _ensure_variants_loaded(sound_id)
 	if list.is_empty():
@@ -456,6 +465,11 @@ func _load_audio_file(file_path: String, should_loop: bool) -> AudioStream:
 			(stream as AudioStreamOggVorbis).loop = true
 		elif stream is AudioStreamMP3:
 			(stream as AudioStreamMP3).loop = true
+		elif stream is AudioStreamWAV:
+			var wav: AudioStreamWAV = stream as AudioStreamWAV
+			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			wav.loop_begin = 0
+			wav.loop_end = int(round(wav.get_length() * float(wav.mix_rate)))
 	return stream
 
 

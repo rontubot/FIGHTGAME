@@ -59,6 +59,16 @@ func get_total_expected() -> int:
 	return _total_expected
 
 
+## Línea de progreso para el menú de pausa (los stages sin final muestran tiempo y bajas).
+func get_progress_line() -> String:
+	return "%d / %d" % [_total_defeated, _total_expected]
+
+
+## Resultado final cuando cae el jugador; vacío = pantalla de derrota normal.
+func get_defeat_report() -> Dictionary:
+	return {}
+
+
 func _enter_phase_exploration() -> void:
 	current_phase = CombatEnums.StagePhase.EXPLORATION
 	if _player != null:

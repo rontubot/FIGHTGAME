@@ -1,0 +1,44 @@
+{
+  "stage_id": "stage_05_cage",
+  "stage_name": "Stage 5: La Jaula",
+  "next_stage_scene": "",
+  "camera": {
+    "exploration_spring_length": 2.6,
+    "combat_spring_length": 2.75,
+    "escalation_spring_length": 2.95,
+    "transition_duration": 0.7
+  },
+  "combat_director": {
+    "ignition_max_tokens": 2,
+    "escalation_max_tokens": 4
+  },
+  "survival": {
+    "start_delay": 2.5,
+    "min_alive_start": 2,
+    "min_alive_cap": 5,
+    "min_alive_growth_sec": 45,
+    "relief_delay": 1.5,
+    "pressure_start_sec": 14,
+    "pressure_end_sec": 5,
+    "pressure_ramp_sec": 300,
+    "ko_relief_sec": 2.0,
+    "gate_cooldown": 2.6,
+    "max_alive": 12,
+    "max_alive_low_perf": 7,
+    "max_bodies": 9,
+    "three_attackers_at": 75,
+    "four_attackers_at": 210,
+    "boss_every_kos": 12,
+    "bosses": [
+      "res://resources/stats_enemy_biker_boss.tres",
+      "res://resources/stats_enemy_boss.tres",
+      "res://resources/stats_enemy_mafia_boss.tres"
+    ],
+    "mix": [
+      { "from_sec": 0, "weights": { "res://resources/stats_enemy_brawler.tres": 1.0 } },
+      { "from_sec": 25, "weights": { "res://resources/stats_enemy_brawler.tres": 0.7, "res://resources/stats_enemy_rusher.tres": 0.3 } },
+      { "from_sec": 70, "weights": { "res://resources/stats_enemy_brawler.tres": 0.5, "res://resources/stats_enemy_rusher.tres": 0.32, "res://resources/stats_enemy_heavy.tres": 0.18 } },
+      { "from_sec": 180, "weights": { "res://resources/stats_enemy_brawler.tres": 0.34, "res://resources/stats_enemy_rusher.tres": 0.36, "res://resources/stats_enemy_heavy.tres": 0.30 } }
+    ]
+  }
+}

@@ -31,6 +31,8 @@ var _creak_cooldown: float = 0.0
 var _push_active_this_frame: bool = false
 ## Cola exclusiva de cruce 1-a-1 para NPCs: impide que dos aliados se atasquen saliendo a la vez por el mismo marco
 var _passage_owner: Node3D = null
+## Cierre automático (portones de arena): segundos que faltan para volver a encajar la hoja; <0 = no se cierra sola
+var _close_in: float = -1.0
 var _passage_expire_msec: int = 0
 
 
@@ -230,6 +232,18 @@ func _physics_process(delta: float) -> void:
 	_angular_vel_deg *= exp(-damping * delta)
 	if not _push_active_this_frame:
 		_angular_vel_deg = move_toward(_angular_vel_deg, 0.0, 95.0 * delta)
+	# Cierre por muelle: solo cuando nadie está empujando ni cruzando el marco
+	if _close_in >= 0.0:
+		if _push_active_this_frame or get_passage_owner() != null:
+			_close_in = maxf(_close_in, 0.8)
+		else:
+			_close_in = maxf(0.0, _close_in - delta)
+			if _close_in <= 0.0:
+				_angular_vel_deg = clampf(-_current_angle_deg * 3.4, -150.0, 150.0)
+				if absf(_current_angle_deg) < 1.2:
+					_current_angle_deg = 0.0
+					_angular_vel_deg = 0.0
+					_close_in = -1.0
 	_push_active_this_frame = false
 
 	_current_angle_deg += _angular_vel_deg * delta
@@ -310,6 +324,11 @@ func burst_open_for_spawn() -> void:
 	_angular_vel_deg = 440.0 * swing_sign
 	SoundManager.play_sfx_3d(&"door_slam", global_position + Vector3(0.0, 1.1, 0.0), 1.0, 0.96, 180)
 	door_toggled.emit(self, true)
+
+
+## Deja la puerta con muelle: pasados `delay_sec` segundos sin que nadie la cruce, vuelve a cerrarse sola.
+func close_after(delay_sec: float) -> void:
+	_close_in = maxf(0.1, delay_sec)
 
 
 ## Apertura decidida de puerta por un NPC que la atraviesa rumbo a `target_pos`:

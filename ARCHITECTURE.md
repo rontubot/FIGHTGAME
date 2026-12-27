@@ -57,6 +57,9 @@ res://
     │   ├── StageWaveResource.gd      # Resource de configuración de fases y oleadas de un stage
     │   ├── StageFlowManager.gd       # Máquina de estados reutilizable de 4 fases (Exploración -> Cierre)
     │   ├── EnemySpawner.gd           # Punto de aparición parametrizable por arquetipo
+    │   ├── SurvivalStageManager.gd   # La Jaula: entrada de rivales sin final, presión por tiempo, jefes y récord (reglas en stage_05_cage.json)
+    │   ├── CageAtmosphereBuilder.gd  # La Jaula: octógono, portones con túnel, gradas y luces
+    │   ├── ArenaCrowd.gd             # Público: cuerpos (MultiMesh) y sonido movidos por una emoción compartida
     │   └── StageTriggerZone.gd       # Area3D detonante de fases / encuentros
     └── ui/
         └── CombatHUD.gd              # HUD de juego y telemetría de combate (HP, Postura, Tokens, Esquive)

@@ -28,6 +28,11 @@ extends Resource
 @export var escalation_waves: Array[Dictionary] = []
 
 
+@export_group("Survival (prueba de resistencia sin final)")
+## Reglas de `SurvivalStageManager`; vacío en los stages normales.
+@export var survival: Dictionary = {}
+
+
 static func from_dict(data: Dictionary) -> StageWaveResource:
 	var cfg: StageWaveResource = StageWaveResource.new()
 	cfg.stage_id = StringName(str(data.get("stage_id", "stage_01_alley")))
@@ -36,6 +41,10 @@ static func from_dict(data: Dictionary) -> StageWaveResource:
 	cfg.start_alert_banner = str(data.get("start_alert_banner", ""))
 	cfg.ignition_already_alert = bool(data.get("ignition_already_alert", false))
 	cfg.stealth_exit_trigger_id = str(data.get("stealth_exit_trigger_id", ""))
+
+	var survival_val: Variant = data.get("survival", {})
+	if survival_val is Dictionary:
+		cfg.survival = survival_val as Dictionary
 
 	var cam_val: Variant = data.get("camera", {})
 	if cam_val is Dictionary:
