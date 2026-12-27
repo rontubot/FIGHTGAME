@@ -102,6 +102,7 @@ var _foot_bone_l: int = -1
 var _foot_bone_r: int = -1
 var _foot_rest_y_char: float = 0.10
 var _toe_rest_y_char: float = 0.03
+var _foot_toe_len_char: float = 0.13
 var _foot_rest_fwd_l: Vector3 = Vector3(0.0, 0.0, -1.0)
 var _foot_rest_fwd_r: Vector3 = Vector3(0.0, 0.0, -1.0)
 var _ground_offset_y: float = 0.0
@@ -925,7 +926,7 @@ func _process(delta: float) -> void:
 			_smoothed_hips_pos = target_hips_pos
 			_hips_pos_initialized = true
 		else:
-			var hips_rate: float = 28.0 if _stickman.is_strike_active() else 24.0
+			var hips_rate: float = 28.0 if _stickman.is_strike_active() else lerpf(24.0, 55.0, _stickman.get_gait_blend())
 			var hips_alpha: float = 1.0 - exp(-hips_rate * dt)
 			_smoothed_hips_pos = _smoothed_hips_pos.lerp(target_hips_pos, hips_alpha)
 		base_hips_pose_pos = _smoothed_hips_pos
@@ -1221,8 +1222,16 @@ func _compute_grounded_foot_target(
 ) -> Vector3:
 	if _stickman.has_planned_feet():
 		# El planificador ya decide dónde pisa cada pie en el mundo: usar ese punto sin filtros intermedios (cero patinaje)
-		var ankle: Vector3 = _visual_root.to_local(_stickman.get_planned_ankle_world(is_left))
-		ankle.y = maxf(_foot_rest_y_char + ankle.y - ProceduralStickmanAnimator.FOOT_ANKLE_H, ground_y - 0.002)
+		var ankle: Vector3 = _visual_root.to_local(_stickman.get_planned_foot_anchor(is_left))
+		ankle.y = _foot_rest_y_char + ankle.y - ProceduralStickmanAnimator.FOOT_ANKLE_H
+		# Rodar sobre la punta o el talón REALES de este modelo: el tobillo sube y avanza mientras la punta sigue en el suelo
+		var roll: float = _stickman.get_planned_foot_pitch(is_left)
+		if absf(roll) > 0.0005:
+			var foot_yaw: float = angle_difference(_visual_root.global_rotation.y, _stickman.get_planned_foot_yaw(is_left))
+			var pivot: Vector3 = Vector3(0.0, -_foot_rest_y_char, 0.05)
+			if roll < 0.0:
+				pivot = Vector3(0.0, _toe_rest_y_char - _foot_rest_y_char, -_foot_toe_len_char)
+			ankle += Basis(Vector3.UP, foot_yaw) * (pivot + Basis(Vector3.RIGHT, roll) * -pivot)
 		if is_left:
 			_foot_pin_active_l = false
 			_foot_ik_smooth_l = ankle
@@ -1398,7 +1407,20 @@ func _solve_two_bone_leg_ik(
 
 	# Mantener la planta del pie nivelada contra la pendiente real del suelo/escalón cuando está apoyado
 	var target_foot_char_b: Basis = foot_global_char
-	if plant > 0.25:
+	if _stickman.has_planned_feet():
+		# La suela sigue el rodamiento planificado talón -> planta -> punta, sin aplanarla a la fuerza
+		var n_char: Vector3 = (_visual_root.global_transform.basis.orthonormalized().inverse() * _floor_normal_smooth).normalized()
+		n_char = n_char.lerp(Vector3.UP, _stickman.get_stair_flat_weight()).normalized()
+		# Rumbo de la pisada planificada (el del pie ya girado se invierte cuando la punta apunta muy arriba o muy abajo)
+		var sole_yaw: float = angle_difference(_visual_root.global_rotation.y, _stickman.get_planned_foot_yaw(is_left))
+		var fwd_f: Vector3 = Basis(Vector3.UP, sole_yaw) * Vector3.FORWARD
+		fwd_f = (fwd_f - n_char * fwd_f.dot(n_char))
+		if fwd_f.length_squared() > 0.01:
+			var side_f: Vector3 = fwd_f.normalized().cross(n_char).normalized()
+			var want_b: Basis = Basis(side_f, n_char, side_f.cross(n_char)).orthonormalized()
+			want_b = Basis(side_f, _stickman.get_planned_foot_pitch(is_left)) * want_b
+			target_foot_char_b = (want_b * _get_bone_rest_basis_in_char(foot_idx)).orthonormalized()
+	elif plant > 0.25:
 		var floor_n_char: Vector3 = (_visual_root.global_transform.basis.orthonormalized().inverse() * _floor_normal_smooth).normalized()
 		var rest_foot_b: Basis = _get_bone_rest_basis_in_char(foot_idx)
 		var foot_delta_cur: Basis = (foot_global_char * rest_foot_b.inverse()).orthonormalized()
@@ -1921,6 +1943,8 @@ func _cache_skeleton_mapping() -> void:
 			_toe_rest_l = skeleton.get_bone_rest(_toe_bone_l).basis.get_rotation_quaternion().normalized()
 			var rest_tl_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_rest(_toe_bone_l).origin
 			_toe_rest_y_char = rest_tl_char.y
+			var rest_ank_char: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_rest(_foot_bone_l).origin
+			_foot_toe_len_char = clampf(Vector2(rest_tl_char.x - rest_ank_char.x, rest_tl_char.z - rest_ank_char.z).length(), 0.08, 0.20)
 			var dir_l: Vector3 = rest_tl_char - rest_fl_char
 			dir_l.y = 0.0
 			if dir_l.length_squared() > 0.0001:

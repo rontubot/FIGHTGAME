@@ -133,7 +133,9 @@ Las poses procedurales solo expresan la **intención**; el movimiento final sale
 | Pieza | Dónde | Ajuste principal |
 |---|---|---|
 | Inercia de carrera, frenada y giro | `FighterBase.drive_planar()` / `turn_visual_to_yaw()` | `DRIVE_MAX_ACCEL`, `DRIVE_MAX_BRAKE`, `TURN_MAX_SPEED` |
+| Zancada al andar y correr (talón → planta → punta) | `ProceduralStickmanAnimator._compute_gait_stride()` / `_update_foot_planner()` | largo de paso, `strike_pitch`, `toe_pitch`; el esqueleto rueda sobre la punta real en `HumanoidSkeletonDriver._compute_grounded_foot_target()` |
 | Pasos de equilibrio (pies clavados al suelo) | `ProceduralStickmanAnimator._update_balance_steps()` | `_discrete_step_lead()` |
+| Base de golpeo a mano limpia (paso adelante y peso detrás del puño) | `ProceduralStickmanAnimator._update_strike_lunge()` | `_strike_lunge_w`, apoyos en `_rest_foot_local()` |
 | Reacción por articulación al punto de impacto | `BodyImpactDynamics` | tabla de `inertia`, `freq`, `zeta`, `limit` (menos inercia = más reacción) |
 | Mano/pie dirigidos al cuerpo real | `CombatComponent._begin_strike_reach()` → `HumanoidSkeletonDriver` | la trayectoria se bloquea al 55 % |
 | Caída y levantada | `HumanoidSkeletonDriver.begin_living_fall()` / `end_living_fall()` | ragdoll también con el luchador vivo |

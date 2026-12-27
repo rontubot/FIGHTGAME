@@ -266,6 +266,9 @@ var _impact_hit_zone: CombatEnums.HitZone = CombatEnums.HitZone.HEAD
 var _foot_step_l_y: float = 0.0
 var _foot_step_r_y: float = 0.0
 var _on_stair_steps: bool = false
+var _stair_flat_w: float = 0.0
+## Base de golpeo: 1 = pie adelantado clavado, pierna trasera empujando y tronco detrás del puño
+var _strike_lunge_w: float = 0.0
 var _strike_aim_pitch_deg: float = 0.0
 var _guard_aim_pitch_deg: float = 0.0
 
@@ -414,6 +417,11 @@ func restore_base_tint() -> void:
 		_jacket_mat.albedo_color = _base_body_color
 	if _body_mat != null:
 		_body_mat.albedo_color = _base_body_color
+
+
+## 1 sobre escalones reales (huella horizontal), 0 en suelo o rampa lisa (la suela sigue la pendiente).
+func get_stair_flat_weight() -> float:
+	return _stair_flat_w
 
 
 func set_stealth_mode(enabled: bool) -> void:
@@ -676,8 +684,8 @@ func get_hand_grip_target(is_left: bool) -> float:
 	# Al esprintar atléticamente: puños semicerrados con firmeza natural (referencia carrera)
 	if _is_sprinting and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
 		return 0.72
-	# En reposo/caminata: transición natural de mano relajada (0.16) -> puño cerrado en guardia (0.94)
-	return lerpf(0.16, 0.94, _combat_readiness)
+	# En reposo/caminata: transición natural de mano relajada (0.36) -> puño cerrado en guardia (0.94)
+	return lerpf(0.36, 0.94, _combat_readiness)
 
 
 ## Devuelve cuánto deben separarse (splay) los dedos (0 = juntos/puño, 1 = palma abierta empujando/expresiva).
@@ -714,7 +722,7 @@ func get_hand_splay_target(is_left: bool) -> float:
 		var clutch_is_left: bool = _has_weapon
 		if is_left == clutch_is_left:
 			return 0.28 * w_loco
-	return (1.0 - _combat_readiness) * 0.16
+	return 0.0
 
 
 func set_conversation_mode(conversing: bool, suspicious: bool, talk_phase_offset: float = 0.0) -> void:
@@ -1152,7 +1160,7 @@ func apply_contact_impulse(part: CombatEnums.BodyPart, world_point: Vector3, wor
 		return
 	var segment: StringName = _dynamics.resolve_segment(part, world_point)
 	var strength: float = world_impulse.length()
-	var tone_loss: float = clampf(strength / 95.0, 0.04, 0.70) * (0.35 if was_blocked else 1.0)
+	var tone_loss: float = clampf(strength / 72.0, 0.05, 0.74) * (0.35 if was_blocked else 1.0)
 	_dynamics.apply_impulse(segment, world_point, world_impulse, tone_loss)
 	# La cadera cede con la masa completa del cuerpo; las rodillas se hunden más cuanto más limpio es el golpe
 	var local_j: Vector3 = global_transform.basis.orthonormalized().inverse() * world_impulse
@@ -1191,6 +1199,24 @@ func begin_getup_from_floor(face_up: bool) -> void:
 ## Posición mundial del tobillo según el planificador de pasos (fuente única de verdad para el IK del modelo 3D).
 func get_planned_ankle_world(is_left: bool) -> Vector3:
 	return _foot_ankle_world(0 if is_left else 1)
+
+
+## Suela apoyada (punto del tobillo con el pie plano), giro y rodamiento planificados: el esqueleto real rueda sobre SU propia punta/talón.
+func get_planned_foot_anchor(is_left: bool) -> Vector3:
+	return _ft_pos[0 if is_left else 1]
+
+
+func get_planned_foot_yaw(is_left: bool) -> float:
+	return _ft_yaw[0 if is_left else 1]
+
+
+func get_planned_foot_pitch(is_left: bool) -> float:
+	return _ft_pitch[0 if is_left else 1]
+
+
+## 1.0 mientras camina o corre con el ciclo de pasos activo.
+func get_gait_blend() -> float:
+	return _gait_cyc_blend * _leg_ik_weight
 
 
 func has_planned_feet() -> bool:
@@ -1452,7 +1478,7 @@ func _apply_footstep_ground_impulse(is_left: bool, intensity: float) -> void:
 		return
 	var s: float = clampf(intensity, 0.15, 1.35)
 	var side_sgn: float = -1.0 if is_left else 1.0 # -1 = pie izq (-X), +1 = pie der (+X)
-	_pelvis_pos_vel += Vector3(side_sgn * 0.04 * s, -0.34 * s, 0.0)
+	_pelvis_pos_vel += Vector3(side_sgn * 0.04 * s, -0.34 * s * (1.0 - 0.70 * get_gait_blend()), 0.0)
 	_add_joint_impulse(&"pelvis", Vector3(-0.32 * s, -side_sgn * 0.24 * s, side_sgn * 0.20 * s))
 	_add_joint_impulse(&"waist", Vector3(-0.48 * s, side_sgn * 0.28 * s, -side_sgn * 0.18 * s))
 	_add_joint_impulse(&"chest", Vector3(-0.40 * s, side_sgn * 0.34 * s, -side_sgn * 0.14 * s))
@@ -1501,8 +1527,8 @@ func _compute_gait_stride(speed: float) -> float:
 	var run_w: float = smoothstep(1.95, 2.9, v)
 	if _is_sprinting:
 		run_w = maxf(run_w, smoothstep(1.2, 2.2, v))
-	var stand_step: float = lerpf(0.30 + 0.28 * v, 0.34 + 0.19 * v, run_w)
-	var stand_duty: float = lerpf(0.62, lerpf(0.42, 0.32, smoothstep(3.4, 5.4, v)), run_w)
+	var stand_step: float = lerpf(0.30 + 0.295 * v, 0.34 + 0.23 * v, run_w)
+	var stand_duty: float = lerpf(0.60, lerpf(0.40, 0.28, smoothstep(3.0, 5.2, v)), run_w)
 	var crouch_run_w: float = smoothstep(2.2, 3.6, v) * 0.5
 	var crouch_step: float = 0.30 + 0.17 * v
 	var crouch_duty: float = lerpf(0.62, 0.44, smoothstep(1.6, 3.4, v))
@@ -1532,7 +1558,7 @@ func _compute_gait_stride(speed: float) -> float:
 	step_len = maxf(0.20, step_len)
 	var gait_smooth: float = 1.0 - exp(-10.0 * (1.0 / 60.0))
 	_gait_run_w = lerpf(_gait_run_w, clampf(rw, 0.0, 1.0), gait_smooth)
-	_gait_duty = lerpf(_gait_duty, clampf(duty, 0.28, 0.70), gait_smooth)
+	_gait_duty = lerpf(_gait_duty, clampf(duty, 0.26, 0.70), gait_smooth)
 	_gait_stride_len = lerpf(_gait_stride_len, step_len * 2.0, gait_smooth)
 	_gait_cycle_t = _gait_stride_len / maxf(0.08, v)
 	return _gait_stride_len
@@ -1603,8 +1629,34 @@ func _rest_foot_local(i: int, speed: float) -> Vector3:
 	var move_w: float = smoothstep(0.25, 1.4, speed) * (1.0 - box_w)
 	x *= lerpf(1.0, lerpf(0.80, 0.50, _gait_run_w), move_w)
 	z *= (1.0 - move_w * 0.85)
+	# Avanzando en guardia los pies se escalonan menos: si no, el trasero queda estirado muy por detrás del cuerpo
+	z *= 1.0 - 0.60 * box_w * smoothstep(0.35, 1.4, speed)
 	yaw *= lerpf(1.0, 0.50, move_w * _gait_run_w)
+	# Al golpear: el pie adelantado entra y el trasero se queda atrás empujando contra el suelo
+	z = lerpf(z, -0.29 if i == 0 else 0.37, _strike_lunge_w)
 	return Vector3(x, z, yaw)
+
+
+## Puñetazo a mano limpia en curso (patadas, rodillazos, armas y golpes al suelo usan sus propios apoyos).
+func _is_bare_punch_active() -> bool:
+	if _has_weapon or not (_active_attack_socket in [&"hand_l", &"hand_r"]):
+		return false
+	var a: String = String(_active_attack_state)
+	return not (a.contains("weapon") or a.contains("kick") or a.contains("knee") or a.contains("ground") or a.contains("stomp") or a.contains("shove") or a.contains("grab"))
+
+
+func _update_strike_lunge(dt: float) -> void:
+	var want: float = 0.0
+	if _is_bare_punch_active():
+		var u: float = clampf(_phase_elapsed / maxf(0.04, _phase_duration), 0.0, 1.0)
+		match _combat_state:
+			CombatEnums.CombatState.STARTUP:
+				want = 0.55 + 0.45 * u
+			CombatEnums.CombatState.ACTIVE:
+				want = 1.0
+			CombatEnums.CombatState.RECOVERY:
+				want = 1.0 - smoothstep(0.35, 0.90, u)
+	_strike_lunge_w = move_toward(_strike_lunge_w, want, (9.0 if want > _strike_lunge_w else 4.5) * dt)
 
 
 func _ground_y_world_at_local(lp: Vector3, i: int, use_steps: bool) -> float:
@@ -1677,7 +1729,7 @@ func _uses_balance_steps() -> bool:
 ## el pie debe caer a v·√(h/g) para que el centro de masa se detenga encima de él.
 func _discrete_step_lead(speed: float) -> float:
 	if _uses_balance_steps():
-		return sqrt(0.92 / 9.8) * 0.36
+		return sqrt(0.92 / 9.8) * 0.36 * (1.0 - 0.75 * _strike_lunge_w)
 	return clampf(speed / 0.30, 0.0, 1.0) * 0.12
 
 
@@ -1700,7 +1752,7 @@ func _begin_foot_swing(i: int, duration: float, lift: float, cyclic: bool, speed
 ## (al caminar ~42%: el resto lo cubre el despegue de punta; al correr ~36%: se pisa bajo la cadera y se empuja largo atrás).
 func _gait_lead_factor() -> float:
 	var box_w: float = 0.0 if _is_sprinting else clampf(_combat_readiness, 0.0, 1.0)
-	return lerpf(lerpf(0.36, 0.32, _gait_run_w), 0.48, box_w)
+	return lerpf(lerpf(0.485, 0.43, _gait_run_w), 0.46, box_w)
 
 
 func _plant_foot(i: int, speed: float, move_ratio: float) -> void:
@@ -1731,6 +1783,8 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 	var my_yaw: float = _anim_world_yaw()
 	var allow_steps: bool = _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING] and not _is_planted_stance
 	_gait_cyclic = allow_steps and speed > (0.16 if _gait_cyclic else 0.26)
+	_update_strike_lunge(dt)
+	_stair_flat_w = move_toward(_stair_flat_w, 1.0 if _on_stair_steps else 0.0, 7.0 * dt)
 	_gait_cyc_blend = move_toward(_gait_cyc_blend, 1.0 if _gait_cyclic else 0.0, (7.0 if _gait_cyclic else 4.0) * dt)
 	if speed > 0.07:
 		_compute_gait_stride(speed)
@@ -1740,7 +1794,7 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 	var swing_dur: float = clampf((1.0 - duty) * cyc_t, 0.11, 0.50)
 	var u_base: float = fposmod(_step_phase / TAU, 1.0)
 	var box_w: float = 0.0 if _is_sprinting else clampf(_combat_readiness, 0.0, 1.0)
-	var cyc_lift: float = lerpf(0.075 + 0.018 * speed, 0.10 + 0.05 * speed, _gait_run_w)
+	var cyc_lift: float = lerpf(0.026 + 0.010 * speed, 0.12 + 0.032 * speed, _gait_run_w)
 	cyc_lift = lerpf(cyc_lift, 0.055 + 0.015 * speed, _gait_stealth_w * (1.0 - _gait_sprint_w))
 	cyc_lift = lerpf(cyc_lift, 0.05, box_w)
 	var step_hold_lim: float = deg_to_rad(52.0)
@@ -1771,12 +1825,15 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 					if _foot_rest_error_local(i, speed) > stretch_lim:
 						want_lift = true
 						lift_dur = clampf(swing_dur * 0.8, 0.12, 0.30)
+				# Solo cuenta como fuera de alcance si el cuerpo se aleja del pie (recién apoyado delante, el cuerpo ya va hacia él)
+				var lp_f: Vector3 = to_local(_ft_pos[i])
+				var trailing: bool = lp_f.x * _local_velocity.x + lp_f.z * _local_velocity.z < 0.0
 				# La pierna trasera ya no alcanza el suelo: despega antes (nunca se arrastra ni se estira de forma imposible)
-				if not want_lift and _ft_reach_deficit[i] > 0.012 and _ft_stance_time[i] > stance_dur * 0.35 and (_ft_planted[other] or _gait_run_w > 0.35):
+				if not want_lift and trailing and _ft_reach_deficit[i] > 0.035 and _ft_stance_time[i] > stance_dur * 0.55 and (_ft_planted[other] or _gait_run_w > 0.35):
 					want_lift = true
 					lift_dur = clampf(swing_dur, 0.11, 0.45)
 				# Cambio brusco de dirección: el apoyo quedó fuera de alcance, sale ya aunque el otro pie esté por aterrizar
-				if not want_lift and _ft_reach_deficit[i] > 0.05 and (_ft_planted[other] or _ft_t[other] > 0.45):
+				if not want_lift and trailing and _ft_reach_deficit[i] > 0.05 and (_ft_planted[other] or _ft_t[other] > 0.45):
 					want_lift = true
 					lift_dur = 0.17
 				if want_lift:
@@ -1786,6 +1843,10 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 			# Re-sincronizar suavemente con la fase global si el pie se retrasó (sin jamás dar saltos bruscos de velocidad)
 			if _gait_cyclic and _ft_cyclic_swing[i] and u < duty * 0.45 and _ft_t[i] > 0.35:
 				adv *= 1.38
+			# Al frenar, el pie que venía en el aire baja enseguida a buscar el suelo en vez de quedarse flotando
+			if not _gait_cyclic and _ft_cyclic_swing[i]:
+				adv *= 1.7
+				_ft_lift[i] *= exp(-7.0 * dt)
 			_ft_t[i] = minf(1.0, _ft_t[i] + adv)
 			var t_rem: float = (1.0 - _ft_t[i]) * _ft_dur[i]
 			var lead_t: float = stance_dur * _gait_lead_factor() if _gait_cyclic else _discrete_step_lead(speed)
@@ -1793,8 +1854,11 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 			var k_t: float = 1.0 - exp(-26.0 * dt)
 			_ft_target[i] = _ft_target[i].lerp(Vector3(tgt.x, tgt.y, tgt.z), k_t)
 			_ft_target_yaw[i] = lerp_angle(_ft_target_yaw[i], tgt.w, k_t)
-			var heel_kick: float = (0.45 * _gait_run_w) if _ft_cyclic_swing[i] else 0.0
-			var s: float = _min_jerk(pow(_ft_t[i], 1.0 + heel_kick))
+			# Al despegar, el tobillo ya viene rodando hacia delante: el pie sale rápido y nunca se queda colgado detrás
+			var s: float = _min_jerk(_ft_t[i])
+			if _ft_cyclic_swing[i]:
+				var t_w: float = pow(_ft_t[i], lerpf(0.90, 0.93, _gait_run_w))
+				s = t_w * t_w * (3.0 - 2.0 * t_w)
 			var pos: Vector3 = _ft_from[i].lerp(_ft_target[i], s)
 			pos.y += _ft_lift[i] * sy * sin(PI * pow(_ft_t[i], 0.78))
 			_ft_pos[i] = pos
@@ -1831,9 +1895,13 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 
 	# Rodamiento talón -> planta -> punta (heel-strike, apoyo plano, despegue de punta)
 	var run_w: float = _gait_run_w
-	var strike_pitch: float = deg_to_rad(lerpf(lerpf(13.0, 4.0, run_w), 6.0, _gait_stealth_w)) * (1.0 - box_w * 0.7)
-	var toe_pitch: float = deg_to_rad(lerpf(lerpf(34.0, 50.0, run_w), 26.0, _gait_stealth_w)) * (1.0 - box_w * 0.5)
-	var rise_start: float = lerpf(0.58, 0.40, run_w)
+	var strike_pitch: float = deg_to_rad(lerpf(lerpf(27.0, 5.0, run_w), 6.0, _gait_stealth_w)) * (1.0 - box_w * 0.7)
+	var toe_pitch: float = deg_to_rad(lerpf(lerpf(56.0, 58.0, run_w), 34.0, _gait_stealth_w)) * (1.0 - box_w * 0.35)
+	toe_pitch *= lerpf(0.55, 1.0, smoothstep(0.4, 1.4, speed)) * (1.0 - 0.75 * clampf(_local_velocity.z / maxf(0.3, speed), 0.0, 1.0))
+	# En escalones se pisa con la planta entera, sin entrar de talón
+	strike_pitch *= 1.0 - 0.85 * _stair_flat_w
+	toe_pitch *= 1.0 - 0.35 * _stair_flat_w
+	var rise_start: float = lerpf(0.46, 0.38, run_w)
 	for i3: int in range(2):
 		var target_pitch: float = 0.0
 		if _ft_planted[i3]:
@@ -1841,25 +1909,29 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 			if p < 0.14:
 				target_pitch = strike_pitch * (1.0 - smoothstep(0.0, 0.14, p)) * (1.0 - run_w * 0.6)
 			elif p > rise_start:
-				target_pitch = -toe_pitch * smoothstep(rise_start, 1.05, p)
+				# El talón se despega poco a poco y acelera hasta el empuje final de la punta
+				var rise: float = clampf((p - rise_start) / (1.0 - rise_start), 0.0, 1.0)
+				target_pitch = -toe_pitch * rise * rise * (1.6 - 0.6 * rise)
 			target_pitch *= _gait_cyc_blend
 		elif _ft_cyclic_swing[i3]:
-			target_pitch = lerpf(-toe_pitch * 0.9, strike_pitch, smoothstep(0.20, 0.85, _ft_t[i3])) * _gait_cyc_blend
+			# Punta colgando tras el empuje, pie nivelado al pasar bajo la cadera y talón por delante al llegar
+			var hang: float = -toe_pitch * lerpf(1.05, 1.45, run_w)
+			target_pitch = lerpf(hang, strike_pitch, smoothstep(0.14, 0.86, _ft_t[i3])) * _gait_cyc_blend
 		else:
 			target_pitch = -0.10 * sin(PI * _ft_t[i3])
-		_ft_pitch[i3] = lerpf(_ft_pitch[i3], target_pitch, 1.0 - exp(-28.0 * dt))
+		_ft_pitch[i3] = lerpf(_ft_pitch[i3], target_pitch, 1.0 - exp(-42.0 * dt))
 
-	# Compresión elástica: al trotar/esprintar la rodilla de apoyo cede a mitad del apoyo (modelo masa-resorte)
+	# Péndulo invertido al caminar: la cadera baja en el doble apoyo y sube al pasar sobre la pierna casi recta.
+	# Masa-resorte al correr: se hunde a mitad del apoyo y sube en la fase de vuelo.
 	var bob: float = 0.0
 	if _gait_cyclic:
-		var comp: float = lerpf(0.010, 0.050, run_w) * lerpf(1.0, 0.6, _gait_stealth_w)
-		for i4: int in range(2):
-			if _ft_planted[i4]:
-				var p4: float = clampf(_ft_stance_time[i4] / stance_dur, 0.0, 1.0)
-				bob -= comp * sin(PI * p4)
-		if not _ft_planted[0] and not _ft_planted[1]:
-			bob += 0.012 * run_w
-	_gait_pelvis_bob = lerpf(_gait_pelvis_bob, bob * _gait_cyc_blend, 1.0 - exp(-20.0 * dt))
+		var ph: float = _step_phase
+		var sp_w: float = clampf(speed / 1.6, 0.0, 1.15)
+		var walk_bob: float = 0.004 - 0.002 * sp_w - 0.014 * sp_w * cos(2.0 * (ph - 0.05 * TAU))
+		var run_bob: float = 0.026 - 0.026 * cos(2.0 * (ph - 0.5 * duty * TAU))
+		bob = lerpf(walk_bob, run_bob, run_w)
+		bob = lerpf(bob, -0.010 * cos(2.0 * (ph - 0.05 * TAU)), maxf(box_w, _gait_stealth_w * (1.0 - _gait_sprint_w)))
+	_gait_pelvis_bob = lerpf(_gait_pelvis_bob, bob * _gait_cyc_blend, 1.0 - exp(-30.0 * dt))
 
 
 ## Pasos de recuperación: cuando el centro de masa se escapa de la base de apoyo, el pie más retrasado sale a buscarlo.
@@ -1920,7 +1992,7 @@ func _update_leg_ik(dt: float, move_ratio: float) -> void:
 	var max_pel_y: float = INF
 	var ankles_local: Array[Vector3] = []
 	var box_w2: float = 0.0 if _is_sprinting else clampf(_combat_readiness, 0.0, 1.0)
-	var max_drop: float = lerpf(0.12, lerpf(lerpf(0.06, 0.085, _gait_run_w), 0.10, _gait_stealth_w), _gait_cyc_blend)
+	var max_drop: float = lerpf(0.12, lerpf(lerpf(0.05, 0.045, _gait_run_w), 0.10, _gait_stealth_w), _gait_cyc_blend)
 	max_drop = lerpf(max_drop, 0.08, box_w2 * _gait_cyc_blend)
 	for i: int in range(2):
 		var a_loc: Vector3 = to_local(_foot_ankle_world(i))
@@ -1938,7 +2010,8 @@ func _update_leg_ik(dt: float, move_ratio: float) -> void:
 		_ft_reach_deficit[i] = maxf(0.0, (pelvis.position.y - max_drop) - need_pel_y)
 	var off_target: float = 0.0
 	if max_pel_y < INF:
-		off_target = clampf(max_pel_y - pelvis.position.y, -max_drop, 0.0)
+		# En marcha, el último ajuste de altura lo hace el esqueleto con el largo real de sus piernas (sin bajar dos veces)
+		off_target = clampf(max_pel_y - pelvis.position.y, -max_drop * lerpf(1.0, 0.20, _gait_cyc_blend), 0.0)
 	# Bajar es inmediato (la pierna de apoyo nunca se queda corta); recuperar altura es suave y orgánico
 	var off_rate: float = 60.0 if off_target < _ik_pelvis_offset else 14.0
 	_ik_pelvis_offset = lerpf(_ik_pelvis_offset, off_target, 1.0 - exp(-off_rate * dt))
@@ -2041,14 +2114,14 @@ func _apply_expressive_kinetic_overlay(p: Dictionary, move_ratio: float) -> void
 	if _brake_recoil > 0.02:
 		var br: float = _brake_recoil
 		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.052 * br, 0.034 * br)
-		p["waist"] = (p["waist"] as Vector3) + Vector3(7.5 * br, 0.0, 0.0)
-		p["chest"] = (p["chest"] as Vector3) + Vector3(6.0 * br, 0.0, 0.0)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(3.0 * br, 0.0, 0.0)
+		p["chest"] = (p["chest"] as Vector3) + Vector3(2.0 * br, 0.0, 0.0)
 		p["hip_l"] = (p["hip_l"] as Vector3) + Vector3(11.0 * br, 0.0, -3.0 * br)
 		p["hip_r"] = (p["hip_r"] as Vector3) + Vector3(8.0 * br, 0.0, 3.0 * br)
 		p["knee_l"] = (p["knee_l"] as Vector3) + Vector3(-18.0 * br, 0.0, 0.0)
 		p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-16.0 * br, 0.0, 0.0)
-		p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3(12.0 * br, 0.0, -10.0 * br)
-		p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(12.0 * br, 0.0, 10.0 * br)
+		p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3(2.0 * br, 0.0, -9.0 * br)
+		p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3(2.0 * br, 0.0, 9.0 * br)
 
 	# 3. En el aire (salto o caída desde escalón/borde): piernas anticipan suelo y brazos abren en equilibrio
 	if _is_airborne and not is_parkour_airborne():
@@ -2141,22 +2214,22 @@ func _apply_gta6_environment_motion_overlay(p: Dictionary, move_ratio: float) ->
 		var stair_cyc: float = cos(_step_phase)
 		var stair_step_bounce: float = absf(sin(_step_phase)) * clampf(move_ratio * 1.2, 0.0, 1.0)
 		if up_w > 0.02:
-			p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.072 * up_w + 0.022 * stair_step_bounce * up_w, -0.056 * up_w)
-			p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(-8.0 * up_w, -stair_cyc * 6.0 * up_w * move_ratio, sin(_step_phase) * 4.0 * up_w * move_ratio)
-			p["waist"] = (p["waist"] as Vector3) + Vector3(-21.5 * up_w, stair_cyc * 5.0 * up_w * move_ratio, 0.0)
-			p["chest"] = (p["chest"] as Vector3) + Vector3(-15.5 * up_w, stair_cyc * 7.5 * up_w * move_ratio, 0.0)
-			p["neck"] = (p["neck"] as Vector3) + Vector3(17.5 * up_w, 0.0, 0.0)
-			p["head"] = (p["head"] as Vector3) + Vector3(14.0 * up_w, 0.0, 0.0)
+			p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.018 * up_w + 0.022 * stair_step_bounce * up_w, -0.056 * up_w)
+			p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(-4.0 * up_w, -stair_cyc * 6.0 * up_w * move_ratio, sin(_step_phase) * 4.0 * up_w * move_ratio)
+			p["waist"] = (p["waist"] as Vector3) + Vector3(-10.0 * up_w, stair_cyc * 5.0 * up_w * move_ratio, 0.0)
+			p["chest"] = (p["chest"] as Vector3) + Vector3(-6.0 * up_w, stair_cyc * 7.5 * up_w * move_ratio, 0.0)
+			p["neck"] = (p["neck"] as Vector3) + Vector3(7.0 * up_w, 0.0, 0.0)
+			p["head"] = (p["head"] as Vector3) + Vector3(5.0 * up_w, 0.0, 0.0)
 			p["hip_l"] = (p["hip_l"] as Vector3) + Vector3(26.0 * up_w, 0.0, 0.0)
 			p["hip_r"] = (p["hip_r"] as Vector3) + Vector3(26.0 * up_w, 0.0, 0.0)
 			p["knee_l"] = (p["knee_l"] as Vector3) + Vector3(-32.0 * up_w, 0.0, 0.0)
 			p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-32.0 * up_w, 0.0, 0.0)
 			if free_arms_stairs > 0.08:
-				p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3((16.0 - stair_cyc * 22.0) * up_w * free_arms_stairs, 0.0, -4.0 * up_w * free_arms_stairs)
-				p["elbow_l"] = (p["elbow_l"] as Vector3) + Vector3(32.0 * up_w * free_arms_stairs, 0.0, 0.0)
+				p["shoulder_l"] = (p["shoulder_l"] as Vector3) + Vector3((6.0 - stair_cyc * 12.0) * up_w * free_arms_stairs, 0.0, -4.0 * up_w * free_arms_stairs)
+				p["elbow_l"] = (p["elbow_l"] as Vector3) + Vector3(14.0 * up_w * free_arms_stairs, 0.0, 0.0)
 				if not _has_weapon:
-					p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3((16.0 + stair_cyc * 22.0) * up_w * free_arms_stairs, 0.0, 4.0 * up_w * free_arms_stairs)
-					p["elbow_r"] = (p["elbow_r"] as Vector3) + Vector3(32.0 * up_w * free_arms_stairs, 0.0, 0.0)
+					p["shoulder_r"] = (p["shoulder_r"] as Vector3) + Vector3((6.0 + stair_cyc * 12.0) * up_w * free_arms_stairs, 0.0, 4.0 * up_w * free_arms_stairs)
+					p["elbow_r"] = (p["elbow_r"] as Vector3) + Vector3(14.0 * up_w * free_arms_stairs, 0.0, 0.0)
 		# Bajando escalera: cuerpo echado atrás con control, rodillas amortiguando con resorte y brazos equilibrando afuera
 		if dn_w > 0.02:
 			p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.082 * dn_w - 0.024 * stair_step_bounce * dn_w, 0.048 * dn_w)
@@ -3299,7 +3372,7 @@ func _pose_athletic_sprint(move_ratio: float) -> Dictionary:
 
 	# Carrera explosiva con peso real: torso inclinado al frente, bombeo frontal de brazos (mejilla-cadera) y pisadas rectas
 	var p: Dictionary = {
-		"pelvis_pos": Vector3(-hip_roll * 0.022, 0.850 + bounce_y - _brake_recoil * 0.068, -0.095),
+		"pelvis_pos": Vector3(-hip_roll * 0.022, 0.850 + bounce_y * (1.0 - get_gait_blend()) - _brake_recoil * 0.068, -0.095),
 		"pelvis": Vector3(-9.5 - _start_push_weight * 5.0, -run_c * 14.0, hip_roll * 4.8 - lat_norm * 5.5 - yaw_bank * 0.55),
 		"waist": Vector3(-23.5 - acc_lean * 0.62 + _brake_recoil * 18.0, waist_lag * 12.5, -hip_roll * 4.2 - lat_norm * 4.6 - yaw_bank * 0.46),
 		"chest": Vector3(-19.5 - acc_lean * 0.48 + bounce_y * 32.0 + _brake_recoil * 14.0, chest_lag * 17.0, -hip_roll * 2.6 - lat_norm * 3.0 - yaw_bank * 0.32),
@@ -3558,7 +3631,8 @@ func _apply_true_directional_legs(
 	var ankle_r_x: float = lerpf(-(hip_r_x + knee_r_x) * 0.88, leg_r.z, weight_m * clampf(fwd_abs + 0.30, 0.0, 1.0))
 
 	# Bóveda vertical y transferencia lateral sutil de peso sobre la pierna de apoyo (sin bamboleo exagerado)
-	var vault_sum: float = (leg_l.w + leg_r.w) * weight_m
+	# Con el ciclo de pasos IK activo, la altura de la cadera la pone el péndulo del planificador
+	var vault_sum: float = (leg_l.w + leg_r.w) * weight_m * (1.0 - get_gait_blend())
 	var stance_shift_x: float = (-cos(_step_phase) * 0.015 * weight_m) * clampf(fwd_abs, 0.35, 1.0)
 	var limp_dip: float = 0.0
 	if leg_limp > 0.04:
@@ -3634,7 +3708,7 @@ func _pose_relaxed_street(move_ratio: float) -> Dictionary:
 	var chest_lag_c: float = cos(_step_phase - 0.34) * walk_presence * dir_sign
 	var elbow_lag_c: float = cos(_step_phase - 0.50) * walk_presence * dir_sign
 	var wrist_lag_c: float = cos(_step_phase - 0.72) * walk_presence * dir_sign
-	var pelvic_drop: float = sin(_step_phase) * 2.8 * walk_presence
+	var pelvic_drop: float = sin(_step_phase) * 4.4 * walk_presence
 	var yaw_bank: float = clampf(_smoothed_angular_vel * 4.8, -16.0, 16.0)
 	var acc_lean: float = clampf(-_local_accel.z * 0.90 + _start_push_weight * 6.0, -6.5, 9.5)
 
@@ -3644,19 +3718,19 @@ func _pose_relaxed_street(move_ratio: float) -> Dictionary:
 
 	# Caminata humana natural en plano sagital: brazos y pies oscilan limpiamente hacia delante y atrás, pegados al cuerpo
 	var p: Dictionary = {
-		"pelvis_pos": Vector3(0.0, 0.900 + breath * 0.006, -fwd_comp * 0.032 * walk_presence),
-		"pelvis": Vector3(-1.5 * walk_presence, -walk_c * 6.5, pelvic_drop - lat_comp * 4.0 - yaw_bank * 0.36),
-		"waist": Vector3(-5.2 - acc_lean * 0.52 - walk_presence * 3.0 + _brake_recoil * 14.0, waist_lag_c * 5.0, -pelvic_drop * 0.85 - lat_comp * 3.8 - yaw_bank * 0.34),
-		"chest": Vector3(-4.0 - acc_lean * 0.38 + breath * 1.8 + _brake_recoil * 10.5, chest_lag_c * 7.5 - yaw_bank * 0.26, -pelvic_drop * 0.30 - yaw_bank * 0.24),
-		"neck": Vector3(4.2 - breath * 0.6, -chest_lag_c * 4.5 + yaw_bank * 0.78 + lat_comp * 4.2 * walk_presence, pelvic_drop * 0.18 + yaw_bank * 0.22),
-		"head": Vector3(-1.0 - breath * 0.8, -chest_lag_c * 4.0 + yaw_bank * 1.00 + lat_comp * 5.0 * walk_presence, -pelvic_drop * 0.14 + yaw_bank * 0.26),
+		"pelvis_pos": Vector3(0.0, 0.920 - 0.010 * walk_presence + breath * 0.004, -fwd_comp * 0.020 * walk_presence),
+		"pelvis": Vector3(-1.5 * walk_presence, -walk_c * 8.0, pelvic_drop - lat_comp * 4.0 - yaw_bank * 0.36),
+		"waist": Vector3(-3.2 - acc_lean * 0.52 - walk_presence * 0.6 + _brake_recoil * 7.0, waist_lag_c * 7.5, -pelvic_drop * 0.95 - lat_comp * 3.8 - yaw_bank * 0.34),
+		"chest": Vector3(-1.8 - acc_lean * 0.38 + breath * 1.8 + _brake_recoil * 5.0, chest_lag_c * 11.5 - yaw_bank * 0.26, -pelvic_drop * 0.42 - yaw_bank * 0.24),
+		"neck": Vector3(2.4 - breath * 0.6, -chest_lag_c * 6.0 + yaw_bank * 0.78 + lat_comp * 4.2 * walk_presence, pelvic_drop * 0.18 + yaw_bank * 0.22),
+		"head": Vector3(-1.0 - breath * 0.8, -chest_lag_c * 5.0 + yaw_bank * 1.00 + lat_comp * 5.0 * walk_presence, -pelvic_drop * 0.14 + yaw_bank * 0.26),
 		"clavicle_l": Vector3(0.5, chest_lag_c * 4.0, 0.6 - breath * 0.7 + pelvic_drop * 0.22),
-		"shoulder_l": Vector3(4.0 - walk_c * 35.0 + _brake_recoil * 10.0, -1.5 - l_fwd_swing * 5.5 - lat_comp * 2.0, -2.5 - walk_presence * 0.8),
-		"elbow_l": Vector3(14.0 + maxf(0.0, -elbow_lag_c) * 26.0 - maxf(0.0, elbow_lag_c) * 5.0 + _brake_recoil * 14.0, 0.0, 0.0),
+		"shoulder_l": Vector3(2.0 + walk_presence * 4.0 - walk_c * 23.0 + _brake_recoil * 3.0, -1.5 - l_fwd_swing * 3.0 - lat_comp * 2.0, -5.0 - walk_presence * 3.0 - l_fwd_swing * 4.0),
+		"elbow_l": Vector3(17.0 + maxf(0.0, -elbow_lag_c) * 15.0 - maxf(0.0, elbow_lag_c) * 6.0 + _brake_recoil * 14.0, 0.0, 0.0),
 		"wrist_l": Vector3(-wrist_lag_c * 7.5, -3.0 - wrist_lag_c * 5.0, 0.0),
 		"clavicle_r": Vector3(0.5, chest_lag_c * 4.0, -0.6 + breath * 0.7 - pelvic_drop * 0.22),
-		"shoulder_r": Vector3(4.0 + walk_c * 35.0 + _brake_recoil * 10.0, 1.5 + r_fwd_swing * 5.5 - lat_comp * 2.0, 2.5 + walk_presence * 0.8),
-		"elbow_r": Vector3(14.0 + maxf(0.0, elbow_lag_c) * 26.0 - maxf(0.0, -elbow_lag_c) * 5.0 + _brake_recoil * 14.0, 0.0, 0.0),
+		"shoulder_r": Vector3(2.0 + walk_presence * 4.0 + walk_c * 23.0 + _brake_recoil * 3.0, 1.5 + r_fwd_swing * 3.0 - lat_comp * 2.0, 5.0 + walk_presence * 3.0 + r_fwd_swing * 4.0),
+		"elbow_r": Vector3(17.0 + maxf(0.0, elbow_lag_c) * 15.0 - maxf(0.0, -elbow_lag_c) * 6.0 + _brake_recoil * 14.0, 0.0, 0.0),
 		"wrist_r": Vector3(wrist_lag_c * 7.5, 3.0 + wrist_lag_c * 5.0, 0.0),
 		"hip_l": Vector3(2.0, 0.0, 1.8),
 		"knee_l": Vector3(-5.5, 0.0, 0.0),
@@ -4168,6 +4242,7 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 			var follow_u: float = smoothstep(0.56, 1.0, t)
 
 			var res: Dictionary = {}
+			var drive: float = t_torso if _is_bare_punch_active() else 0.0
 			var start_p: Vector3 = launch.get("pelvis_pos", Vector3(0.0, 0.88, 0.0)) as Vector3
 			var end_p: Vector3 = apex_pose.get("pelvis_pos", Vector3(0.0, 0.88, 0.0)) as Vector3
 			# Al conectar, el peso se clava en el suelo transmitiendo masa real al impacto
@@ -4182,6 +4257,13 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 				res[k] = (launch.get(k, Vector3.ZERO) as Vector3).lerp(apex_pose.get(k, Vector3.ZERO) as Vector3, t_arm)
 			for k: String in ["wrist_l", "wrist_r"]:
 				res[k] = (launch.get(k, Vector3.ZERO) as Vector3).lerp(apex_pose.get(k, Vector3.ZERO) as Vector3, t_wrist)
+
+			# El peso entra detrás del puño: cadera baja y adelantada, tronco inclinado hacia el rival y mirada al frente
+			res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, -0.015, -0.085) * drive
+			res["waist"] = (res["waist"] as Vector3) + Vector3(-9.0 * drive, 0.0, 0.0)
+			res["chest"] = (res["chest"] as Vector3) + Vector3(-6.0 * drive, 0.0, 0.0)
+			res["neck"] = (res["neck"] as Vector3) + Vector3(6.0 * drive, 0.0, 0.0)
+			res["head"] = (res["head"] as Vector3) + Vector3(5.0 * drive, 0.0, 0.0)
 
 			# ARCOS CURVOS ANATÓMICOS REALES (rompen la interpolación en línea recta)
 			if is_knee:
@@ -6123,11 +6205,11 @@ func _pose_hit_stun_grounded(move_ratio: float = 0.0) -> Dictionary:
 	p["neck"] = (p["neck"] as Vector3) + Vector3(-7.0 * slack, 0.0, 0.0)
 
 	if _impact_hit_zone == CombatEnums.HitZone.BODY:
-		# Reflejo tras el golpe al cuerpo: llega tarde (~0.10 s), encoge el abdomen y baja los codos a las costillas
-		var curl: float = smoothstep(0.06, 0.26, _stun_elapsed) * clampf(severity, 0.35, 1.2)
+		# Reflejo tras el golpe al cuerpo: llega un instante después (~0.05 s), encoge el abdomen y baja los codos a las costillas
+		var curl: float = smoothstep(0.03, 0.17, _stun_elapsed) * clampf(severity, 0.35, 1.2)
 		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.045 * curl, 0.035 * curl)
-		p["waist"] = (p["waist"] as Vector3) + Vector3(-15.0 * curl, 0.0, 0.0)
-		p["chest"] = (p["chest"] as Vector3) + Vector3(-12.0 * curl, 0.0, 0.0)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(-24.0 * curl, 0.0, 0.0)
+		p["chest"] = (p["chest"] as Vector3) + Vector3(-17.0 * curl, 0.0, 0.0)
 		var cover: float = clampf(curl * 0.75, 0.0, 0.8)
 		p["shoulder_l"] = (p["shoulder_l"] as Vector3).lerp(Vector3(34.0, 14.0, 2.0), cover)
 		p["elbow_l"] = (p["elbow_l"] as Vector3).lerp(Vector3(104.0, 0.0, 0.0), cover)

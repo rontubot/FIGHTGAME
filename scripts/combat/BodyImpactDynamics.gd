@@ -27,16 +27,16 @@ const CHAIN_PARENT: Dictionary = {
 ## inertia: kg·m² del segmento y todo lo que cuelga de él · freq: rad/s con tono pleno · zeta: amortiguación · limit: grados
 const JOINT_SPECS: Dictionary = {
 	&"pelvis": {"inertia": 8.0, "freq": 9.0, "zeta": 0.80, "limit": 14.0},
-	&"waist": {"inertia": 1.35, "freq": 6.0, "zeta": 0.68, "limit": 30.0},
-	&"chest": {"inertia": 0.80, "freq": 6.5, "zeta": 0.64, "limit": 30.0},
+	&"waist": {"inertia": 1.05, "freq": 5.2, "zeta": 0.66, "limit": 40.0},
+	&"chest": {"inertia": 0.66, "freq": 5.8, "zeta": 0.62, "limit": 34.0},
 	&"neck": {"inertia": 0.22, "freq": 12.5, "zeta": 0.60, "limit": 28.0},
 	&"head": {"inertia": 0.12, "freq": 13.0, "zeta": 0.55, "limit": 40.0},
 	&"clavicle_l": {"inertia": 1.1, "freq": 15.0, "zeta": 0.75, "limit": 12.0},
-	&"shoulder_l": {"inertia": 0.34, "freq": 11.0, "zeta": 0.62, "limit": 48.0},
-	&"elbow_l": {"inertia": 0.12, "freq": 13.0, "zeta": 0.62, "limit": 42.0},
+	&"shoulder_l": {"inertia": 0.34, "freq": 8.0, "zeta": 0.58, "limit": 62.0},
+	&"elbow_l": {"inertia": 0.12, "freq": 9.5, "zeta": 0.58, "limit": 58.0},
 	&"clavicle_r": {"inertia": 1.1, "freq": 15.0, "zeta": 0.75, "limit": 12.0},
-	&"shoulder_r": {"inertia": 0.34, "freq": 11.0, "zeta": 0.62, "limit": 48.0},
-	&"elbow_r": {"inertia": 0.12, "freq": 13.0, "zeta": 0.62, "limit": 42.0},
+	&"shoulder_r": {"inertia": 0.34, "freq": 8.0, "zeta": 0.58, "limit": 62.0},
+	&"elbow_r": {"inertia": 0.12, "freq": 9.5, "zeta": 0.58, "limit": 58.0},
 }
 
 const ORDER: Array[StringName] = [
@@ -126,6 +126,12 @@ func apply_impulse(segment: StringName, world_point: Vector3, world_impulse: Vec
 		if key == &"head" or key == &"neck":
 			# El cráneo pivota sobre la base del cuello: un golpe a la cara siempre tiene palanca vertical
 			lever.y = maxf(lever.y, 0.10 if key == &"head" else 0.16)
+		elif segment == &"waist" or segment == &"chest":
+			# Golpe al cuerpo: entra por debajo del centro de masa del tronco, así que el vientre se va atrás y los hombros caen adelante
+			if key == &"waist":
+				lever.y -= 0.42
+			elif key == &"chest":
+				lever.y -= 0.30
 		var spec: Dictionary = JOINT_SPECS[key] as Dictionary
 		# Sin tono el músculo no comparte la carga: el mismo golpe acelera más la articulación
 		var kick: Vector3 = lever.cross(to_root * world_impulse) * (share / float(spec["inertia"])) * lerpf(1.35, 1.0, tone)
@@ -139,8 +145,12 @@ func apply_impulse(segment: StringName, world_point: Vector3, world_impulse: Vec
 	if segment != &"head":
 		_add_velocity(&"neck", -trunk_kick * 0.45)
 		_add_velocity(&"head", -trunk_kick * 0.55)
-	_add_velocity(&"shoulder_l", -trunk_kick * 0.60)
-	_add_velocity(&"shoulder_r", -trunk_kick * 0.60)
+	# El hombro sale despedido con el tronco y la mano se queda: el brazo se levanta y se abre como un látigo suelto
+	var fling: float = trunk_kick.length()
+	_add_velocity(&"shoulder_l", trunk_kick * 0.45 + Vector3(0.0, 0.0, -fling * 0.50))
+	_add_velocity(&"shoulder_r", trunk_kick * 0.45 + Vector3(0.0, 0.0, fling * 0.50))
+	_add_velocity(&"elbow_l", Vector3(-fling * 0.70, 0.0, 0.0))
+	_add_velocity(&"elbow_r", Vector3(-fling * 0.70, 0.0, 0.0))
 
 	tone = maxf(MIN_TONE, tone - tone_loss)
 	_tone_hold = maxf(_tone_hold, 0.05 + tone_loss * 0.22)
