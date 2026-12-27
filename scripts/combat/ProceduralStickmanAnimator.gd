@@ -1572,9 +1572,7 @@ func _compute_gait_stride(speed: float) -> float:
 func _compute_leg_ik_target_weight() -> float:
 	if not _built or _is_airborne or not is_upright_grounded():
 		return 0.0
-	if _env_action_type != &"" or _combat_dash_active:
-		return 0.0
-	if _current_stance == CombatEnums.Stance.CROUCHED:
+	if _env_action_type != &"":
 		return 0.0
 	if _is_planted_stance:
 		return 1.0
@@ -1638,7 +1636,7 @@ func _rest_foot_local(i: int, speed: float) -> Vector3:
 	z *= 1.0 - 0.60 * box_w * smoothstep(0.35, 1.4, speed)
 	yaw *= lerpf(1.0, 0.50, move_w * _gait_run_w)
 	# Al golpear: el pie adelantado entra y el trasero se queda atrás empujando contra el suelo
-	z = lerpf(z, -0.29 if i == 0 else 0.37, _strike_lunge_w)
+	z = lerpf(z, -0.27 if i == 0 else 0.25, _strike_lunge_w)
 	return Vector3(x, z, yaw)
 
 
@@ -1692,10 +1690,12 @@ func _compute_foot_target_world(i: int, t_remaining: float, lead_time: float, sp
 		lead = lead.normalized() * max_lead
 	var rel_body: Vector3 = Vector3(rest.x, 0.0, rest.y) + lead.rotated(Vector3.UP, -dyaw)
 	# Jamás cruzar las piernas: cada pie se mantiene en su carril lateral anatómico
+	# (en guardia los pies nunca se juntan: se perdería la base)
+	var lane: float = lerpf(0.035, 0.095, 0.0 if _is_sprinting else clampf(_combat_readiness, 0.0, 1.0))
 	if i == 0:
-		rel_body.x = clampf(rel_body.x, -0.42, -0.035)
+		rel_body.x = clampf(rel_body.x, -0.42, -lane)
 	else:
-		rel_body.x = clampf(rel_body.x, 0.035, 0.42)
+		rel_body.x = clampf(rel_body.x, lane, 0.42)
 	var lp: Vector3 = disp + rel_body.rotated(Vector3.UP, dyaw)
 	var wy: float = _ground_y_world_at_local(lp, i, false)
 	var wp: Vector3 = global_transform * Vector3(lp.x, 0.0, lp.z)
@@ -1932,6 +1932,9 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 			target_pitch = lerpf(hang, strike_pitch, smoothstep(0.14, 0.86, _ft_t[i3])) * _gait_cyc_blend
 		else:
 			target_pitch = -0.10 * sin(PI * _ft_t[i3])
+		# Al golpear, el talón trasero se levanta y empuja desde la punta: la cadera avanza sin hundirse
+		if i3 == 1 and _strike_lunge_w > 0.0:
+			target_pitch = lerpf(target_pitch, deg_to_rad(-34.0), _strike_lunge_w)
 		_ft_pitch[i3] = lerpf(_ft_pitch[i3], target_pitch, 1.0 - exp(-42.0 * dt))
 
 	# Péndulo invertido al caminar: la cadera baja en el doble apoyo y sube al pasar sobre la pierna casi recta.
@@ -1952,19 +1955,26 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 func _update_balance_steps(speed: float) -> void:
 	var urgency: float = clampf(speed / 3.6, 0.0, 1.0)
 	var swing_t: float = lerpf(0.24, 0.12, urgency)
+	# El paso del golpe va con el puño: el pie delantero pisa al impactar y el trasero recoge la distancia detrás
+	var striking: bool = _strike_lunge_w > 0.3
+	if striking:
+		swing_t = minf(swing_t, 0.14)
 	var worst: int = -1
 	var worst_err: float = lerpf(0.13, 0.09, urgency)
 	for i: int in range(2):
 		if not _ft_planted[i]:
 			continue
 		var other: int = 1 - i
-		if not _ft_planted[other] and (urgency < 0.70 or _ft_t[other] < 0.55):
+		if not _ft_planted[other] and ((urgency < 0.70 and not striking) or _ft_t[other] < (lerpf(0.85, 0.30, urgency) if striking else 0.55)):
 			continue
 		var tg: Vector4 = _compute_foot_target_world(i, swing_t, _discrete_step_lead(speed), speed)
 		var err: float = Vector2(tg.x - _ft_pos[i].x, tg.z - _ft_pos[i].z).length()
 		if err > worst_err:
 			worst_err = err
 			worst = i
+			# Entrando a golpear abre el paso el pie delantero; el trasero empuja y recoge después
+			if i == 0 and striking and _local_velocity.z < -0.4:
+				break
 	if worst >= 0:
 		_begin_foot_swing(worst, swing_t, lerpf(0.05, 0.10, clampf(worst_err / 0.6, 0.0, 1.0)), false, speed)
 
@@ -4284,7 +4294,7 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 				res[k] = (launch.get(k, Vector3.ZERO) as Vector3).lerp(apex_pose.get(k, Vector3.ZERO) as Vector3, t_wrist)
 
 			# El peso entra detrás del puño: cadera baja y adelantada, tronco inclinado hacia el rival y mirada al frente
-			res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, -0.015, -0.085) * drive
+			res["pelvis_pos"] = (res["pelvis_pos"] as Vector3) + Vector3(0.0, -0.010, -0.045) * drive
 			res["waist"] = (res["waist"] as Vector3) + Vector3(-9.0 * drive, 0.0, 0.0)
 			res["chest"] = (res["chest"] as Vector3) + Vector3(-6.0 * drive, 0.0, 0.0)
 			res["neck"] = (res["neck"] as Vector3) + Vector3(6.0 * drive, 0.0, 0.0)
@@ -4520,7 +4530,7 @@ func _pose_boxing_evasion(maneuver: CombatEnums.DodgeManeuver) -> Dictionary:
 			# Agachada profunda de boxeo (Bob & Weave estilo Peek-a-Boo): baja muchísimo el centro de gravedad
 			# pasando por debajo de ganchos/rectos con ligera onda en U y vista clavada arriba hacia el rival
 			var weave_u: float = sin(u * PI * 1.35)
-			p["pelvis_pos"] = Vector3(weave_u * 0.14, 0.37, -0.12)
+			p["pelvis_pos"] = Vector3(weave_u * 0.14, 0.50, -0.12)
 			p["pelvis"] = Vector3(-16.0, -20.0 - weave_u * 12.0, -weave_u * 8.0)
 			p["waist"] = Vector3(-42.0, -8.0 + weave_u * 12.0, -weave_u * 16.0)
 			p["chest"] = Vector3(-36.0, -8.0 + weave_u * 14.0, -weave_u * 16.0)
@@ -4629,11 +4639,11 @@ func _pose_combat_step_dash(dir_2d: Vector2, progress: float) -> Dictionary:
 
 	# Oscilación vertical explosiva de zancada: caída baja potente al entrar en el dash-slip y amortiguación firme
 	var step_bob: float = (lead_lift * 0.030 + trail_lift * 0.020) - (lead_plant * 0.064 + push_off * 0.032)
-	var drop_y: float = (0.34 + fwd * 0.14 + side_amt * 0.13 - back * 0.06) * burst - step_bob
+	var drop_y: float = (0.17 + fwd * 0.05 + side_amt * 0.05 - back * 0.05) * burst - step_bob
 	var slip_bias_x: float = dx if side_amt > 0.15 else (0.58 * fwd)
-	var shift_x: float = slip_bias_x * 0.34 * burst
+	var shift_x: float = slip_bias_x * 0.20 * burst
 	var shift_z: float = (-fwd * 0.19 + back * 0.18) * burst
-	p["pelvis_pos"] = Vector3(shift_x, maxf(0.39, 0.85 - drop_y), shift_z)
+	p["pelvis_pos"] = Vector3(shift_x, maxf(0.58, 0.85 - drop_y), shift_z)
 
 	# Pelvis, cintura y pecho: latigazo explosivo de dash acompañado por la transferencia de peso entre pasos
 	var weight_roll: float = (lead_lift * 7.0 - trail_lift * 5.5) * (-1.0 if lead_is_left else 1.0)
@@ -4641,15 +4651,15 @@ func _pose_combat_step_dash(dir_2d: Vector2, progress: float) -> Dictionary:
 	var pelvis_roll: float = -slip_bias_x * 18.0 * burst + weight_roll
 	p["pelvis"] = Vector3((-15.0 * fwd - 13.0 * side_amt + 7.0 * back) * burst, pelvis_yaw, pelvis_roll)
 
-	var waist_pitch: float = -14.0 - fwd * 30.0 * burst - side_amt * 26.0 * burst + back * 18.0 * burst
-	var chest_pitch: float = -14.0 - fwd * 25.0 * burst - side_amt * 21.0 * burst + back * 18.0 * burst
-	var side_lean_roll: float = -slip_bias_x * 40.0 * burst
-	var side_counter_yaw: float = slip_bias_x * 36.0 * burst
+	var waist_pitch: float = -10.0 - fwd * 14.0 * burst - side_amt * 12.0 * burst + back * 18.0 * burst
+	var chest_pitch: float = -10.0 - fwd * 12.0 * burst - side_amt * 10.0 * burst + back * 18.0 * burst
+	var side_lean_roll: float = -slip_bias_x * 20.0 * burst
+	var side_counter_yaw: float = slip_bias_x * 20.0 * burst
 	p["waist"] = Vector3(waist_pitch, -8.0 + side_counter_yaw * 0.85, side_lean_roll)
 	p["chest"] = Vector3(chest_pitch, -10.0 + side_counter_yaw, side_lean_roll * 0.96)
 
 	# Mentón metido detrás de los guantes, ojos clavados arriba hacia el rival
-	var head_pitch_comp: float = 6.0 + fwd * 24.0 * burst + side_amt * 18.0 * burst - back * 10.0 * burst
+	var head_pitch_comp: float = 6.0 + fwd * 11.0 * burst + side_amt * 8.0 * burst - back * 10.0 * burst
 	p["neck"] = Vector3(head_pitch_comp * 0.62, 16.0 - side_counter_yaw * 0.72, -side_lean_roll * 0.65)
 	p["head"] = Vector3(head_pitch_comp, 18.0 - side_counter_yaw * 0.80, -side_lean_roll * 0.62)
 
@@ -5727,9 +5737,9 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 			# hombro izquierdo sube protegiendo el mentón y mano derecha en guardia limpia sin cruzar el pecho.
 			if is_windup:
 				p["pelvis_pos"] = Vector3(0.0, 0.86, 0.01)
-				p["pelvis"] = Vector3(0.0, -26.0, 0.0)
-				p["waist"] = Vector3(-8.0, -10.0, 2.0)
-				p["chest"] = Vector3(-9.0, -12.0, 3.0)
+				p["pelvis"] = Vector3(0.0, -18.0, 0.0)
+				p["waist"] = Vector3(-8.0, -4.0, 2.0)
+				p["chest"] = Vector3(-9.0, -4.0, 3.0)
 				p["clavicle_l"] = Vector3(2.0, 2.0, -6.0)
 				p["shoulder_l"] = Vector3(64.0, -4.0, -6.0)
 				p["elbow_l"] = Vector3(96.0, 0.0, 0.0)
@@ -5739,13 +5749,13 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 			else:
 				# 1 — JAB RECTO: torso perfilado (-32°), brazo izquierdo compensa (+38°) para salir 100% recto al frente (-Z)
 				p["pelvis_pos"] = Vector3(-0.03, 0.825, -0.15)
-				p["pelvis"] = Vector3(0.0, -18.0, -2.0)
-				p["waist"] = Vector3(-9.0, -6.0, -3.0)
-				p["chest"] = Vector3(-10.0, -8.0, -3.0)
-				p["neck"] = Vector3(4.0, 16.0, 2.0)
-				p["head"] = Vector3(2.0, 16.0, 2.0) # Mirada recta al objetivo
+				p["pelvis"] = Vector3(0.0, -32.0, -2.0)
+				p["waist"] = Vector3(-9.0, -14.0, -3.0)
+				p["chest"] = Vector3(-10.0, -16.0, -3.0)
+				p["neck"] = Vector3(4.0, 28.0, 2.0)
+				p["head"] = Vector3(2.0, 30.0, 2.0) # Mirada recta al objetivo
 				p["clavicle_l"] = Vector3(3.0, -8.0, -5.0)
-				p["shoulder_l"] = Vector3(90.0, 38.0, 0.0) # Suma acumulada ~0°: puño sale recto como pistón al frente
+				p["shoulder_l"] = Vector3(90.0, 60.0, 0.0) # Suma acumulada ~0°: puño sale recto como pistón al frente
 				p["elbow_l"] = Vector3(6.0, 0.0, 0.0)
 				p["wrist_l"] = Vector3(4.0, -78.0, 0.0) # Pronación en sacacorchos al impacto
 				p["clavicle_r"] = Vector3(2.0, 6.0, 5.0)
@@ -6854,7 +6864,9 @@ func _integrate_spring_physics(target_pose: Dictionary, dt: float) -> void:
 		var joint_scale: float = stiffness_scale
 		# En golpes activos, amortiguación crítica limpia y estable (2 subpasos) para estirar el brazo al frente sin rebote ni romper el modelo
 		if is_active_strike and key in [&"shoulder_l", &"elbow_l", &"wrist_l", &"shoulder_r", &"elbow_r", &"wrist_r"]:
-			joint_scale = 2.45
+			# El brazo libre vuelve a la guardia a su ritmo: solo el que golpea va a latigazo
+			var is_free_arm: bool = _is_bare_punch_active() and String(key).ends_with("_l") != (_active_attack_socket == &"hand_l")
+			joint_scale = 1.15 if is_free_arm else 2.45
 		elif is_active_strike and key in [&"clavicle_l", &"clavicle_r"]:
 			joint_scale = 1.65
 		elif is_upright_grounded() and key in [&"knee_l", &"knee_r"]:

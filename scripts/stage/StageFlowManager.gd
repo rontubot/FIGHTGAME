@@ -268,7 +268,7 @@ func _spawn_wave(wave: Dictionary, start_active: bool = true) -> void:
 
 	if raw_spawns is Array:
 		var spawns_arr: Array = raw_spawns as Array
-		var stagger_web: bool = OS.has_feature("web") and spawns_arr.size() > 1
+		# Un enemigo por fotograma: montar varios a la vez se nota como un tirón
 		for idx: int in range(spawns_arr.size()):
 			var item: Variant = spawns_arr[idx]
 			if item is Dictionary:
@@ -281,7 +281,7 @@ func _spawn_wave(wave: Dictionary, start_active: bool = true) -> void:
 					if not entry_force_alert:
 						spawned.player_detected_threat.connect(_on_npc_detected_player)
 						spawned.confrontation_started.connect(_on_npc_confrontation_started)
-				if stagger_web and idx + 1 < spawns_arr.size() and is_inside_tree():
+				if idx + 1 < spawns_arr.size() and is_inside_tree():
 					await get_tree().process_frame
 					if not is_instance_valid(self) or not is_inside_tree():
 						return

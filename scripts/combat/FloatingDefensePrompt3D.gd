@@ -308,4 +308,5 @@ func _build_widget() -> void:
 	_sprite.transparent = true
 	_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
 	_sprite.shaded = false
+	_sprite.layers = PlanarReflection.LAYER_HIDDEN # sin reflejo en los charcos
 	add_child(_sprite)

@@ -143,6 +143,10 @@ Las poses procedurales solo expresan la **intención**; el movimiento final sale
 | Límites anatómicos del esqueleto final (recorrido y velocidad) | `HumanoidSkeletonDriver._enforce_skeleton_anatomy()` | `SPINE_ROM`, `NECK_ROM`, `ELBOW_MAX_FLEX`, `SHOULDER_ROLL_*`, `BONE_MAX_SPEED` |
 | Reacción por articulación al punto de impacto | `BodyImpactDynamics` | tabla de `inertia`, `freq`, `zeta`, `limit` (menos inercia = más reacción) |
 | Mano/pie dirigidos al cuerpo real | `CombatComponent._begin_strike_reach()` → `HumanoidSkeletonDriver` | la trayectoria se bloquea al 55 % |
+| Distancia propia de cada golpe | `CombatComponent._get_bare_strike_distance()` | jab 1,02 m, directo 0,95 m, ganchos y uppercuts 0,84 m |
+| Extensión máxima del brazo al impactar | `max_ext` en `_begin_strike_reach()` → `HumanoidSkeletonDriver._reach_max_ext` | recto 0,985, volado 0,95, gancho 0,86, uppercut 0,84 |
+| Mano del golpe anterior al encadenar | `HumanoidSkeletonDriver.hand_over_strike_reach()` / `_apply_reach_tails()` | `REACH_TAIL_TIME` (0,20 s): vuelve a la guardia mientras se carga el siguiente |
+| Banco de pruebas de movimiento | `tools/motion_lab/MotionLab.tscn` | tiras de imagen y métricas; `--hits=0/3` (acierto) y `--evade=duck` (esquivas) |
 | Caída y levantada | `HumanoidSkeletonDriver.begin_living_fall()` / `end_living_fall()` | ragdoll también con el luchador vivo |
 | Modelo 3D de cada enemigo y jefe | `CharacterStatsResource.model_scenes` (fichas `resources/stats_enemy_*.tres`) → `HumanoidSkeletonDriver._pick_model_from_stats()` | varios modelos = se alternan; GLB en `models/enemies/`, generados desde los FBX de Mixamo con `models/_originales_mixamo/convertir.gd` |
 | Choque entre cuerpos | `FighterBase._exchange_body_momentum()` | velocidad mínima de cierre 1,2 m/s |

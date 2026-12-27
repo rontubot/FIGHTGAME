@@ -177,6 +177,7 @@ func load_scene(
 		var cur_scene: Node = tree.current_scene
 		if cur_scene != null:
 			CombatComponent._ensure_impact_fx_pool(cur_scene)
+			await _warm_up_enemy_models(cur_scene)
 		var hud: CombatHUD = _find_combat_hud(cur_scene)
 		if hud != null:
 			# Forzar compilación del shader de blur/latido detrás de la cortina durante 2 frames
@@ -207,6 +208,41 @@ func load_scene(
 	await fade_out.finished
 	_root.visible = false
 	_is_loading = false
+
+
+## Monta una vez cada modelo de rival que usa el escenario, delante de la cámara y tras la cortina: hornea su malla y
+## compila sus shaders aquí, y no en plena pelea al entrar la primera oleada.
+func _warm_up_enemy_models(scene: Node) -> void:
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	var managers: Array[Node] = scene.find_children("*", "StageFlowManager", true, false)
+	if cam == null or managers.is_empty():
+		return
+	var config_text: String = FileAccess.get_file_as_string((managers[0] as StageFlowManager).stage_config_path)
+	var models: Array[PackedScene] = []
+	for path: String in PRELOAD_RESOURCES:
+		if not config_text.contains(path):
+			continue
+		var stats: CharacterStatsResource = load(path) as CharacterStatsResource
+		if stats == null:
+			continue
+		for model: PackedScene in stats.model_scenes:
+			if model != null and not models.has(model):
+				models.append(model)
+	for model: PackedScene in models:
+		var holder: Node3D = Node3D.new()
+		var driver: HumanoidSkeletonDriver = HumanoidSkeletonDriver.new()
+		var rig: ProceduralStickmanAnimator = ProceduralStickmanAnimator.new()
+		rig.name = "StickmanAnimator"
+		holder.add_child(rig)
+		driver.model_scene = model
+		holder.add_child(driver)
+		scene.add_child(holder)
+		holder.global_position = cam.global_position - cam.global_transform.basis.z * 3.0 + Vector3.DOWN
+		await _wait_frames(2)
+		if is_instance_valid(holder):
+			holder.queue_free()
+		if not is_instance_valid(scene) or not is_instance_valid(cam):
+			return
 
 
 func _wait_frames(count: int) -> void:

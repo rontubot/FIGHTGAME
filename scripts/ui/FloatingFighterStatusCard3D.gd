@@ -134,6 +134,8 @@ func _process(delta: float) -> void:
 
 	if _sprite != null:
 		var fade_alpha: float = clampf(1.0 - maxf(0.0, (dist_to_cam - 6.5) / maxf(1.0, max_visible_distance - 6.5)), 0.0, 1.0)
+		# Con el rival pegado a la cámara la barra taparía media pantalla: se desvanece al acercarse
+		fade_alpha *= smoothstep(0.9, 1.6, cam.global_position.distance_to(global_position))
 		_sprite.modulate.a = fade_alpha
 
 	var cam_right: Vector3 = cam.global_transform.basis.x
@@ -210,6 +212,7 @@ func _build_bar_ui() -> void:
 	_sprite.transparent = true
 	_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
 	_sprite.shaded = false
+	_sprite.layers = PlanarReflection.LAYER_HIDDEN # sin reflejo en los charcos
 	add_child(_sprite)
 
 

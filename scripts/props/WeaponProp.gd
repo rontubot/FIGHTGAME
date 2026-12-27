@@ -44,6 +44,7 @@ func _ready() -> void:
 			_visual_mesh = child as MeshInstance3D
 		elif child is Label3D:
 			_label_3d = child as Label3D
+			_label_3d.layers = PlanarReflection.LAYER_HIDDEN # sin reflejo en los charcos
 			_label_3d.modulate = Color(0.90, 0.72, 0.34, 0.92)
 			_label_3d.position = Vector3(0.0, 0.42, 0.0)
 			if durability < 6:

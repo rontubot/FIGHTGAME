@@ -63,6 +63,11 @@ var _reach_duration: float = 0.1
 var _reach_release: float = 0.0
 var _reach_contact: bool = false
 var _reach_recoil_dir: Vector3 = Vector3.ZERO
+var _reach_max_ext: float = 0.985 # Extensión máxima del brazo: ganchos y uppercuts llegan con el codo doblado
+var _reach_solve_ext: float = 0.985
+var _reach_solve_min: float = 0.42
+var _reach_tails: Dictionary = {} # mano del golpe anterior -> punto (marco del personaje) desde el que vuelve
+const REACH_TAIL_TIME: float = 0.20
 var _reach_release_t: float = 0.0
 ## Sombra de contacto suave bajo pies / cuerpo ragdoll (elimina sensación de flotación en todos los Stages y en WebGL2)
 var _contact_shadow_mesh: MeshInstance3D = null
@@ -321,6 +326,7 @@ func activate_ragdoll_physics(
 		return
 	_ragdoll_active = true
 	_reach_socket = &""
+	_reach_tails.clear()
 	_recover_duration = 0.0
 	_ragdoll_frozen = false
 	_ragdoll_settle_timer = 0.0
@@ -637,7 +643,9 @@ func _apply_recover_blend(dt: float) -> void:
 
 
 ## Inicia el viaje de la mano/pie hacia un blanco real. `curve_world` desvía el camino a mitad (gancho, uppercut).
-func begin_strike_reach(socket: StringName, world_target: Vector3, curve_world: Vector3, duration: float) -> void:
+func begin_strike_reach(socket: StringName, world_target: Vector3, curve_world: Vector3, duration: float, max_ext: float = 0.985) -> void:
+	_keep_reach_tail()
+	_reach_max_ext = max_ext
 	_reach_socket = socket
 	_reach_world = world_target
 	_reach_curve = curve_world
@@ -645,6 +653,42 @@ func begin_strike_reach(socket: StringName, world_target: Vector3, curve_world: 
 	_reach_duration = maxf(0.05, duration)
 	_reach_release = 0.0
 	_reach_contact = false
+
+
+## Al encadenar, la mano del golpe anterior vuelve a la guardia poco a poco en vez de soltarse en un fotograma.
+func _keep_reach_tail() -> void:
+	if _reach_w <= 0.02 or not (_reach_socket == &"hand_l" or _reach_socket == &"hand_r"):
+		return
+	var hand: int = _hand_bone_l if _reach_socket == &"hand_l" else _hand_bone_r
+	_reach_tails[_reach_socket] = {
+		"goal": _skel_to_visual_xform * skeleton.get_bone_global_pose(hand).origin,
+		"t": 0.0, "ext": _reach_max_ext,
+	}
+
+
+## Un golpe nuevo empieza a cargarse: lo que quede del anterior se recoge mientras tanto.
+func hand_over_strike_reach() -> void:
+	if _reach_socket == &"hand_l" or _reach_socket == &"hand_r":
+		_keep_reach_tail()
+		_reach_socket = &""
+		_reach_contact = false
+		_reach_w = 0.0
+
+
+func _apply_reach_tails(dt: float) -> void:
+	for socket: StringName in _reach_tails.keys():
+		var tail: Dictionary = _reach_tails[socket]
+		tail["t"] = float(tail["t"]) + dt
+		var w: float = 1.0 - smoothstep(0.0, REACH_TAIL_TIME, float(tail["t"]))
+		if w <= 0.01:
+			_reach_tails.erase(socket)
+			continue
+		_reach_solve_ext = float(tail["ext"])
+		_reach_solve_min = 0.15 # la mano ya puede estar recogida en la guardia: no volver a empujarla fuera
+		if socket == &"hand_l":
+			_solve_limb_reach(_arm_bone_l, _forearm_bone_l, _hand_bone_l, tail["goal"], w, Vector3(-0.55, -0.80, 0.25))
+		else:
+			_solve_limb_reach(_arm_bone_r, _forearm_bone_r, _hand_bone_r, tail["goal"], w, Vector3(0.55, -0.80, 0.25))
 
 
 func update_strike_reach(world_target: Vector3) -> void:
@@ -658,7 +702,11 @@ func notify_strike_contact(travel_dir: Vector3) -> void:
 	var tips: Dictionary = {&"hand_l": _hand_bone_l, &"hand_r": _hand_bone_r, &"foot_l": _foot_bone_l, &"foot_r": _foot_bone_r}
 	_reach_contact = true
 	_reach_world = skeleton.global_transform * skeleton.get_bone_global_pose(int(tips[_reach_socket])).origin + travel_dir * 0.05
+	# El brazo recoge hacia su propio hombro, sin salir rebotado hacia fuera en los golpes curvos
+	var shoulder: int = _arm_bone_l if _reach_socket == &"hand_l" else (_arm_bone_r if _reach_socket == &"hand_r" else -1)
 	_reach_recoil_dir = -travel_dir
+	if shoulder >= 0:
+		_reach_recoil_dir = (skeleton.global_transform * skeleton.get_bone_global_pose(shoulder).origin - _reach_world).normalized()
 	_reach_curve = Vector3.ZERO
 	_reach_w = 1.0
 	_reach_release = 0.0
@@ -677,6 +725,9 @@ func get_strike_reach_progress() -> float:
 
 
 func _apply_strike_reach(dt: float) -> void:
+	_apply_reach_tails(dt)
+	_reach_solve_ext = _reach_max_ext
+	_reach_solve_min = 0.42
 	if _reach_socket == &"":
 		return
 	var recoil: Vector3 = Vector3.ZERO
@@ -738,8 +789,8 @@ func _solve_limb_reach(upper: int, lower: int, tip: int, goal: Vector3, w: float
 	var dir: Vector3 = to_t / raw_d
 	# Si el cuerpo se echa encima del blanco, el puño no se queda atrás anclado: conserva la distancia mínima del codo doblado
 	var is_hand: bool = tip == _hand_bone_l or tip == _hand_bone_r
-	var min_reach: float = (l1 + l2) * 0.42 if is_hand else absf(l1 - l2) + 0.06
-	var d: float = clampf(raw_d, min_reach, (l1 + l2) * 0.985)
+	var min_reach: float = (l1 + l2) * _reach_solve_min if is_hand else absf(l1 - l2) + 0.06
+	var d: float = clampf(raw_d, min_reach, (l1 + l2) * (lerpf(0.985, _reach_solve_ext, w) if is_hand else 0.985))
 	var cur_dir: Vector3 = (c - a).normalized()
 	var bend: Vector3 = (b - a) - cur_dir * (b - a).dot(cur_dir)
 	var pole: Vector3 = pole_hint.normalized() * 0.05 + bend

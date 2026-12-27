@@ -3747,7 +3747,9 @@ func receive_hit(
 
 	# Sistema de Equilibrio estilo Sekiro: al agotarse la barra entra en Situación Crítica (`STRUCTURE_BROKEN`).
 	# En Jefes: no tienen ejecución [F]; tambalean brevemente (2.0s) y al reponerse siguen con equilibrio bajo (ataques suaves).
-	if current_structure <= 0.0:
+	# Un rival en la lona sigue caído (el bloque anterior alarga la caída): pasar a STRUCTURE_BROKEN lo ponía de pie de golpe.
+	# El jugador sí pasa: es su ventana para salir rodando y no quedarse encerrado en el suelo.
+	if current_structure <= 0.0 and not (is_victim_enemy and current_state == CombatEnums.CombatState.KNOCKED_DOWN):
 		var already_broken: bool = (current_state == CombatEnums.CombatState.STRUCTURE_BROKEN)
 		var enemy_heavy_fall: bool = (not is_self_boss and target_group == &"player" and (connection_magnitude >= 1.15 or attack_data.attack_type == CombatEnums.AttackType.HEAVY))
 		_cancel_active_attack()
@@ -3928,6 +3930,8 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 			CombatEnums.CombatState.WALL_SLAMMED,
 		]
 		var desired_dist: float = (1.12 if target_stunned else 1.22) if is_wep else (0.84 if target_stunned else 0.90)
+		if not is_wep:
+			desired_dist = _get_bare_strike_distance(anim_l, desired_dist)
 		if prepared_attack.has_meta(&"ground_strike_lunge_dist"):
 			desired_dist = float(prepared_attack.get_meta(&"ground_strike_lunge_dist", desired_dist))
 		var eff_reach_mult: float = 0.95 if is_stationary_ko else strike_reach_mult
@@ -3945,6 +3949,9 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 			free_step = 0.20
 		_perform_free_strike_step(free_dir, free_step, lunge_dur)
 
+	var own_driver: HumanoidSkeletonDriver = _get_own_driver()
+	if own_driver != null:
+		own_driver.hand_over_strike_reach()
 	_set_state(CombatEnums.CombatState.STARTUP)
 	var limb_slow: float = 1.0 if is_inspired_strike else get_limb_startup_multiplier(prepared_attack.hitbox_socket)
 	var effective_startup: float = maxf(0.055, prepared_attack.startup_time * limb_slow)
@@ -3956,6 +3963,19 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 	attack_phase_changed.emit(prepared_attack, CombatEnums.CombatState.STARTUP, effective_startup)
 	_send_attack_telegraph()
 	return true
+
+
+## Cada golpe tiene su distancia: el jab se lanza desde lejos, el directo a brazo extendido y los curvos pegado al rival.
+func _get_bare_strike_distance(anim: String, fallback: float) -> float:
+	if anim.contains("kick") or anim.contains("knee") or anim.contains("ground") or anim.contains("shove"):
+		return fallback
+	if anim.contains("jab"):
+		return 1.02
+	if anim.contains("cross"):
+		return 0.95
+	if anim.contains("hook") or anim.contains("uppercut") or anim.contains("gazelle"):
+		return 0.84
+	return fallback
 
 
 func _compute_enemy_variable_startup(attack_data: AttackData) -> float:
@@ -4114,13 +4134,17 @@ func _begin_strike_reach(active_dur: float) -> void:
 	var fwd: Vector3 = _get_forward_dir()
 	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
 	var curve: Vector3 = Vector3.ZERO
+	var max_ext: float = 0.985
 	if anim.contains("uppercut") or anim.contains("gazelle"):
+		max_ext = 0.84
 		curve = Vector3(0.0, -0.16, 0.0)
 	elif anim.contains("overhand") or anim.contains("haymaker"):
 		curve = right * side * 0.10 + Vector3(0.0, 0.14, 0.0)
+		max_ext = 0.95
 	elif anim.contains("hook") or anim.contains("backfist"):
 		curve = right * side * 0.17
-	driver.begin_strike_reach(sock, goal, curve, active_dur * 0.62)
+		max_ext = 0.86
+	driver.begin_strike_reach(sock, goal, curve, active_dur * 0.62, max_ext)
 
 
 ## Punto donde debe quedar la muñeca/tobillo para que los nudillos toquen la superficie del rival.
@@ -5110,6 +5134,7 @@ func _apply_wall_slam_bonus(
 ) -> void:
 	if not is_alive():
 		return
+	var time_down: float = _state_timer
 	_cancel_active_attack()
 	_lunge_timer = 0.0
 	_lunge_velocity = Vector3.ZERO
@@ -5146,6 +5171,10 @@ func _apply_wall_slam_bonus(
 	camera_impact_impulse.emit(0.56 if hard_slam else 0.30)
 	if current_hp <= 0.0:
 		_handle_death()
+		return
+	# Un rival que choca con la pared mientras cae termina de caer: cualquier otro estado lo levantaba en el aire
+	if target_group == &"player" and current_state == CombatEnums.CombatState.KNOCKED_DOWN:
+		_state_timer = time_down
 		return
 	if current_structure <= 0.0:
 		_set_state(CombatEnums.CombatState.STRUCTURE_BROKEN)
