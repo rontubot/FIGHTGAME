@@ -7,6 +7,8 @@ extends Node3D
 ## - Cierra los puños automáticamente al entrar en guardia y adjunta sockets reales (`hand_l`, `hand_r`, `weapon_socket`, `foot_l`, `foot_r`).
 
 @export var model_scene: PackedScene = null
+## Turno de reparto de modelos por tipo de luchador (compartido por todos los enemigos)
+static var _model_turns: Dictionary = {}
 @export var model_yaw_offset_deg: float = 180.0
 @export var apply_wet_rain_sheen: bool = true
 @export var hips_rest_height_ref: float = 0.92
@@ -82,7 +84,8 @@ var _wound_rest_bounds_min: Vector3 = Vector3(-0.95, -0.05, -0.30)
 var _wound_rest_bounds_size: Vector3 = Vector3(1.90, 1.90, 0.60)
 var _wound_rest_centers: Dictionary = {}
 var _wound_bone_ibm_inv: Dictionary = {}
-var _wound_skin_ref: Skin = null
+## Pieles de todas las piezas: en modelos por piezas (zapatos, traje, cuerpo…) cada una solo conoce sus huesos
+var _wound_skins: Array[Skin] = []
 
 ## Mapeo jerárquico padre -> hijo: cada entrada enlaza un hueso del Skeleton3D con un joint del rig procedural
 var _bone_links: Array[Dictionary] = []
@@ -177,6 +180,28 @@ var _rhand_grip_local_xform: Transform3D = Transform3D.IDENTITY
 var _rhand_grip_ready: bool = false
 ## Suavizado independiente de FPS por cuaterniones por hueso (elimina micro-tirones en hombros, columna y muñecas)
 var _smoothed_bone_rot: Dictionary = {}
+
+# Límites anatómicos del esqueleto final (grados)
+const SPINE_ROM: Vector4 = Vector4(34.0, 72.0, 34.0, 52.0) # extensión atrás, flexión adelante, lateral, giro
+const NECK_ROM: Vector4 = Vector4(52.0, 48.0, 38.0, 78.0)
+const ELBOW_MAX_FLEX: float = 146.0
+const SHOULDER_ROLL_IN: float = 95.0
+const SHOULDER_ROLL_OUT: float = 85.0
+const FOREARM_TWIST: float = 85.0
+const SHIN_TWIST: float = 20.0
+const ANKLE_MAX: float = 60.0
+# Velocidad angular máxima por hueso (grados/s): un puñetazo real ronda 1000-1500 en hombro y codo
+const BONE_MAX_SPEED: Dictionary = {
+	"LeftUpLeg": 1000.0, "RightUpLeg": 1000.0, "LeftLeg": 1600.0, "RightLeg": 1600.0,
+	"LeftFoot": 1500.0, "RightFoot": 1500.0,
+}
+const ARM_MAX_SPEED: float = 1250.0
+const ELBOW_MAX_SPEED: float = 1700.0
+var _anat_prev_rot: Dictionary = {}
+var _anat_prev_arm: Dictionary = {} # hueso del brazo -> [dirección en el pecho, giro del húmero, flexión, pronación]
+var _anat_speed_bones: Dictionary = {}
+var _anat_spine_idx: PackedInt32Array = PackedInt32Array()
+var _anat_neck_idx: PackedInt32Array = PackedInt32Array()
 var _smoothed_hips_pos: Vector3 = Vector3.ZERO
 var _hips_pos_initialized: bool = false
 
@@ -212,6 +237,8 @@ func ensure_initialized() -> void:
 	_tpose_left_arm_inv = Basis.from_euler(Vector3(0.0, 0.0, PI * 0.5))
 	_tpose_right_arm_inv = Basis.from_euler(Vector3(0.0, 0.0, -PI * 0.5))
 
+	_pick_model_from_stats()
+
 	if model_scene == null:
 		return
 
@@ -241,6 +268,20 @@ func ensure_initialized() -> void:
 	_attach_combat_sockets()
 	_attach_bone_hurtboxes()
 	_build_contact_shadow()
+
+
+## Cada ficha de luchador puede traer su propio modelo; con varios, los reparte por turnos.
+func _pick_model_from_stats() -> void:
+	var fighter: FighterBase = _owner_fighter as FighterBase
+	if fighter == null or fighter.stats == null or fighter.stats.model_scenes.is_empty():
+		return
+	var options: Array[PackedScene] = fighter.stats.model_scenes
+	var key: StringName = fighter.stats.character_id
+	var turn: int = int(_model_turns.get(key, 0))
+	_model_turns[key] = turn + 1
+	var picked: PackedScene = options[turn % options.size()]
+	if picked != null:
+		model_scene = picked
 
 
 func set_weapon_visible(show_weapon: bool) -> void:
@@ -646,6 +687,11 @@ func _apply_strike_reach(dt: float) -> void:
 		_reach_elapsed += dt
 		_reach_w = pow(clampf(_reach_elapsed / _reach_duration, 0.0, 1.0), 1.7)
 	var goal: Vector3 = _visual_root.to_local(_reach_world + recoil + _reach_curve * sin(PI * _reach_w))
+	if _reach_contact and (_reach_socket == &"hand_l" or _reach_socket == &"hand_r"):
+		# Tras el impacto el cuerpo sigue entrando: el puño viaja con él y nunca queda más atrás que un palmo por delante del hombro
+		var upper: int = _arm_bone_l if _reach_socket == &"hand_l" else _arm_bone_r
+		if upper >= 0:
+			goal.z = minf(goal.z, (_skel_to_visual_xform * skeleton.get_bone_global_pose(upper).origin).z - 0.32)
 	match _reach_socket:
 		&"hand_l":
 			_solve_limb_reach(_arm_bone_l, _forearm_bone_l, _hand_bone_l, goal, _reach_w, Vector3(-0.55, -0.80, 0.25))
@@ -676,7 +722,10 @@ func _solve_limb_reach(upper: int, lower: int, tip: int, goal: Vector3, w: float
 	if raw_d < 0.05:
 		return
 	var dir: Vector3 = to_t / raw_d
-	var d: float = clampf(raw_d, absf(l1 - l2) + 0.06, (l1 + l2) * 0.985)
+	# Si el cuerpo se echa encima del blanco, el puño no se queda atrás anclado: conserva la distancia mínima del codo doblado
+	var is_hand: bool = tip == _hand_bone_l or tip == _hand_bone_r
+	var min_reach: float = (l1 + l2) * 0.42 if is_hand else absf(l1 - l2) + 0.06
+	var d: float = clampf(raw_d, min_reach, (l1 + l2) * 0.985)
 	var cur_dir: Vector3 = (c - a).normalized()
 	var bend: Vector3 = (b - a) - cur_dir * (b - a).dot(cur_dir)
 	var pole: Vector3 = pole_hint.normalized() * 0.05 + bend
@@ -693,7 +742,7 @@ func _solve_limb_reach(upper: int, lower: int, tip: int, goal: Vector3, w: float
 	var parent_b: Basis = (_skel_to_visual_basis_ortho * skeleton.get_bone_global_pose(skeleton.get_bone_parent(upper)).basis).orthonormalized()
 	skeleton.set_bone_pose_rotation(upper, (parent_b.inverse() * upper_new).orthonormalized().get_rotation_quaternion())
 	skeleton.set_bone_pose_rotation(lower, (upper_new.inverse() * lower_new).orthonormalized().get_rotation_quaternion())
-	if tip == _hand_bone_l or tip == _hand_bone_r:
+	if is_hand:
 		# Muñeca alineada con el antebrazo en el impacto
 		var rest_q: Quaternion = skeleton.get_bone_rest(tip).basis.get_rotation_quaternion().normalized()
 		skeleton.set_bone_pose_rotation(tip, skeleton.get_bone_pose_rotation(tip).normalized().slerp(rest_q, w * 0.75))
@@ -889,6 +938,8 @@ func _process(delta: float) -> void:
 
 	# Si el Ragdoll físico está activo, transferir poses 1:1 desde los RigidBody3D (cero CPU al congelarse)
 	if _ragdoll_active:
+		_anat_prev_rot.clear()
+		_anat_prev_arm.clear()
 		if not _ragdoll_frozen:
 			_sync_ragdoll_to_skeleton()
 			_update_contact_shadow()
@@ -1020,7 +1071,194 @@ func _process(delta: float) -> void:
 	_apply_exact_hand_surface_ik(dt)
 	_apply_strike_reach(dt)
 	_apply_recover_blend(dt)
+	_enforce_skeleton_anatomy(dt)
 	_update_contact_shadow()
+
+
+## Última palabra sobre la pose: venga de donde venga (golpe, impacto, IK o mezcla), ninguna articulación del
+## esqueleto supera el recorrido de una persona ni gira más rápido de lo que puede girar.
+func _enforce_skeleton_anatomy(dt: float) -> void:
+	if _anat_speed_bones.is_empty():
+		for suffix: String in BONE_MAX_SPEED.keys():
+			var idx: int = _find_bone_by_suffix(suffix)
+			if idx >= 0:
+				_anat_speed_bones[idx] = deg_to_rad(float(BONE_MAX_SPEED[suffix]))
+		_anat_spine_idx = PackedInt32Array([_find_bone_by_suffix("Spine"), _find_bone_by_suffix("Spine1"), _find_bone_by_suffix("Spine2")])
+		_anat_neck_idx = PackedInt32Array([_find_bone_by_suffix("Neck"), _find_bone_by_suffix("Head")])
+	_limit_bone_chain(_hips_bone_idx, _anat_spine_idx, SPINE_ROM)
+	_limit_bone_chain(_anat_spine_idx[2], _anat_neck_idx, NECK_ROM)
+	_limit_arm(true, dt)
+	_limit_arm(false, dt)
+	_limit_shin_and_ankle(_leg_bone_l, _foot_bone_l)
+	_limit_shin_and_ankle(_leg_bone_r, _foot_bone_r)
+	for idx_var: Variant in _anat_speed_bones.keys():
+		var b: int = int(idx_var)
+		var q: Quaternion = skeleton.get_bone_pose_rotation(b).normalized()
+		if _anat_prev_rot.has(b):
+			var prev: Quaternion = _anat_prev_rot[b] as Quaternion
+			if prev.dot(q) < 0.0:
+				q = -q
+			var step: float = prev.angle_to(q)
+			var max_step: float = float(_anat_speed_bones[b]) * dt
+			if step > max_step:
+				q = prev.slerp(q, max_step / step).normalized()
+				skeleton.set_bone_pose_rotation(b, q)
+		_anat_prev_rot[b] = q
+
+
+func _get_bone_basis_in_char(bone_idx: int) -> Basis:
+	return (_skel_to_visual_basis_ortho * skeleton.get_bone_global_pose(bone_idx).basis).orthonormalized()
+
+
+## Reparte el exceso entre todas las vértebras: la curva conserva su forma y solo pierde amplitud.
+func _limit_bone_chain(base_idx: int, chain: PackedInt32Array, rom: Vector4) -> void:
+	if base_idx < 0 or chain.is_empty() or chain.has(-1):
+		return
+	var tip: int = chain[chain.size() - 1]
+	var base_delta: Basis = _get_bone_basis_in_char(base_idx) * _get_bone_rest_basis_in_char(base_idx).inverse()
+	var tip_delta: Basis = _get_bone_basis_in_char(tip) * _get_bone_rest_basis_in_char(tip).inverse()
+	var q: Quaternion = (base_delta.inverse() * tip_delta).orthonormalized().get_rotation_quaternion()
+	if q.w < 0.0:
+		q = -q
+	var r: Vector3 = q.get_axis() * rad_to_deg(q.get_angle()) if q.w < 0.99999 else Vector3.ZERO
+	var load_ratio: float = Vector3(r.x / (rom.x if r.x > 0.0 else rom.y), r.y / rom.w, r.z / rom.z).length()
+	if load_ratio <= 1.0:
+		return
+	for b: int in chain:
+		var rest_q: Quaternion = skeleton.get_bone_rest(b).basis.get_rotation_quaternion().normalized()
+		skeleton.set_bone_pose_rotation(b, rest_q.slerp(skeleton.get_bone_pose_rotation(b).normalized(), 1.0 / load_ratio).normalized())
+
+
+## Hombro (cono de alcance + rotación del húmero), codo como bisagra de un solo eje y pronación del antebrazo.
+func _limit_arm(is_left: bool, dt: float) -> void:
+	var arm: int = _arm_bone_l if is_left else _arm_bone_r
+	var fore: int = _forearm_bone_l if is_left else _forearm_bone_r
+	var hand: int = _hand_bone_l if is_left else _hand_bone_r
+	var chest_idx: int = _anat_spine_idx[2]
+	if arm < 0 or fore < 0 or hand < 0 or chest_idx < 0:
+		return
+	var side: float = -1.0 if is_left else 1.0
+	var chest_b: Basis = (_get_bone_basis_in_char(chest_idx) * _get_bone_rest_basis_in_char(chest_idx).inverse()).orthonormalized()
+	var chest_inv: Basis = chest_b.inverse()
+	var p_a: Vector3 = skeleton.get_bone_global_pose(arm).origin
+	var p_e: Vector3 = skeleton.get_bone_global_pose(fore).origin
+	var p_h: Vector3 = skeleton.get_bone_global_pose(hand).origin
+	var u: Vector3 = chest_inv * (_skel_to_visual_basis_ortho * (p_e - p_a)).normalized()
+	var fa: Vector3 = chest_inv * (_skel_to_visual_basis_ortho * (p_h - p_e)).normalized()
+	var fore_old: Basis = chest_inv * _get_bone_basis_in_char(fore)
+
+	# 1. Cono del hombro: hacia dentro el pecho lo para, y hacia atrás solo llega con el brazo bajo
+	var u_new: Vector3 = _clamp_to_shoulder_cone(u, side)
+	fa = (_quat_from_to(u, u_new) * fa).normalized()
+	# La velocidad se limita sobre cada grado de libertad por separado: así el camino también es posible, no solo el destino
+	var prev: Array = _anat_prev_arm.get(arm, []) as Array
+	var arm_step: float = deg_to_rad(ARM_MAX_SPEED) * dt
+	var elbow_step: float = deg_to_rad(ELBOW_MAX_SPEED) * dt
+	if not prev.is_empty():
+		var u_prev: Vector3 = prev[0] as Vector3
+		var gap: float = u_prev.angle_to(u_new)
+		if gap > arm_step:
+			var u_lim: Vector3 = (Quaternion.IDENTITY.slerp(_quat_from_to(u_prev, u_new), arm_step / gap) * u_prev).normalized()
+			u_lim = _clamp_to_shoulder_cone(u_lim, side)
+			fa = (_quat_from_to(u_new, u_lim) * fa).normalized()
+			u_new = u_lim
+
+	# 2. Plano del codo respecto al que tendría el brazo colgando y elevado sin girar el húmero
+	var flex: float = acos(clampf(u_new.dot(fa), -1.0, 1.0))
+	var ref_dir: Vector3 = _quat_from_to(Vector3.DOWN, u_new) * Vector3.FORWARD
+	var bend: Vector3 = fa - u_new * fa.dot(u_new)
+	var roll: float = 0.0
+	if bend.length_squared() > 0.0001:
+		roll = ref_dir.signed_angle_to(bend.normalized(), u_new)
+	# Positivo = rotación interna (antebrazo hacia el vientre)
+	var roll_in: float = -roll * side
+	var free: float = smoothstep(0.75, 0.95, u_new.y) # Con el brazo vertical hacia arriba la referencia degenera
+	var in_lim: float = deg_to_rad(SHOULDER_ROLL_IN)
+	var out_lim: float = -deg_to_rad(SHOULDER_ROLL_OUT)
+	var clamped_roll: float = clampf(roll_in, out_lim, in_lim)
+	if clamped_roll != roll_in and not prev.is_empty():
+		# Fuera del recorrido: quedarse en el tope más cercano a donde ya estaba, sin saltar de un extremo al otro
+		clamped_roll = in_lim if float(prev[1]) > (in_lim + out_lim) * 0.5 else out_lim
+	var limited: float = lerpf(clamped_roll, roll_in, free)
+	flex = minf(flex, deg_to_rad(ELBOW_MAX_FLEX))
+	if not prev.is_empty():
+		limited = move_toward(float(prev[1]), limited, elbow_step)
+		flex = move_toward(float(prev[2]), flex, elbow_step)
+	# Con el brazo casi recto el plano del codo no está definido: el húmero vuelve a su giro neutro
+	var humerus_roll: float = limited * smoothstep(deg_to_rad(6.0), deg_to_rad(32.0), flex)
+	var bend_dir: Vector3 = Basis(u_new, -limited * side) * ref_dir
+	var fa_new: Vector3 = (u_new * cos(flex) + bend_dir * sin(flex)).normalized()
+
+	# 3. Húmero con el eje de la bisagra siempre en el mismo sitio del hueso
+	var hinge_x: Vector3 = (Basis(u_new, -humerus_roll * side) * ref_dir) * side
+	hinge_x = (hinge_x - u_new * hinge_x.dot(u_new)).normalized()
+	var arm_new: Basis = Basis(hinge_x, u_new, hinge_x.cross(u_new)).orthonormalized()
+	var fore_dir_old: Vector3 = chest_inv * (_skel_to_visual_basis_ortho * (p_h - p_e)).normalized()
+	var fore_new: Basis = (Basis(_quat_from_to(fore_dir_old, fa_new)) * fore_old).orthonormalized()
+
+	var parent_b: Basis = chest_inv * _get_bone_basis_in_char(skeleton.get_bone_parent(arm))
+	skeleton.set_bone_pose_rotation(arm, (parent_b.inverse() * arm_new).orthonormalized().get_rotation_quaternion().normalized())
+	var fore_rest: Quaternion = skeleton.get_bone_rest(fore).basis.get_rotation_quaternion().normalized()
+	var rel: Quaternion = (fore_rest.inverse() * (arm_new.inverse() * fore_new).orthonormalized().get_rotation_quaternion()).normalized()
+	var raw_twist: float = wrapf(2.0 * atan2(rel.y, rel.w), -PI, PI)
+	var twist_lim: float = deg_to_rad(FOREARM_TWIST)
+	var twist: float = clampf(raw_twist, -twist_lim, twist_lim)
+	if not prev.is_empty():
+		if absf(raw_twist) > twist_lim:
+			twist = twist_lim if float(prev[3]) > 0.0 else -twist_lim
+		twist = move_toward(float(prev[3]), twist, elbow_step)
+	skeleton.set_bone_pose_rotation(fore, (fore_rest * rel * Quaternion(Vector3.UP, twist - raw_twist)).normalized())
+	_anat_prev_arm[arm] = [u_new, limited, flex, twist]
+
+
+func _clamp_to_shoulder_cone(dir: Vector3, side: float) -> Vector3:
+	if _is_in_shoulder_cone(dir, side):
+		return dir
+	# Volver por el camino más corto hacia una postura cómoda (codo delante y abajo) hasta entrar en el recorrido
+	var safe: Vector3 = Vector3(0.25 * side, -0.60, -0.76).normalized()
+	var turn: Quaternion = _quat_from_to(safe, dir)
+	var lo: float = 0.0
+	var hi: float = 1.0
+	for _i: int in range(7):
+		var mid: float = (lo + hi) * 0.5
+		if _is_in_shoulder_cone(Quaternion.IDENTITY.slerp(turn, mid) * safe, side):
+			lo = mid
+		else:
+			hi = mid
+	return (Quaternion.IDENTITY.slerp(turn, lo) * safe).normalized()
+
+
+func _is_in_shoulder_cone(dir: Vector3, side: float) -> bool:
+	var max_in: float = lerpf(0.26, 0.66, smoothstep(0.05, -0.45, dir.z))
+	var max_back: float = lerpf(0.36, 0.80, smoothstep(-0.20, -0.75, dir.y))
+	return dir.x * side >= -max_in and dir.z <= max_back
+
+
+## Limita el giro de un hueso sobre su propio eje largo (+Y) sin tocar hacia dónde apunta.
+func _clamp_bone_twist(rel: Quaternion, max_deg: float) -> Quaternion:
+	var ang: float = wrapf(2.0 * atan2(rel.y, rel.w), -PI, PI)
+	var lim: float = deg_to_rad(max_deg)
+	if absf(ang) <= lim:
+		return rel
+	return (rel * Quaternion(Vector3.UP, clampf(ang, -lim, lim) - ang)).normalized()
+
+
+## La rodilla es una bisagra: la tibia apenas gira sobre sí misma. El pie conserva su apoyo dentro de lo que da el tobillo.
+func _limit_shin_and_ankle(shin: int, foot: int) -> void:
+	if shin < 0 or foot < 0:
+		return
+	var shin_rest: Quaternion = skeleton.get_bone_rest(shin).basis.get_rotation_quaternion().normalized()
+	var shin_q: Quaternion = skeleton.get_bone_pose_rotation(shin).normalized()
+	var shin_new: Quaternion = (shin_rest * _clamp_bone_twist((shin_rest.inverse() * shin_q).normalized(), SHIN_TWIST)).normalized()
+	var foot_q: Quaternion = (shin_new.inverse() * shin_q * skeleton.get_bone_pose_rotation(foot).normalized()).normalized()
+	var foot_rest: Quaternion = skeleton.get_bone_rest(foot).basis.get_rotation_quaternion().normalized()
+	if foot_rest.dot(foot_q) < 0.0:
+		foot_q = -foot_q
+	var ang: float = foot_rest.angle_to(foot_q)
+	if ang > deg_to_rad(ANKLE_MAX):
+		foot_q = foot_rest.slerp(foot_q, deg_to_rad(ANKLE_MAX) / ang).normalized()
+	skeleton.set_bone_pose_rotation(shin, shin_new)
+	skeleton.set_bone_pose_rotation(foot, foot_q)
 
 
 func _compute_local_basis_to_visual(node: Node3D) -> Basis:
@@ -2211,7 +2449,7 @@ func _create_bone_socket(bone_suffix: String, marker_name: StringName, local_off
 	return attach
 
 
-## Adjunta Hurtboxes 3D físicos (`Area3D` en Capa 64) directamente sobre los huesos del modelo 3D real (`david.glb` / `ninja.glb`).
+## Adjunta Hurtboxes 3D físicos (`Area3D` en Capa 64) directamente sobre los huesos del modelo 3D real (`david.glb` / `models/enemies/*.glb`).
 ## Cada parte (cabeza, torso, espalda, brazos y piernas) se mueve 1:1 con el esqueleto animado para detección de impacto real.
 func _attach_bone_hurtboxes() -> void:
 	hurtbox_areas.clear()
@@ -2664,11 +2902,13 @@ func _pick_closest_bone(suffixes: Array[String], world_pos: Vector3) -> int:
 func _get_bone_ibm_inverse(bone_idx: int) -> Transform3D:
 	if _wound_bone_ibm_inv.has(bone_idx):
 		return _wound_bone_ibm_inv[bone_idx] as Transform3D
-	if _wound_skin_ref != null and skeleton != null:
-		var bname: String = skeleton.get_bone_name(bone_idx)
-		for si: int in range(_wound_skin_ref.get_bind_count()):
-			if _wound_skin_ref.get_bind_name(si) == bname or _wound_skin_ref.get_bind_bone(si) == bone_idx:
-				var inv_ibm: Transform3D = _wound_skin_ref.get_bind_pose(si).affine_inverse()
+	if skeleton == null:
+		return Transform3D.IDENTITY
+	var bname: String = skeleton.get_bone_name(bone_idx)
+	for skin_ref: Skin in _wound_skins:
+		for si: int in range(skin_ref.get_bind_count()):
+			if skin_ref.get_bind_name(si) == bname or skin_ref.get_bind_bone(si) == bone_idx:
+				var inv_ibm: Transform3D = skin_ref.get_bind_pose(si).affine_inverse()
 				_wound_bone_ibm_inv[bone_idx] = inv_ibm
 				return inv_ibm
 	return Transform3D.IDENTITY
@@ -2682,16 +2922,15 @@ func _ensure_wound_overlay_attached() -> void:
 	if sh == null or _wound_target_surfaces.is_empty():
 		return
 
-	# 1. Localizar Skin de referencia y calcular/recuperar la caja de pose de reposo del modelo (cacheada por modelo)
+	# 1. Reunir las pieles del modelo y calcular/recuperar la caja de pose de reposo del modelo (cacheada por modelo)
 	var model_key: String = model_scene.resource_path if model_scene != null else "model"
 	var cache: Dictionary = SettingsManager.runtime_material_cache if SettingsManager != null else {}
 	var bounds_key: String = "restbounds|%s" % model_key
 
 	for surf_entry: Dictionary in _wound_target_surfaces:
 		var mi_ref: MeshInstance3D = surf_entry.get("mesh", null) as MeshInstance3D
-		if mi_ref != null and is_instance_valid(mi_ref) and mi_ref.skin != null:
-			_wound_skin_ref = mi_ref.skin
-			break
+		if mi_ref != null and is_instance_valid(mi_ref) and mi_ref.skin != null and not _wound_skins.has(mi_ref.skin):
+			_wound_skins.append(mi_ref.skin)
 
 	if cache.has(bounds_key):
 		var b_arr: Array = cache[bounds_key] as Array

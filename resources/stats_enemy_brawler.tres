@@ -1,6 +1,8 @@
-[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/combat/CharacterStatsResource.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://models/enemies/brawler_adam.glb" id="m1"]
+[ext_resource type="PackedScene" path="res://models/enemies/brawler_brian.glb" id="m2"]
 
 [resource]
 script = ExtResource("1_stats")
@@ -18,5 +20,6 @@ rotation_speed = 11.0
 base_moveset_path = "res://data/movesets/protagonist_unarmed.json"
 visual_tint = Color(0.84, 0.22, 0.22, 1)
 visual_scale = 1.0
+model_scenes = Array[PackedScene]([ExtResource("m1"), ExtResource("m2")])
 aggression_level = 1.0
 threat_weight_multiplier = 1.0

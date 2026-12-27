@@ -8,7 +8,12 @@ const PRELOAD_RESOURCES: Array[String] = [
 	"res://shaders/wet_brick_wall.gdshader",
 	"res://shaders/ui_frosted_blur.gdshader",
 	"res://models/david.glb",
-	"res://models/ninja.glb",
+	"res://resources/stats_enemy_brawler.tres",
+	"res://resources/stats_enemy_rusher.tres",
+	"res://resources/stats_enemy_heavy.tres",
+	"res://resources/stats_enemy_boss.tres",
+	"res://resources/stats_enemy_biker_boss.tres",
+	"res://resources/stats_enemy_mafia_boss.tres",
 	"res://scenes/actors/Player.tscn",
 	"res://scenes/actors/EnemyBase.tscn",
 ]

@@ -26,6 +26,9 @@ extends Resource
 @export_file("*.json", "*.tres") var base_moveset_path: String = "res://data/movesets/protagonist_unarmed.json"
 @export var visual_tint: Color = Color(0.25, 0.55, 0.95, 1.0)
 @export var visual_scale: float = 1.0
+## Modelos 3D posibles para este tipo de luchador. Con varios, se van alternando para no repetir clones.
+## Vacío = se usa el modelo asignado en la escena del actor.
+@export var model_scenes: Array[PackedScene] = []
 
 @export_group("Threat & Aggression Profile")
 ## Nivel de agresividad intrínseca del rival (influye en frecuencia de ataque y nivel de amenaza).

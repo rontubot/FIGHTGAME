@@ -1,6 +1,7 @@
-[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/combat/CharacterStatsResource.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://models/enemies/lider_alex.glb" id="m1"]
 
 [resource]
 script = ExtResource("1_stats")
@@ -18,5 +19,6 @@ rotation_speed = 9.0
 base_moveset_path = "res://data/movesets/protagonist_unarmed.json"
 visual_tint = Color(0.55, 0.16, 0.68, 1)
 visual_scale = 1.24
+model_scenes = Array[PackedScene]([ExtResource("m1")])
 aggression_level = 1.45
 threat_weight_multiplier = 1.5

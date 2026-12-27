@@ -17,3 +17,6 @@ builds/
 launcher/TheLastManStanding/
 launcher/launcher_config.json
 launcher/*.import
+
+# FBX originales de Mixamo (pesados; el juego usa los GLB de models/enemies)
+models/_originales_mixamo/*.fbx

@@ -1,6 +1,7 @@
-[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="CharacterStatsResource" load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/combat/CharacterStatsResource.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://models/enemies/jefe_perro_mayor.glb" id="m1"]
 
 [resource]
 script = ExtResource("1_stats")
@@ -21,5 +22,6 @@ rotation_speed = 16.5
 base_moveset_path = "res://data/movesets/protagonist_unarmed.json"
 visual_tint = Color(0.68, 0.12, 0.10, 1)
 visual_scale = 1.15
+model_scenes = Array[PackedScene]([ExtResource("m1")])
 aggression_level = 2.0
 threat_weight_multiplier = 2.1

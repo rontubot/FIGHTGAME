@@ -80,6 +80,8 @@ var _pelvis_pos_vel: Vector3 = Vector3.ZERO
 var _built: bool = false
 var _time: float = 0.0
 var _step_phase: float = 0.0
+var _arm_phase_prev: float = 0.0
+var _step_phase_rate: float = 0.0 # rad/s, suavizada
 var _prev_step_u_l: float = 0.0
 var _prev_step_u_r: float = 0.5
 var _brake_recoil: float = 0.0
@@ -1432,6 +1434,9 @@ func _process(delta: float) -> void:
 					var pe: Dictionary = _springs[&"pelvis"] as Dictionary
 					pe["vel"] = (pe["vel"] as Vector3) * 0.25
 			_begin_state_crossfade(0.10)
+	var phase_step: float = wrapf(_step_phase - _arm_phase_prev, -PI, PI)
+	_arm_phase_prev = _step_phase
+	_step_phase_rate = lerpf(_step_phase_rate, clampf(phase_step / maxf(0.004, dt), 0.0, 16.0), 1.0 - exp(-12.0 * dt))
 	var target_pose: Dictionary = _compute_target_pose(move_ratio, dt)
 	if is_upright_grounded() and _combat_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING, CombatEnums.CombatState.GUARDING]:
 		_apply_expressive_kinetic_overlay(target_pose, move_ratio)
@@ -1672,8 +1677,16 @@ func _compute_foot_target_world(i: int, t_remaining: float, lead_time: float, sp
 	var rest: Vector3 = _rest_foot_local(i, speed)
 	var dyaw: float = clampf(_angular_vel_y * t_remaining, -0.9, 0.9)
 	var v_loc: Vector3 = Vector3(_local_velocity.x, 0.0, _local_velocity.z)
-	var disp: Vector3 = v_loc.rotated(Vector3.UP, dyaw * 0.5) * t_remaining
-	var lead: Vector3 = v_loc.rotated(Vector3.UP, dyaw) * lead_time
+	var travel_t: float = t_remaining
+	var landing_v: float = 1.0
+	if speed > 0.05 and _uses_balance_steps():
+		# El cuerpo empujado viene frenando: el pie va a donde estará de verdad, no a donde llegaría sin rozamiento
+		var decel: float = clampf(-_local_accel.dot(v_loc) / speed, 0.0, 12.0)
+		var t_brake: float = minf(t_remaining, speed / maxf(0.01, decel))
+		travel_t = t_brake - 0.5 * decel * t_brake * t_brake / speed
+		landing_v = clampf(1.0 - decel * t_remaining / speed, 0.0, 1.0)
+	var disp: Vector3 = v_loc.rotated(Vector3.UP, dyaw * 0.5) * travel_t
+	var lead: Vector3 = v_loc.rotated(Vector3.UP, dyaw) * lead_time * landing_v
 	var max_lead: float = lerpf(0.50, 0.70, _gait_run_w) * lerpf(1.0, 0.80, _gait_stealth_w)
 	if lead.length() > max_lead:
 		lead = lead.normalized() * max_lead
@@ -1945,7 +1958,7 @@ func _update_balance_steps(speed: float) -> void:
 		if not _ft_planted[i]:
 			continue
 		var other: int = 1 - i
-		if not _ft_planted[other] and (urgency < 0.30 or _ft_t[other] < 0.40):
+		if not _ft_planted[other] and (urgency < 0.70 or _ft_t[other] < 0.55):
 			continue
 		var tg: Vector4 = _compute_foot_target_world(i, swing_t, _discrete_step_lead(speed), speed)
 		var err: float = Vector2(tg.x - _ft_pos[i].x, tg.z - _ft_pos[i].z).length()
@@ -3351,16 +3364,27 @@ func _blend_combat_readiness_staggered(relaxed_p: Dictionary, boxing_p: Dictiona
 ## - Fuerte impulso frontal del torso (~40°), mirada nivelada al frente, rodillas altas y zancada larga.
 ## - Braceo cerrado a 90°–112° subiendo hasta el pecho en oposición exacta a las piernas.
 ## - Si está herido (< 60% HP): corre/trota encorvado sujetándose las costillas/estómago con cojera pesada.
+## Fase con la que hay que ordenar el braceo para que el brazo LLEGUE adelante a la vez que el muslo contrario.
+## `thigh_peak_u` = punto del ciclo en que el muslo izquierdo está más alto. El resto compensa lo que tardan en
+## responder el resorte del hombro y el suavizado del esqueleto, que a cadencia de carrera es un cuarto de ciclo.
+func _get_arm_swing_phase(thigh_peak_u: float) -> float:
+	var r: float = _step_phase_rate / 14.0
+	var spring_lag: float = atan2(1.84 * r, 1.0 - r * r)
+	var skeleton_lag: float = atan(_step_phase_rate / 34.0)
+	return _step_phase + (1.0 - thigh_peak_u) * TAU + spring_lag + skeleton_lag
+
+
 func _pose_athletic_sprint(move_ratio: float) -> Dictionary:
 	var planar_speed: float = Vector2(_smoothed_local_vel.x, _smoothed_local_vel.z).length()
 	var run_presence: float = clampf(planar_speed / 3.95, 0.42, 1.0)
 	var w_loco: float = _get_wounded_loco_weight()
-	# cos(_step_phase) = +1 cuando el PIE IZQUIERDO entra adelante -> BRAZO DERECHO adelante y BRAZO IZQUIERDO atrás
-	var run_c: float = cos(_step_phase) * run_presence
-	var waist_lag: float = cos(_step_phase - 0.20) * run_presence
-	var chest_lag: float = cos(_step_phase - 0.36) * run_presence
-	var elbow_lag: float = cos(_step_phase - 0.54) * run_presence
-	var wrist_lag: float = cos(_step_phase - 0.82) * run_presence
+	# run_c = +1 cuando la PIERNA IZQUIERDA va adelante -> BRAZO DERECHO adelante y BRAZO IZQUIERDO atrás
+	var arm_phase: float = _get_arm_swing_phase(0.77)
+	var run_c: float = cos(arm_phase) * run_presence
+	var waist_lag: float = cos(arm_phase - 0.10) * run_presence
+	var chest_lag: float = cos(arm_phase - 0.18) * run_presence
+	var elbow_lag: float = cos(arm_phase - 0.30) * run_presence
+	var wrist_lag: float = cos(arm_phase - 0.50) * run_presence
 	var hip_roll: float = sin(_step_phase) * run_presence
 	var bounce_y: float = (absf(sin(_step_phase)) - 0.46) * 0.084 * run_presence * lerpf(1.0, 0.62, w_loco)
 	var lat_norm: float = clampf(_smoothed_local_vel.x / maxf(1.0, _max_move_speed), -1.0, 1.0)
@@ -3379,11 +3403,11 @@ func _pose_athletic_sprint(move_ratio: float) -> Dictionary:
 		"neck": Vector3(21.0 + acc_lean * 0.42 - _brake_recoil * 12.0, -chest_lag * 9.5 + yaw_bank * 0.78, yaw_bank * 0.34),
 		"head": Vector3(17.5 + acc_lean * 0.30 - _brake_recoil * 10.0, -chest_lag * 8.5 + yaw_bank * 1.05, yaw_bank * 0.38),
 		"clavicle_l": Vector3(3.0, chest_lag * 9.5, -2.0 - hip_roll * 2.2),
-		"shoulder_l": Vector3(18.0 - run_c * 66.0, -5.0 - l_fwd_drive * 10.0, -5.2 - r_fwd_drive * 2.8),
+		"shoulder_l": Vector3(44.0 - run_c * 74.0, -5.0 - l_fwd_drive * 10.0, -5.2 - r_fwd_drive * 2.8),
 		"elbow_l": Vector3(92.0 + maxf(0.0, -elbow_lag) * 26.0 - maxf(0.0, elbow_lag) * 18.0, 0.0, 0.0),
 		"wrist_l": Vector3(-wrist_lag * 10.0, -8.0 - wrist_lag * 6.0, 0.0),
 		"clavicle_r": Vector3(3.0, chest_lag * 9.5, 2.0 + hip_roll * 2.2),
-		"shoulder_r": Vector3(18.0 + run_c * 66.0, 5.0 + r_fwd_drive * 10.0, 5.2 + l_fwd_drive * 2.8),
+		"shoulder_r": Vector3(44.0 + run_c * 74.0, 5.0 + r_fwd_drive * 10.0, 5.2 + l_fwd_drive * 2.8),
 		"elbow_r": Vector3(92.0 + maxf(0.0, elbow_lag) * 26.0 - maxf(0.0, -elbow_lag) * 18.0, 0.0, 0.0),
 		"wrist_r": Vector3(wrist_lag * 10.0, 8.0 + wrist_lag * 6.0, 0.0),
 		"hip_l": Vector3(8.0, 0.0, 1.5),
@@ -3702,12 +3726,13 @@ func _pose_relaxed_street(move_ratio: float) -> Dictionary:
 	var lat_comp: float = clampf(_smoothed_local_vel.x / maxf(1.2, planar_speed), -1.0, 1.0) if planar_speed > 0.08 else 0.0
 	var dir_sign: float = 1.0 if fwd_comp >= -0.15 else -0.72
 
-	# cos(_step_phase) = +1 en apoyo del PIE IZQUIERDO adelante -> BRAZO DERECHO adelante, BRAZO IZQUIERDO atrás
-	var walk_c: float = cos(_step_phase) * walk_presence * dir_sign
-	var waist_lag_c: float = cos(_step_phase - 0.20) * walk_presence * dir_sign
-	var chest_lag_c: float = cos(_step_phase - 0.34) * walk_presence * dir_sign
-	var elbow_lag_c: float = cos(_step_phase - 0.50) * walk_presence * dir_sign
-	var wrist_lag_c: float = cos(_step_phase - 0.72) * walk_presence * dir_sign
+	# walk_c = +1 con la PIERNA IZQUIERDA adelante -> BRAZO DERECHO adelante, BRAZO IZQUIERDO atrás
+	var arm_phase: float = _get_arm_swing_phase(0.93)
+	var walk_c: float = cos(arm_phase) * walk_presence * dir_sign
+	var waist_lag_c: float = cos(arm_phase - 0.12) * walk_presence * dir_sign
+	var chest_lag_c: float = cos(arm_phase - 0.20) * walk_presence * dir_sign
+	var elbow_lag_c: float = cos(arm_phase - 0.35) * walk_presence * dir_sign
+	var wrist_lag_c: float = cos(arm_phase - 0.55) * walk_presence * dir_sign
 	var pelvic_drop: float = sin(_step_phase) * 4.4 * walk_presence
 	var yaw_bank: float = clampf(_smoothed_angular_vel * 4.8, -16.0, 16.0)
 	var acc_lean: float = clampf(-_local_accel.z * 0.90 + _start_push_weight * 6.0, -6.5, 9.5)
