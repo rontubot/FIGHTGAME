@@ -3255,8 +3255,8 @@ func _update_rim_light(delta: float) -> void:
 		lit += w * c.get_luminance()
 	col /= maxf(maxf(col.x, col.y), maxf(col.z, 0.001))
 	col = Vector3(pow(col.x, 1.5), pow(col.y, 1.5), pow(col.z, 1.5)).lerp(Vector3.ONE, 0.06)
-	# En penumbra el borde sostiene la silueta; a plena luz casi desaparece
-	var strength: float = lerpf(0.36, 0.17, smoothstep(0.8, 5.0, lit))
+	# Sostiene la silueta en penumbra; a plena luz casi desaparece y sin luz cerca se apaga, porque un borde no brilla solo
+	var strength: float = lerpf(0.30, 0.15, smoothstep(0.8, 5.0, lit)) * lerpf(0.25, 1.0, smoothstep(0.1, 1.6, lit))
 	var k: float = 1.0 if _rim_strength < 0.0 else 0.35
 	_rim_strength = lerpf(maxf(_rim_strength, 0.0), strength, k)
 	_rim_color = _rim_color.lerp(col, k)

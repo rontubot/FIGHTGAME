@@ -9,7 +9,7 @@ uniform float planar_gain : hint_range(1.0, 8.0) = 3.2;
 
 vec3 pr_tap(vec2 uv) {
 	// El tope evita que un neón muy intenso queme el charco
-	vec3 c = textureLod(planar_tex, uv, 0.0).rgb * planar_gain;
+	vec3 c = clamp(textureLod(planar_tex, uv, 0.0).rgb, 0.0, 64.0) * planar_gain;
 	return c / (1.0 + max(c.r, max(c.g, c.b)) * 0.06);
 }
 

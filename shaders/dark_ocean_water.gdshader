@@ -36,11 +36,11 @@ void fragment() {
 
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.2);
 	ALBEDO = mix(deep_color, crest_color, clamp(h0 * 0.65 + fresnel * 0.55, 0.0, 1.0));
-	ROUGHNESS = mix(mix(0.14, 0.03, fresnel), 0.26, 1.0 - wave_fade);
+	ROUGHNESS = mix(mix(0.14, 0.09, fresnel), 0.26, 1.0 - wave_fade);
 	METALLIC = 0.16;
 	SPECULAR = 0.95;
 	CLEARCOAT = 0.92;
-	CLEARCOAT_ROUGHNESS = 0.05;
+	CLEARCOAT_ROUGHNESS = 0.35;
 
 	NORMAL_MAP = vec3(clamp(n_xy.x * 0.5 + 0.5, 0.0, 1.0), clamp(n_xy.y * 0.5 + 0.5, 0.0, 1.0), 1.0);
 	NORMAL_MAP_DEPTH = 0.95;

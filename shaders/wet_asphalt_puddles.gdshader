@@ -26,6 +26,10 @@ uniform float rain_ripple_strength : hint_range(0.0, 1.0) = 0.42;
 uniform float rain_speed : hint_range(0.5, 6.0) = 2.75;
 uniform float parallax_depth : hint_range(0.0, 0.06) = 0.022;
 
+// Un espejo perfecto concentra una farola en un destello infinito; si cae en la foto de la sonda de reflexión,
+// rompe la luz de todo el escenario. La nitidez del charco la da la reflexión planar, no esta rugosidad.
+const float MIN_WATER_ROUGHNESS = 0.10;
+
 // 8 ondas interactivas activas por pisadas, carreras y caídas en charcos:
 // xy = posición mundial (x, z), z = progreso normalizado (0..1), w = intensidad (0..1.5)
 uniform vec4 foot_ripple_0 = vec4(0.0);
@@ -175,18 +179,18 @@ void fragment() {
 	float base_r = clamp(orm.g * 0.92 + (grime - 0.5) * 0.24, 0.34, 0.92);
 	float damp_r = clamp(base_r * 0.42, 0.14, 0.42);
 	float final_rough = mix(base_r, damp_r, damp_rim);
-	final_rough = mix(final_rough - fresnel * 0.12, 0.012, puddle_mask);
+	final_rough = mix(final_rough - fresnel * 0.12, MIN_WATER_ROUGHNESS, puddle_mask);
 
 	// Sutil refracción en la cresta de las ondas al pisar para que se sienta viva incluso en sombra
 	float foot_crest = clamp(length(foot_n) * 1.45, 0.0, 1.0);
 	ALBEDO = final_albedo + vec3(0.06, 0.07, 0.08) * foot_crest * water_presence;
 	// El agua conserva su espejo nítido; el filtro solo actúa sobre el asfalto
-	ROUGHNESS = mix(sf_filter_roughness(clamp(final_rough, 0.010, 0.92), final_wn, n_var), clamp(final_rough, 0.010, 0.92), puddle_mask);
+	ROUGHNESS = mix(sf_filter_roughness(clamp(final_rough, MIN_WATER_ROUGHNESS, 0.92), final_wn, n_var), clamp(final_rough, MIN_WATER_ROUGHNESS, 0.92), puddle_mask);
 	METALLIC = mix(0.02, 0.06, puddle_mask);
 	SPECULAR = mix(0.55 + fresnel * 0.35 + damp_rim * 0.20, 1.0, puddle_mask);
 	// Barniz solo en el agua lisa: sobre el relieve del asfalto parpadea y no se puede filtrar
 	CLEARCOAT = puddle_mask * (1.0 - planar_amount); // con espejo real, el barniz solo duplicaría el reflejo
-	CLEARCOAT_ROUGHNESS = 0.010;
+	CLEARCOAT_ROUGHNESS = 0.35;
 	AO = clamp(mix(orm.r, 1.0, puddle_mask * 0.45), 0.38, 1.0);
 	AO_LIGHT_AFFECT = 0.55;
 

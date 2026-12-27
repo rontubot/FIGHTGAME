@@ -98,7 +98,7 @@ Contorno: parte del borde del protagonista que se distingue del fondo en la vist
 
 - **Tela:** sin barniz; cada pieza (algodón, cuero, calzado, metal) tiene su rugosidad. La lluvia solo moja en callejón, muelle y menú.
 - **Piel:** satinada, con luz rojiza filtrada (`BACKLIGHT`). `SSS_STRENGTH` se probó y se descartó: su pasada a pantalla completa costaba de 1 a 2,5 ms.
-- **Luz de borde:** `shaders/lib/character_rim.gdshaderinc`. Toma color y dirección de las luces cercanas, y baja donde hay mucha luz.
+- **Luz de borde:** `shaders/lib/character_rim.gdshaderinc`. Toma color y dirección de las luces cercanas, solo marca el lado iluminado y baja tanto a plena luz como a oscuras.
 - **Heridas:** mismo sistema. El material definitivo se aplica al cargar, no al primer golpe, y conserva los niveles de detalle del modelo.
 
 ![Antes y después](capturas/fase2_personajes.jpg)

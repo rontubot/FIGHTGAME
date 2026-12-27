@@ -9,7 +9,7 @@ vec3 character_rim(vec3 n, vec3 v, mat4 inv_view, float width) {
 	float f = 1.0 - clamp(abs(dot(n, v)), 0.0, 1.0);
 	float edge = pow(f, mix(4.4, 3.4, width));
 	vec3 wn = normalize((inv_view * vec4(n, 0.0)).xyz);
-	// Más intensa por el lado de la luz y casi nula en lo que mira al suelo
-	float facing = mix(0.40, 1.0, smoothstep(-0.5, 0.8, dot(wn, rim_dir)));
+	// Solo por el lado de la luz (rodear toda la silueta parece un dibujo) y casi nula en lo que mira al suelo
+	float facing = mix(0.08, 1.0, smoothstep(-0.2, 0.9, dot(wn, rim_dir)));
 	return rim_color * (edge * facing * smoothstep(-0.95, 0.15, wn.y) * rim_strength);
 }
