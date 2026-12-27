@@ -429,8 +429,7 @@ func _process_boss_waiting(delta: float) -> void:
 	_decay_boss_adaptation(delta * 0.5)
 	var player: FighterBase = CombatDirector.player_target
 	if player == null or not is_instance_valid(player):
-		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		drive_planar(Vector3.ZERO, 14.0, delta)
 		return
 
 	var to_player: Vector3 = player.global_position - global_position
@@ -449,11 +448,9 @@ func _process_boss_waiting(delta: float) -> void:
 	to_pace.y = 0.0
 	if to_pace.length() > 0.22:
 		var pace_vel: Vector3 = to_pace.normalized() * 0.95
-		velocity.x = move_toward(velocity.x, pace_vel.x, 8.0 * delta)
-		velocity.z = move_toward(velocity.z, pace_vel.z, 8.0 * delta)
+		drive_planar(pace_vel, 8.0, delta)
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, 10.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 10.0 * delta)
+		drive_planar(Vector3.ZERO, 10.0, delta)
 
 	# Regla de Duelo de Honor: espera hasta que acabes con todos sus secuaces en el piso,
 	# momento en que da un paso adelante y comienza el 1v1 intenso.
@@ -515,16 +512,14 @@ func _physics_process(delta: float) -> void:
 	if combat_component == null or not combat_component.is_alive():
 		_release_claimed_passage_door()
 		is_unaware_for_stealth = false
-		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		drive_planar(Vector3.ZERO, 14.0, delta)
 		move_and_slide()
 		return
 
 	if is_practice_dummy:
 		is_combat_active = false
 		is_unaware_for_stealth = false
-		velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
+		drive_planar(Vector3.ZERO, 12.0, delta)
 		var p_ref: FighterBase = CombatDirector.player_target if CombatDirector != null else null
 		if p_ref != null and is_instance_valid(p_ref) and combat_component.can_move():
 			var to_p: Vector3 = p_ref.global_position - global_position
@@ -682,8 +677,7 @@ func _physics_process(delta: float) -> void:
 
 	if combat_component.is_guarding():
 		rotate_visual_toward(dir_to_player, delta)
-		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
+		drive_planar(Vector3.ZERO, 22.0, delta)
 		move_and_slide()
 		update_locomotion_animation(velocity)
 	elif _post_getup_recompose_timer > 0.0 and combat_component.can_move():
@@ -717,22 +711,19 @@ func _physics_process(delta: float) -> void:
 	elif combat_component.current_state == CombatEnums.CombatState.DODGING:
 		# Conservar el desplazamiento ágil lateral/trasero durante esquives del Jefe/NPC
 		rotate_visual_toward(dir_to_player, delta)
-		velocity.x = move_toward(velocity.x, 0.0, 10.5 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 10.5 * delta)
+		drive_planar(Vector3.ZERO, 10.5, delta)
 		move_and_slide()
 		update_locomotion_animation(velocity)
 	elif combat_component.can_stagger_move() and not combat_component.has_active_knockback_or_rebound():
 		# Breve tambaleo en el sitio sin alejarse corriendo fuera del alcance de combos del jugador
 		var retreat_spd: float = 0.34 if (dist_to_player < 1.05 and combat_component.current_state == CombatEnums.CombatState.STUNNED) else 0.0
 		var retreat_dir: Vector3 = -dir_to_player
-		velocity.x = move_toward(velocity.x, retreat_dir.x * retreat_spd, 14.0 * delta)
-		velocity.z = move_toward(velocity.z, retreat_dir.z * retreat_spd, 14.0 * delta)
+		drive_planar(Vector3(retreat_dir.x * retreat_spd, 0.0, retreat_dir.z * retreat_spd), 14.0, delta)
 		move_and_slide()
 		update_locomotion_animation(velocity)
 	else:
 		if not combat_component.has_active_lunge() and not combat_component.has_active_knockback_or_rebound():
-			velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
-			velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
+			drive_planar(Vector3.ZERO, 22.0, delta)
 		var ai_locked_cin: bool = (env_component != null and env_component.is_vaulting) or combat_component.current_state in [
 			CombatEnums.CombatState.TAKEDOWN_ATTACKER,
 			CombatEnums.CombatState.TAKEDOWN_VICTIM,
@@ -752,8 +743,7 @@ func _process_pre_combat_perception(delta: float) -> void:
 	var player: FighterBase = CombatDirector.player_target
 	if player == null or not is_instance_valid(player) or threat_perception == null:
 		set_combat_readiness(0.0, 0.0)
-		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		drive_planar(Vector3.ZERO, 14.0, delta)
 		return
 
 	# Si ya está en Confrontación o Advertencia de Empujón, gestionar escalada callejera inteligente
@@ -802,12 +792,10 @@ func _process_pre_combat_perception(delta: float) -> void:
 				var nav_s: Vector3 = _compute_wall_aware_move_dir(_last_suspicious_pos, delta)
 				var inv_spd: float = (stats.move_speed if stats != null else 4.0) * 0.46
 				rotate_visual_toward(nav_s, delta * 0.75)
-				velocity.x = move_toward(velocity.x, nav_s.x * inv_spd, 12.0 * delta)
-				velocity.z = move_toward(velocity.z, nav_s.z * inv_spd, 12.0 * delta)
+				drive_planar(Vector3(nav_s.x * inv_spd, 0.0, nav_s.z * inv_spd), 12.0, delta)
 				update_door_push_interaction(velocity, delta)
 			else:
-				velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-				velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+				drive_planar(Vector3.ZERO, 14.0, delta)
 				_investigate_pause_timer += delta
 				# Mirar alrededor buscando el origen del ruido antes de volver al puesto
 				var scan_yaw: float = sin(_investigate_pause_timer * 2.2) * 0.65
@@ -817,8 +805,7 @@ func _process_pre_combat_perception(delta: float) -> void:
 					_is_investigating_noise = false
 					_investigate_pause_timer = 0.0
 		else:
-			velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-			velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+			drive_planar(Vector3.ZERO, 14.0, delta)
 			var look_susp: Vector3 = _last_suspicious_pos - global_position
 			look_susp.y = 0.0
 			if look_susp.length_squared() > 0.01:
@@ -832,8 +819,7 @@ func _process_pre_combat_perception(delta: float) -> void:
 				stickman_animator.set_confrontation_mode(0)
 			if _patrol_wait_timer > 0.0:
 				_patrol_wait_timer -= delta
-				velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
-				velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
+				drive_planar(Vector3.ZERO, 12.0, delta)
 			else:
 				var wp: Vector3 = _patrol_points[_patrol_index]
 				var to_wp: Vector3 = wp - global_position
@@ -841,18 +827,15 @@ func _process_pre_combat_perception(delta: float) -> void:
 				if to_wp.length() <= 0.72:
 					_patrol_index = (_patrol_index + 1) % _patrol_points.size()
 					_patrol_wait_timer = randf_range(1.4, 2.8)
-					velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
-					velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
+					drive_planar(Vector3.ZERO, 12.0, delta)
 				else:
 					var pat_dir: Vector3 = _compute_wall_aware_move_dir(wp, delta)
 					var pat_spd: float = (stats.move_speed if stats != null else 4.0) * 0.36
 					rotate_visual_toward(pat_dir, delta * 0.55)
-					velocity.x = move_toward(velocity.x, pat_dir.x * pat_spd, 10.0 * delta)
-					velocity.z = move_toward(velocity.z, pat_dir.z * pat_spd, 10.0 * delta)
+					drive_planar(Vector3(pat_dir.x * pat_spd, 0.0, pat_dir.z * pat_spd), 10.0, delta)
 					update_door_push_interaction(velocity, delta)
 		else:
-			velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-			velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+			drive_planar(Vector3.ZERO, 14.0, delta)
 			var has_alive_partner: bool = (
 				conversation_partner != null
 				and is_instance_valid(conversation_partner)
@@ -907,8 +890,7 @@ func _process_street_confrontation(delta: float, player: FighterBase) -> void:
 	if dist > 4.8:
 		_confront_timer = maxf(0.0, _confront_timer - delta * 1.4)
 		set_combat_readiness(0.25, 0.0)
-		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		drive_planar(Vector3.ZERO, 14.0, delta)
 		if dist > 6.2 and _confront_timer <= 0.05:
 			awareness = 0.35
 			_shove_done = false
@@ -925,11 +907,9 @@ func _process_street_confrontation(delta: float, player: FighterBase) -> void:
 	if combat_component.can_move() and (dist > desired_dist + 0.12 or not has_los_player):
 		var nav_dir: Vector3 = _compute_wall_aware_move_dir(player.global_position, delta)
 		var move_v: Vector3 = (nav_dir + _compute_separation_vector() * 0.35).normalized() * walk_speed
-		velocity.x = move_toward(velocity.x, move_v.x, 14.0 * delta)
-		velocity.z = move_toward(velocity.z, move_v.z, 14.0 * delta)
+		drive_planar(move_v, 14.0, delta)
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, 16.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 16.0 * delta)
+		drive_planar(Vector3.ZERO, 16.0, delta)
 
 	# Subir tensión solo cuando ya está cerca Y en línea de visión real (no a través de paredes)
 	if dist <= 3.1 and has_los_player:
@@ -1347,8 +1327,7 @@ func _process_post_getup_recompose(delta: float, dir_to_player: Vector3, dist_to
 		var steered: Vector3 = _steer_around_walls(raw_step, delta)
 		var leg_mult: float = combat_component.get_leg_speed_multiplier() if combat_component != null else 1.0
 		desired_vel = steered * (0.95 * leg_mult)
-	velocity.x = move_toward(velocity.x, desired_vel.x, 12.0 * delta)
-	velocity.z = move_toward(velocity.z, desired_vel.z, 12.0 * delta)
+	drive_planar(desired_vel, 12.0, delta)
 
 
 func _process_attacker_role(delta: float, player: FighterBase, dir_to_player: Vector3, dist_to_player: float) -> void:
@@ -1400,8 +1379,7 @@ func _process_attacker_role(delta: float, player: FighterBase, dir_to_player: Ve
 			micro_lat -= dir_to_player * lerpf(0.45, 1.25, clampf((chest_p - 0.40) / 0.60, 0.0, 1.0))
 		if micro_lat.length() > speed * 0.85:
 			micro_lat = micro_lat.normalized() * (speed * 0.85)
-		velocity.x = move_toward(velocity.x, micro_lat.x, 22.0 * delta)
-		velocity.z = move_toward(velocity.z, micro_lat.z, 22.0 * delta)
+		drive_planar(micro_lat, 22.0, delta)
 		if not ally_in_strike_lane and _attack_cadence_timer <= 0.0 and combat_component.can_attack():
 			_execute_archetype_strike(dir_to_player, player)
 
@@ -1441,8 +1419,7 @@ func _process_flank_ambush_role(delta: float, player: FighterBase, dir_to_player
 			combat_component.request_heavy_attack(dir_to_player, int(CombatEnums.AttackHeight.HIGH), player)
 		else:
 			combat_component.request_light_attack(dir_to_player, int(CombatEnums.AttackHeight.HIGH), player)
-		velocity.x = move_toward(velocity.x, 0.0, 20.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 20.0 * delta)
+		drive_planar(Vector3.ZERO, 20.0, delta)
 		return
 
 	# Si ya está en tu punto ciego pero un poco lejos, acorta rápido hacia tu espalda; si lo miras, rodea en arco amplio
@@ -1549,8 +1526,7 @@ func _process_circle_strafe_role(delta: float, dir_to_player: Vector3) -> void:
 			base_speed *= 0.84
 			if _study_pause_timer > 0.0 and dist_player > 2.5:
 				var sep_only: Vector3 = _compute_separation_vector()
-				velocity.x = move_toward(velocity.x, sep_only.x * 1.1, 12.0 * delta)
-				velocity.z = move_toward(velocity.z, sep_only.z * 1.1, 12.0 * delta)
+				drive_planar(Vector3(sep_only.x * 1.1, 0.0, sep_only.z * 1.1), 12.0, delta)
 				return
 		NPCPersonality.FLANKER:
 			desired_radius = 3.45
@@ -1573,8 +1549,7 @@ func _process_circle_strafe_role(delta: float, dir_to_player: Vector3) -> void:
 	if dist_player < 2.05 and not is_boss:
 		var raw_evade: Vector3 = (-dir_to_player * 0.85 + tangent * 0.65).normalized()
 		var evade_step: Vector3 = _steer_around_walls(raw_evade, delta)
-		velocity.x = move_toward(velocity.x, evade_step.x * base_speed * 1.15, 16.0 * delta)
-		velocity.z = move_toward(velocity.z, evade_step.z * base_speed * 1.15, 16.0 * delta)
+		drive_planar(Vector3(evade_step.x * base_speed * 1.15, 0.0, evade_step.z * base_speed * 1.15), 16.0, delta)
 		return
 
 	var to_slot: Vector3 = target_point - global_position
@@ -1601,8 +1576,7 @@ func _process_taunt_role(delta: float, dir_to_player: Vector3) -> void:
 			_process_circle_strafe_role(delta, dir_to_player)
 			return
 	rotate_visual_toward(dir_to_player, delta)
-	velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-	velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+	drive_planar(Vector3.ZERO, 14.0, delta)
 	_taunt_timer += delta
 	if _taunt_timer >= 2.8:
 		_taunt_timer = 0.0
@@ -1623,8 +1597,7 @@ func _process_seek_throwable_role(delta: float, player: FighterBase, dir_to_play
 	if dist_prop > 1.45:
 		var dir_prop: Vector3 = _compute_wall_aware_move_dir(target_throwable.global_position, delta)
 		rotate_visual_toward(dir_prop, delta)
-		velocity.x = move_toward(velocity.x, dir_prop.x * speed, 16.0 * delta)
-		velocity.z = move_toward(velocity.z, dir_prop.z * speed, 16.0 * delta)
+		drive_planar(Vector3(dir_prop.x * speed, 0.0, dir_prop.z * speed), 16.0, delta)
 	else:
 		# No lanzar objetos a través de una pared
 		if not _has_clear_line_to_point(player.global_position):
@@ -1854,8 +1827,7 @@ func _apply_ally_aware_velocity(desired_dir: Vector3, target_speed: float, accel
 			hold_v += sep * 0.95
 		if hold_v.length() > target_speed * 0.65:
 			hold_v = hold_v.normalized() * (target_speed * 0.65)
-		velocity.x = move_toward(velocity.x, hold_v.x, accel * delta)
-		velocity.z = move_toward(velocity.z, hold_v.z, accel * delta)
+		drive_planar(hold_v, accel, delta)
 		return
 
 	var base_dir: Vector3 = Vector3(desired_dir.x, 0.0, desired_dir.z)
@@ -1863,8 +1835,7 @@ func _apply_ally_aware_velocity(desired_dir: Vector3, target_speed: float, accel
 		var rest_v: Vector3 = sep * 0.80
 		if rest_v.length() > target_speed * 0.70:
 			rest_v = rest_v.normalized() * (target_speed * 0.70)
-		velocity.x = move_toward(velocity.x, rest_v.x, accel * delta)
-		velocity.z = move_toward(velocity.z, rest_v.z, accel * delta)
+		drive_planar(rest_v, accel, delta)
 		return
 	base_dir = base_dir.normalized()
 
@@ -1906,13 +1877,11 @@ func _apply_ally_aware_velocity(desired_dir: Vector3, target_speed: float, accel
 	var sep_w: float = 0.25 if inside_claimed_door else 0.92
 	var combined: Vector3 = base_dir * speed_brake + sidestep + sep * sep_w
 	if combined.length_squared() < 0.001:
-		velocity.x = move_toward(velocity.x, 0.0, accel * delta)
-		velocity.z = move_toward(velocity.z, 0.0, accel * delta)
+		drive_planar(Vector3.ZERO, accel, delta)
 		return
 	var final_spd: float = target_speed * clampf(combined.length(), 0.25, 1.08)
 	var final_v: Vector3 = combined.normalized() * final_spd
-	velocity.x = move_toward(velocity.x, final_v.x, accel * delta)
-	velocity.z = move_toward(velocity.z, final_v.z, accel * delta)
+	drive_planar(final_v, accel, delta)
 
 
 ## Verifica si un aliado vivo bloquea nuestra línea inmediata de golpeo hacia el jugador (evita pegar atravesando compañeros).
@@ -2114,8 +2083,7 @@ func _process_weapon_scavenge(delta: float, player: FighterBase) -> bool:
 	to_w.y = 0.0
 	var d_w: float = to_w.length()
 	if d_w <= 1.45:
-		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
+		drive_planar(Vector3.ZERO, 22.0, delta)
 		rotate_visual_toward(to_w.normalized() if d_w > 0.01 else Vector3.FORWARD, delta)
 		_weapon_seek_target.release_reserve()
 		env_component.try_pickup_nearest_weapon()
@@ -2126,8 +2094,7 @@ func _process_weapon_scavenge(delta: float, player: FighterBase) -> bool:
 	var nav_d: Vector3 = _compute_wall_aware_move_dir(_weapon_seek_target.global_position, delta)
 	rotate_visual_toward(nav_d, delta)
 	var spd: float = (stats.move_speed if stats != null else 4.3) * 0.85
-	velocity.x = move_toward(velocity.x, nav_d.x * spd, 16.0 * delta)
-	velocity.z = move_toward(velocity.z, nav_d.z * spd, 16.0 * delta)
+	drive_planar(Vector3(nav_d.x * spd, 0.0, nav_d.z * spd), 16.0, delta)
 	return true
 
 

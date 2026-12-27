@@ -127,6 +127,20 @@ Cuando el artista conecte un `AnimationTree` a `FighterBase.animation_tree_path`
 
 ---
 
+### 3.3. Capa física del movimiento (sin clips de animación)
+Las poses procedurales solo expresan la **intención**; el movimiento final sale de estas piezas:
+
+| Pieza | Dónde | Ajuste principal |
+|---|---|---|
+| Inercia de carrera, frenada y giro | `FighterBase.drive_planar()` / `turn_visual_to_yaw()` | `DRIVE_MAX_ACCEL`, `DRIVE_MAX_BRAKE`, `TURN_MAX_SPEED` |
+| Pasos de equilibrio (pies clavados al suelo) | `ProceduralStickmanAnimator._update_balance_steps()` | `_discrete_step_lead()` |
+| Reacción por articulación al punto de impacto | `BodyImpactDynamics` | tabla de `inertia`, `freq`, `zeta`, `limit` (menos inercia = más reacción) |
+| Mano/pie dirigidos al cuerpo real | `CombatComponent._begin_strike_reach()` → `HumanoidSkeletonDriver` | la trayectoria se bloquea al 55 % |
+| Caída y levantada | `HumanoidSkeletonDriver.begin_living_fall()` / `end_living_fall()` | ragdoll también con el luchador vivo |
+| Choque entre cuerpos | `FighterBase._exchange_body_momentum()` | velocidad mínima de cierre 1,2 m/s |
+
+Reglas: un único `move_and_slide()` por tick (el del controlador), y la velocidad horizontal se cambia siempre con `drive_planar()`, nunca eje por eje.
+
 ## 4. Contrato de Entorno Modular (Grupos y Metadata)
 
 Cualquier diseñador de niveles o creador de contenido UGC puede construir un escenario nuevo colocando piezas estáticas o físicas en estos **Grupos de Godot**:

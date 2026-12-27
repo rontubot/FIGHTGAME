@@ -44,6 +44,24 @@ var _ragdoll_interp_bones: Array[Dictionary] = []
 var _ragdoll_settle_timer: float = 0.0
 var _ragdoll_wake_timer: float = 0.0
 var _ragdoll_nudge_cooldown: float = 0.0
+## Caída física de un luchador VIVO (derribo): mismo ragdoll, pero vuelve al control muscular al levantarse.
+var _living_fall: bool = false
+var _recover_elapsed: float = 0.0
+var _recover_duration: float = 0.0
+var _recover_rot: Dictionary = {}
+var _recover_hips_pos: Vector3 = Vector3.ZERO
+
+## Golpe dirigido: la mano o el pie que ataca viaja hasta el punto real del rival (IK), no a una pose fija.
+var _reach_socket: StringName = &""
+var _reach_world: Vector3 = Vector3.ZERO
+var _reach_curve: Vector3 = Vector3.ZERO
+var _reach_w: float = 0.0
+var _reach_elapsed: float = 0.0
+var _reach_duration: float = 0.1
+var _reach_release: float = 0.0
+var _reach_contact: bool = false
+var _reach_recoil_dir: Vector3 = Vector3.ZERO
+var _reach_release_t: float = 0.0
 ## Sombra de contacto suave bajo pies / cuerpo ragdoll (elimina sensación de flotación en todos los Stages y en WebGL2)
 var _contact_shadow_mesh: MeshInstance3D = null
 var _contact_shadow_mat: ShaderMaterial = null
@@ -240,18 +258,21 @@ func activate_ragdoll_physics(
 	impulse_strength: float = 1.0,
 	struck_bone_suffix: String = "Spine2"
 ) -> void:
+	if _ragdoll_active and _living_fall:
+		_convert_living_fall_to_corpse(impulse_dir, impulse_strength, struck_bone_suffix)
+		return
 	if _ragdoll_active or skeleton == null or not is_inside_tree():
 		return
 	_ragdoll_active = true
+	_reach_socket = &""
+	_recover_duration = 0.0
 	_ragdoll_frozen = false
 	_ragdoll_settle_timer = 0.0
 	_ragdoll_wake_timer = 3.2
 
 	# Desactivar hurtboxes del cadáver para no interceptar golpes dirigidos a enemigos vivos
-	for area: Area3D in hurtbox_areas:
-		if is_instance_valid(area):
-			area.monitorable = false
-			area.collision_layer = 0
+	if not _living_fall:
+		_disable_hurtboxes()
 
 	# Relajar manos del cadáver con curvatura natural (nunca palma tiesa abierta)
 	_apply_hand_fingers(_finger_entries_l, _thumb_entries_l, 0.36, 0.04, false, 0.0)
@@ -436,6 +457,245 @@ func activate_ragdoll_physics(
 	var chest_b: RigidBody3D = _ragdoll_body_by_suffix.get("Spine2", null) as RigidBody3D
 	if chest_b != null and chest_b != hit_body:
 		chest_b.apply_central_impulse(hit_vec * (5.5 * mag))
+
+
+func _disable_hurtboxes() -> void:
+	for area: Area3D in hurtbox_areas:
+		if is_instance_valid(area):
+			area.monitorable = false
+			area.collision_layer = 0
+
+
+func is_living_fall() -> bool:
+	return _ragdoll_active and _living_fall
+
+
+## Derribo físico de un luchador vivo: hereda la velocidad del cuerpo y cae según el golpe, el suelo y lo que encuentre.
+func begin_living_fall(body_velocity: Vector3, impulse_dir: Vector3, impulse_strength: float, struck_bone_suffix: String) -> void:
+	if _ragdoll_active:
+		return
+	_living_fall = true
+	activate_ragdoll_physics(impulse_dir, impulse_strength, struck_bone_suffix)
+	if not _ragdoll_active:
+		_living_fall = false
+		return
+	var base_y: float = _visual_root.global_position.y
+	for part: Dictionary in _ragdoll_parts:
+		var body: RigidBody3D = part["body"] as RigidBody3D
+		# Un vivo cae con gravedad real (el cadáver usa un frenado alto) y algo de resistencia muscular al giro
+		body.linear_damp = 0.25
+		body.angular_damp = 2.4
+		# Los pies agarran el suelo y el tronco se adelanta: el cuerpo vuelca en vez de deslizarse entero
+		var height_k: float = clampf((body.global_position.y - base_y) / 1.1, 0.15, 1.25)
+		body.linear_velocity += body_velocity * height_k
+		# Las piernas dejan de sostener: la cadera se hunde y las rodillas se doblan antes de que el tronco llegue al suelo
+		var suffix: String = str(part["suffix"])
+		if suffix == "Hips":
+			body.linear_velocity.y -= 1.1
+		elif suffix in ["LeftLeg", "RightLeg"]:
+			body.linear_velocity += _visual_root.global_transform.basis.z.normalized() * 0.9
+
+
+func _convert_living_fall_to_corpse(impulse_dir: Vector3, impulse_strength: float, struck_bone_suffix: String) -> void:
+	_living_fall = false
+	_disable_hurtboxes()
+	for part: Dictionary in _ragdoll_parts:
+		var body: RigidBody3D = part["body"] as RigidBody3D
+		body.linear_damp = 1.65
+		body.angular_damp = 3.2
+	_wake_ragdoll(3.2)
+	var hit_body: RigidBody3D = _ragdoll_body_by_suffix.get(struck_bone_suffix, _ragdoll_hips_body) as RigidBody3D
+	if hit_body != null:
+		hit_body.apply_central_impulse(impulse_dir.normalized() * 10.5 * clampf(impulse_strength, 0.55, 1.30))
+
+
+## Velocidad horizontal que necesita la cápsula del luchador para permanecer bajo su cadera mientras cae.
+func get_fall_follow_velocity(delta: float) -> Vector3:
+	if not is_living_fall() or _owner_fighter == null or not is_instance_valid(_ragdoll_hips_body):
+		return Vector3.ZERO
+	var to_hips: Vector3 = _ragdoll_hips_body.global_position - _owner_fighter.global_position
+	to_hips.y = 0.0
+	return (to_hips / maxf(0.004, delta) * 0.5).limit_length(7.0)
+
+
+## Termina la caída: orienta al personaje según cómo quedó tendido y mezcla desde la postura física exacta.
+## Devuelve true si quedó boca arriba.
+func end_living_fall(blend_time: float = 0.45) -> bool:
+	if not is_living_fall():
+		return true
+	var chest_pos: Vector3 = get_bone_world_position("Neck")
+	var hips_pos: Vector3 = get_bone_world_position("Hips")
+	var chest_fwd: Vector3 = Vector3.UP
+	var chest_idx: int = _find_bone_by_suffix("Spine2")
+	if chest_idx >= 0:
+		var delta_b: Basis = (_skel_to_visual_basis_ortho * skeleton.get_bone_global_pose(chest_idx).basis).orthonormalized() * _get_bone_rest_basis_in_char(chest_idx).inverse()
+		chest_fwd = _visual_root.global_transform.basis.orthonormalized() * (delta_b * Vector3.FORWARD)
+	var face_up: bool = chest_fwd.y >= 0.0
+	var spine: Vector3 = chest_pos - hips_pos
+	spine.y = 0.0
+	if spine.length_squared() > 0.01:
+		var facing: Vector3 = -spine.normalized() if face_up else spine.normalized()
+		_visual_root.rotation.y = atan2(-facing.x, -facing.z)
+		_sync_ragdoll_to_skeleton()
+
+	_recover_rot.clear()
+	for link: Dictionary in _bone_links:
+		var b_idx: int = int(link["bone_idx"])
+		_recover_rot[b_idx] = skeleton.get_bone_pose_rotation(b_idx).normalized()
+	_recover_hips_pos = skeleton.get_bone_pose_position(_hips_bone_idx) if _hips_bone_idx >= 0 else Vector3.ZERO
+	_recover_elapsed = 0.0
+	_recover_duration = maxf(0.05, blend_time)
+
+	_living_fall = false
+	_ragdoll_active = false
+	_ragdoll_frozen = false
+	_ragdoll_parts.clear()
+	_ragdoll_body_by_suffix.clear()
+	_ragdoll_interp_bones.clear()
+	_ragdoll_hips_body = null
+	if _ragdoll_root != null and is_instance_valid(_ragdoll_root):
+		_ragdoll_root.queue_free()
+	_ragdoll_root = null
+	_smoothed_bone_rot.clear()
+	_hips_pos_initialized = false
+	_ground_offset_y = 0.0
+	return face_up
+
+
+func _apply_recover_blend(dt: float) -> void:
+	if _recover_duration <= 0.0:
+		return
+	_recover_elapsed += dt
+	var u: float = smoothstep(0.0, 1.0, _recover_elapsed / _recover_duration)
+	if u >= 1.0:
+		_recover_duration = 0.0
+		_recover_rot.clear()
+		return
+	for b_var: Variant in _recover_rot.keys():
+		var b_idx: int = int(b_var)
+		var from_q: Quaternion = _recover_rot[b_idx] as Quaternion
+		var to_q: Quaternion = skeleton.get_bone_pose_rotation(b_idx).normalized()
+		skeleton.set_bone_pose_rotation(b_idx, from_q.slerp(to_q, u).normalized())
+	if _hips_bone_idx >= 0:
+		skeleton.set_bone_pose_position(_hips_bone_idx, _recover_hips_pos.lerp(skeleton.get_bone_pose_position(_hips_bone_idx), u))
+
+
+## Inicia el viaje de la mano/pie hacia un blanco real. `curve_world` desvía el camino a mitad (gancho, uppercut).
+func begin_strike_reach(socket: StringName, world_target: Vector3, curve_world: Vector3, duration: float) -> void:
+	_reach_socket = socket
+	_reach_world = world_target
+	_reach_curve = curve_world
+	_reach_elapsed = 0.0
+	_reach_duration = maxf(0.05, duration)
+	_reach_release = 0.0
+	_reach_contact = false
+
+
+func update_strike_reach(world_target: Vector3) -> void:
+	_reach_world = world_target
+
+
+## El golpe topó con un cuerpo: la mano se detiene en la superficie y luego rebota hacia la guardia (no atraviesa).
+func notify_strike_contact(travel_dir: Vector3) -> void:
+	if _reach_socket == &"" or _reach_contact:
+		return
+	var tips: Dictionary = {&"hand_l": _hand_bone_l, &"hand_r": _hand_bone_r, &"foot_l": _foot_bone_l, &"foot_r": _foot_bone_r}
+	_reach_contact = true
+	_reach_world = skeleton.global_transform * skeleton.get_bone_global_pose(int(tips[_reach_socket])).origin + travel_dir * 0.05
+	_reach_recoil_dir = -travel_dir
+	_reach_curve = Vector3.ZERO
+	_reach_w = 1.0
+	_reach_release = 0.0
+	_reach_release_t = 0.0
+
+
+func end_strike_reach(release_time: float) -> void:
+	if _reach_contact:
+		return
+	if _reach_socket != &"" and _reach_release <= 0.0:
+		_reach_release = maxf(0.05, release_time)
+
+
+func get_strike_reach_progress() -> float:
+	return clampf(_reach_elapsed / _reach_duration, 0.0, 1.0) if _reach_socket != &"" else 0.0
+
+
+func _apply_strike_reach(dt: float) -> void:
+	if _reach_socket == &"":
+		return
+	var recoil: Vector3 = Vector3.ZERO
+	if _reach_contact:
+		_reach_release_t += dt
+		var hold_u: float = clampf((_reach_release_t - 0.06) / 0.30, 0.0, 1.0)
+		recoil = _reach_recoil_dir * 0.26 * smoothstep(0.0, 0.7, hold_u)
+		_reach_w = 1.0 - smoothstep(0.35, 1.0, hold_u)
+		if hold_u >= 1.0:
+			_reach_socket = &""
+			_reach_contact = false
+			_reach_w = 0.0
+			return
+	elif _reach_release > 0.0:
+		_reach_w = move_toward(_reach_w, 0.0, dt / _reach_release)
+		if _reach_w <= 0.001:
+			_reach_socket = &""
+			_reach_w = 0.0
+			return
+	else:
+		# El puño acelera durante todo el recorrido y llega con velocidad máxima al blanco
+		_reach_elapsed += dt
+		_reach_w = pow(clampf(_reach_elapsed / _reach_duration, 0.0, 1.0), 1.7)
+	var goal: Vector3 = _visual_root.to_local(_reach_world + recoil + _reach_curve * sin(PI * _reach_w))
+	match _reach_socket:
+		&"hand_l":
+			_solve_limb_reach(_arm_bone_l, _forearm_bone_l, _hand_bone_l, goal, _reach_w, Vector3(-0.55, -0.80, 0.25))
+		&"hand_r":
+			_solve_limb_reach(_arm_bone_r, _forearm_bone_r, _hand_bone_r, goal, _reach_w, Vector3(0.55, -0.80, 0.25))
+		&"foot_l":
+			_solve_limb_reach(_upleg_bone_l, _leg_bone_l, _foot_bone_l, goal, _reach_w, Vector3(-0.1, 0.35, -1.0))
+		&"foot_r":
+			_solve_limb_reach(_upleg_bone_r, _leg_bone_r, _foot_bone_r, goal, _reach_w, Vector3(0.1, 0.35, -1.0))
+
+
+## IK de 2 huesos sin suposiciones de superficie: lleva el extremo hacia `goal` conservando el plano de flexión actual.
+## Si el blanco queda fuera de alcance el miembro se estira hasta su longitud real y el golpe falla de verdad.
+func _solve_limb_reach(upper: int, lower: int, tip: int, goal: Vector3, w: float, pole_hint: Vector3) -> void:
+	if upper < 0 or lower < 0 or tip < 0 or w <= 0.001:
+		return
+	var a_g: Transform3D = skeleton.get_bone_global_pose(upper)
+	var b_g: Transform3D = skeleton.get_bone_global_pose(lower)
+	var a: Vector3 = _skel_to_visual_xform * a_g.origin
+	var b: Vector3 = _skel_to_visual_xform * b_g.origin
+	var c: Vector3 = _skel_to_visual_xform * skeleton.get_bone_global_pose(tip).origin
+	var l1: float = a.distance_to(b)
+	var l2: float = b.distance_to(c)
+	if l1 < 0.05 or l2 < 0.05:
+		return
+	var to_t: Vector3 = c.lerp(goal, w) - a
+	var raw_d: float = to_t.length()
+	if raw_d < 0.05:
+		return
+	var dir: Vector3 = to_t / raw_d
+	var d: float = clampf(raw_d, absf(l1 - l2) + 0.06, (l1 + l2) * 0.985)
+	var cur_dir: Vector3 = (c - a).normalized()
+	var bend: Vector3 = (b - a) - cur_dir * (b - a).dot(cur_dir)
+	var pole: Vector3 = pole_hint.normalized() * 0.05 + bend
+	pole -= dir * pole.dot(dir)
+	if pole.length_squared() < 0.00001:
+		return
+	pole = pole.normalized()
+	var along: float = (l1 * l1 + d * d - l2 * l2) / (2.0 * d)
+	var mid: Vector3 = a + dir * along + pole * sqrt(maxf(0.0, l1 * l1 - along * along))
+	var q1: Quaternion = _quat_from_to((b - a) / l1, (mid - a).normalized())
+	var q2: Quaternion = _quat_from_to((q1 * ((c - b) / l2)).normalized(), (a + dir * d - mid).normalized())
+	var upper_new: Basis = (Basis(q1) * (_skel_to_visual_basis_ortho * a_g.basis).orthonormalized()).orthonormalized()
+	var lower_new: Basis = (Basis(q2 * q1) * (_skel_to_visual_basis_ortho * b_g.basis).orthonormalized()).orthonormalized()
+	var parent_b: Basis = (_skel_to_visual_basis_ortho * skeleton.get_bone_global_pose(skeleton.get_bone_parent(upper)).basis).orthonormalized()
+	skeleton.set_bone_pose_rotation(upper, (parent_b.inverse() * upper_new).orthonormalized().get_rotation_quaternion())
+	skeleton.set_bone_pose_rotation(lower, (upper_new.inverse() * lower_new).orthonormalized().get_rotation_quaternion())
+	if tip == _hand_bone_l or tip == _hand_bone_r:
+		# Muñeca alineada con el antebrazo en el impacto
+		var rest_q: Quaternion = skeleton.get_bone_rest(tip).basis.get_rotation_quaternion().normalized()
+		skeleton.set_bone_pose_rotation(tip, skeleton.get_bone_pose_rotation(tip).normalized().slerp(rest_q, w * 0.75))
 
 
 ## Permite que golpes cercanos, explosiones o empujones despierten y muevan físicamente el cadáver.
@@ -757,6 +1017,8 @@ func _process(delta: float) -> void:
 	# 4. Solver de contacto exacto pies-suelo y manos-superficie (paredes/mesas/objetos fuera de combate)
 	_apply_exact_foot_grounding(dt, base_hips_pose_pos)
 	_apply_exact_hand_surface_ik(dt)
+	_apply_strike_reach(dt)
+	_apply_recover_blend(dt)
 	_update_contact_shadow()
 
 
@@ -925,7 +1187,8 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 	# Evitar hundir la pelvis bajo el suelo pero permitir agachadas/slips muy profundos de boxeo (~0.32m) sin levantar la cadera
 	var min_hip_floor: float = maxf(ground_y_l, ground_y_r) + 0.22
 	var cur_hips_y: float = minf(hl_fk.y, hr_fk.y)
-	var target_hips_corr: float = clampf(needed_drop, -0.34, 0.0)
+	# Con pies planificados basta un descenso corto: si un pie queda lejos se da un paso, no una sentadilla
+	var target_hips_corr: float = clampf(needed_drop, -0.13 if _stickman.has_planned_feet() else -0.34, 0.0)
 	if cur_hips_y + target_hips_corr < min_hip_floor:
 		target_hips_corr = min_hip_floor - cur_hips_y
 
@@ -939,6 +1202,9 @@ func _apply_exact_foot_grounding(dt: float, base_hips_pose_pos: Vector3) -> void
 	# dejando la pierna en vuelo 100% libre para abrir y extender toda la zancada (adiós micro-pasos!)
 	var ik_w_l: float = 1.0 if fl_fk.y < ground_y_l - 0.008 else clampf(plant_l, 0.0, 1.0)
 	var ik_w_r: float = 1.0 if fr_fk.y < ground_y_r - 0.008 else clampf(plant_r, 0.0, 1.0)
+	if _stickman.has_planned_feet():
+		ik_w_l = 1.0
+		ik_w_r = 1.0
 	if ik_w_l > 0.01:
 		_solve_two_bone_leg_ik(true, _upleg_bone_l, _leg_bone_l, _foot_bone_l, target_l, plant_l, ik_w_l)
 	if ik_w_r > 0.01:
@@ -953,6 +1219,19 @@ func _compute_grounded_foot_target(
 	allow_pin: bool,
 	dt: float
 ) -> Vector3:
+	if _stickman.has_planned_feet():
+		# El planificador ya decide dónde pisa cada pie en el mundo: usar ese punto sin filtros intermedios (cero patinaje)
+		var ankle: Vector3 = _visual_root.to_local(_stickman.get_planned_ankle_world(is_left))
+		ankle.y = maxf(_foot_rest_y_char + ankle.y - ProceduralStickmanAnimator.FOOT_ANKLE_H, ground_y - 0.002)
+		if is_left:
+			_foot_pin_active_l = false
+			_foot_ik_smooth_l = ankle
+			_foot_ik_init_l = true
+		else:
+			_foot_pin_active_r = false
+			_foot_ik_smooth_r = ankle
+			_foot_ik_init_r = true
+		return ankle
 	var target: Vector3 = fk_foot_char
 	var pin_active: bool = _foot_pin_active_l if is_left else _foot_pin_active_r
 	var pin_world: Vector3 = _foot_pin_world_l if is_left else _foot_pin_world_r
@@ -1926,10 +2205,10 @@ func _attach_bone_hurtboxes() -> void:
 		{"bone": "Head", "child": "HeadTop_End", "part": CombatEnums.BodyPart.HEAD, "radius": 0.165, "height": 0.0, "mid_t": 0.42},
 		{"bone": "Spine2", "child": "Neck", "part": CombatEnums.BodyPart.TORSO, "radius": 0.225, "height": 0.46, "mid_t": 0.35},
 		{"bone": "Spine", "child": "Spine2", "part": CombatEnums.BodyPart.TORSO, "radius": 0.205, "height": 0.40, "mid_t": 0.40},
-		{"bone": "LeftArm", "child": "LeftForeArm", "part": CombatEnums.BodyPart.LEFT_ARM, "radius": 0.125, "height": 0.0, "mid_t": 0.50},
-		{"bone": "LeftForeArm", "child": "LeftHand", "part": CombatEnums.BodyPart.LEFT_ARM, "radius": 0.125, "height": 0.0, "mid_t": 0.55},
-		{"bone": "RightArm", "child": "RightForeArm", "part": CombatEnums.BodyPart.RIGHT_ARM, "radius": 0.125, "height": 0.0, "mid_t": 0.50},
-		{"bone": "RightForeArm", "child": "RightHand", "part": CombatEnums.BodyPart.RIGHT_ARM, "radius": 0.125, "height": 0.0, "mid_t": 0.55},
+		{"bone": "LeftArm", "child": "LeftForeArm", "part": CombatEnums.BodyPart.LEFT_ARM, "radius": 0.095, "height": 0.0, "mid_t": 0.50},
+		{"bone": "LeftForeArm", "child": "LeftHand", "part": CombatEnums.BodyPart.LEFT_ARM, "radius": 0.095, "height": 0.0, "mid_t": 0.55},
+		{"bone": "RightArm", "child": "RightForeArm", "part": CombatEnums.BodyPart.RIGHT_ARM, "radius": 0.095, "height": 0.0, "mid_t": 0.50},
+		{"bone": "RightForeArm", "child": "RightHand", "part": CombatEnums.BodyPart.RIGHT_ARM, "radius": 0.095, "height": 0.0, "mid_t": 0.55},
 		{"bone": "LeftUpLeg", "child": "LeftLeg", "part": CombatEnums.BodyPart.LEGS, "radius": 0.145, "height": 0.0, "mid_t": 0.50},
 		{"bone": "LeftLeg", "child": "LeftFoot", "part": CombatEnums.BodyPart.LEGS, "radius": 0.130, "height": 0.0, "mid_t": 0.50},
 		{"bone": "RightUpLeg", "child": "RightLeg", "part": CombatEnums.BodyPart.LEGS, "radius": 0.145, "height": 0.0, "mid_t": 0.50},
@@ -1986,6 +2265,16 @@ func _attach_bone_hurtboxes() -> void:
 			col.shape = sph
 		area.add_child(col)
 		hurtbox_areas.append(area)
+
+
+## Centro real (mundo) y radio del volumen golpeable montado en un hueso.
+func get_hurtbox_sphere(bone_suffix: String) -> Dictionary:
+	for area: Area3D in hurtbox_areas:
+		if is_instance_valid(area) and String(area.get_meta(&"bone_suffix", "")) == bone_suffix:
+			var shape: Shape3D = (area.get_child(0) as CollisionShape3D).shape
+			var radius: float = (shape as CapsuleShape3D).radius if shape is CapsuleShape3D else (shape as SphereShape3D).radius
+			return {"center": area.global_position, "radius": radius}
+	return {}
 
 
 func get_bone_world_position(bone_suffix: String) -> Vector3:

@@ -73,6 +73,8 @@ var _procedural_meshes_hidden: bool = false
 
 ## Resortes físicos amortiguados (Spring-Damper) por articulación
 var _springs: Dictionary = {}
+var _dynamics: BodyImpactDynamics = BodyImpactDynamics.new()
+var _contact_impulse_pending: bool = false
 var _pelvis_pos_vel: Vector3 = Vector3.ZERO
 
 var _built: bool = false
@@ -1007,11 +1009,15 @@ func notify_standup_recompose(duration: float = 1.15) -> void:
 		_pelvis_pos_vel += Vector3(0.0, -0.16, 0.0)
 
 
+func get_knockdown_rise_progress() -> float:
+	return _get_knockdown_rise_progress()
+
+
 func _get_knockdown_rise_progress() -> float:
 	if _combat_state != CombatEnums.CombatState.KNOCKED_DOWN:
 		return 0.0
 	var total_dur: float = maxf(1.0, _knockdown_total)
-	var getup_window: float = minf(1.68, total_dur * 0.66)
+	var getup_window: float = minf(1.45, total_dur * 0.60)
 	var rem: float = _knockdown_remaining if _knockdown_timing_synced else maxf(0.0, total_dur - _knockdown_elapsed)
 	if rem >= getup_window:
 		return 0.0
@@ -1139,6 +1145,58 @@ func notify_attack_phase(attack_data: AttackData, phase: CombatEnums.CombatState
 			_set_fist_highlight(&"", false)
 
 
+## Impulso físico (N·s) en el punto exacto del contacto. La reacción sale de `BodyImpactDynamics`
+## (palanca, inercia y tono), no de una pose elegida por dirección.
+func apply_contact_impulse(part: CombatEnums.BodyPart, world_point: Vector3, world_impulse: Vector3, was_blocked: bool) -> void:
+	if not _built or _combat_state == CombatEnums.CombatState.DEAD:
+		return
+	var segment: StringName = _dynamics.resolve_segment(part, world_point)
+	var strength: float = world_impulse.length()
+	var tone_loss: float = clampf(strength / 95.0, 0.04, 0.70) * (0.35 if was_blocked else 1.0)
+	_dynamics.apply_impulse(segment, world_point, world_impulse, tone_loss)
+	# La cadera cede con la masa completa del cuerpo; las rodillas se hunden más cuanto más limpio es el golpe
+	var local_j: Vector3 = global_transform.basis.orthonormalized().inverse() * world_impulse
+	_pelvis_pos_vel += Vector3(local_j.x, 0.0, local_j.z) * 0.008
+	_pelvis_pos_vel.y -= strength * (0.003 if was_blocked else 0.008)
+	_contact_impulse_pending = true
+
+
+## Empujón cuerpo a cuerpo sin daño (choques entre luchadores).
+func apply_body_bump(world_impulse: Vector3) -> void:
+	if not _built or not is_upright_grounded() or chest == null:
+		return
+	_dynamics.apply_impulse(&"chest", chest.global_position + Vector3(0.0, 0.12, 0.0), world_impulse * 0.65, 0.05)
+
+
+func get_muscle_tone() -> float:
+	return _dynamics.tone
+
+
+## Coloca el cuerpo muscular directamente en la pose de suelo que corresponde a cómo quedó tendido tras una caída física.
+func begin_getup_from_floor(face_up: bool) -> void:
+	_impact_loss_dir = CombatEnums.BalanceLossDirection.BACK if face_up else CombatEnums.BalanceLossDirection.FORWARD
+	_dynamics.reset()
+	_state_blend_duration = 0.0
+	var floor_pose: Dictionary = _pose_knocked_down_floor_rest()
+	pelvis.position = floor_pose["pelvis_pos"] as Vector3
+	_pelvis_pos_vel = Vector3.ZERO
+	_ik_pelvis_applied = 0.0
+	for key_var: Variant in _springs.keys():
+		var entry: Dictionary = _springs[key_var] as Dictionary
+		var deg: Vector3 = floor_pose.get(String(key_var), Vector3.ZERO) as Vector3
+		(entry["node"] as Node3D).rotation = Vector3(deg_to_rad(deg.x), deg_to_rad(deg.y), deg_to_rad(deg.z))
+		entry["vel"] = Vector3.ZERO
+
+
+## Posición mundial del tobillo según el planificador de pasos (fuente única de verdad para el IK del modelo 3D).
+func get_planned_ankle_world(is_left: bool) -> Vector3:
+	return _foot_ankle_world(0 if is_left else 1)
+
+
+func has_planned_feet() -> bool:
+	return _feet_ready and _leg_ik_weight > 0.5
+
+
 ## Respuesta física real proporcional a la magnitud de conexión, la zona exacta golpeada y el Equilibrio restante.
 func apply_physical_impact(
 	hit_zone: CombatEnums.HitZone,
@@ -1160,7 +1218,11 @@ func apply_physical_impact(
 	if absf(lat) < 0.15 and absf(back_push) < 0.15:
 		back_push = 0.9
 
+	var has_contact: bool = _contact_impulse_pending
+	_contact_impulse_pending = false
 	if was_blocked or hit_zone == CombatEnums.HitZone.GUARD:
+		if has_contact:
+			return
 		var g_imp: float = 6.2 * mag
 		_add_joint_impulse(&"chest", Vector3(g_imp * 0.55, -lat * g_imp * 0.45, -lat * g_imp * 0.3))
 		_add_joint_impulse(&"shoulder_l", Vector3(-g_imp * 0.85, 0.0, 0.0))
@@ -1176,6 +1238,8 @@ func apply_physical_impact(
 
 	_impact_stun_decay = clampf(0.20 + eff_mag * 0.14, 0.20, 0.68)
 	_impact_stun_bias = Vector3(back_push, lat, eff_mag)
+	if has_contact:
+		return # El impulso ya se aplicó en el punto real del contacto
 
 	match hit_zone:
 		CombatEnums.HitZone.HEAD:
@@ -1373,7 +1437,11 @@ func _process(delta: float) -> void:
 		pelvis.position.y -= _ik_pelvis_applied
 		_ik_pelvis_applied = 0.0
 	_enforce_anatomical_pose_limits(target_pose)
+	_dynamics.restore()
 	_integrate_spring_physics(target_pose, dt)
+	if is_upright_grounded() and not _is_airborne:
+		_dynamics.apply_root_acceleration(_local_accel, dt)
+	_dynamics.step_and_apply(dt)
 	_update_leg_ik(dt, move_ratio)
 
 
@@ -1488,7 +1556,9 @@ func _compute_leg_ik_target_weight() -> float:
 				anim_l.contains("kick") or anim_l.contains("knee") or anim_l.contains("stomp")
 				or anim_l.contains("superman") or _active_attack_socket in [&"foot_l", &"foot_r", &"knee_l", &"knee_r"]
 			)
-			return 0.0 if is_leg_attack else 0.85
+			return 0.0 if is_leg_attack else 1.0
+		CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.STRUCTURE_BROKEN, CombatEnums.CombatState.WALL_SLAMMED, CombatEnums.CombatState.DODGING, CombatEnums.CombatState.COUNTER_WHIFF:
+			return 1.0 # Recibir, tambalearse o esquivar también ocurre con los pies en el suelo
 	return 0.0
 
 
@@ -1594,6 +1664,23 @@ func _init_feet_from_fk() -> void:
 	_feet_ready = true
 
 
+## Estados en los que el cuerpo es desplazado por una fuerza o un impulso y los pies deben perseguir al centro de masa.
+func _uses_balance_steps() -> bool:
+	return not _is_planted_stance and _combat_state in [
+		CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE, CombatEnums.CombatState.RECOVERY,
+		CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.STRUCTURE_BROKEN, CombatEnums.CombatState.WALL_SLAMMED,
+		CombatEnums.CombatState.DODGING, CombatEnums.CombatState.COUNTER_WHIFF,
+	]
+
+
+## Tiempo de adelanto del pie sobre el cuerpo. En pasos de equilibrio es el punto de captura del péndulo invertido:
+## el pie debe caer a v·√(h/g) para que el centro de masa se detenga encima de él.
+func _discrete_step_lead(speed: float) -> float:
+	if _uses_balance_steps():
+		return sqrt(0.92 / 9.8) * 0.36
+	return clampf(speed / 0.30, 0.0, 1.0) * 0.12
+
+
 func _begin_foot_swing(i: int, duration: float, lift: float, cyclic: bool, speed: float) -> void:
 	_ft_planted[i] = false
 	_ft_t[i] = 0.0
@@ -1603,7 +1690,7 @@ func _begin_foot_swing(i: int, duration: float, lift: float, cyclic: bool, speed
 	_ft_from[i] = _ft_pos[i]
 	_ft_from_yaw[i] = _ft_yaw[i]
 	var stance_dur: float = clampf(_gait_duty * _gait_cycle_t, 0.10, 1.2)
-	var lead_t: float = stance_dur * _gait_lead_factor() if cyclic else clampf(speed / 0.30, 0.0, 1.0) * 0.12
+	var lead_t: float = stance_dur * _gait_lead_factor() if cyclic else _discrete_step_lead(speed)
 	var tgt: Vector4 = _compute_foot_target_world(i, _ft_dur[i], lead_t, speed)
 	_ft_target[i] = Vector3(tgt.x, tgt.y, tgt.z)
 	_ft_target_yaw[i] = tgt.w
@@ -1688,6 +1775,10 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 				if not want_lift and _ft_reach_deficit[i] > 0.012 and _ft_stance_time[i] > stance_dur * 0.35 and (_ft_planted[other] or _gait_run_w > 0.35):
 					want_lift = true
 					lift_dur = clampf(swing_dur, 0.11, 0.45)
+				# Cambio brusco de dirección: el apoyo quedó fuera de alcance, sale ya aunque el otro pie esté por aterrizar
+				if not want_lift and _ft_reach_deficit[i] > 0.05 and (_ft_planted[other] or _ft_t[other] > 0.45):
+					want_lift = true
+					lift_dur = 0.17
 				if want_lift:
 					_begin_foot_swing(i, lift_dur, cyc_lift, true, speed)
 		else:
@@ -1697,7 +1788,7 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 				adv *= 1.38
 			_ft_t[i] = minf(1.0, _ft_t[i] + adv)
 			var t_rem: float = (1.0 - _ft_t[i]) * _ft_dur[i]
-			var lead_t: float = stance_dur * _gait_lead_factor() if _gait_cyclic else clampf(speed / 0.30, 0.0, 1.0) * 0.12
+			var lead_t: float = stance_dur * _gait_lead_factor() if _gait_cyclic else _discrete_step_lead(speed)
 			var tgt: Vector4 = _compute_foot_target_world(i, t_rem, lead_t, speed)
 			var k_t: float = 1.0 - exp(-26.0 * dt)
 			_ft_target[i] = _ft_target[i].lerp(Vector3(tgt.x, tgt.y, tgt.z), k_t)
@@ -1710,6 +1801,9 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 			_ft_yaw[i] = lerp_angle(_ft_from_yaw[i], _ft_target_yaw[i], s)
 			if _ft_t[i] >= 1.0:
 				_plant_foot(i, speed, move_ratio)
+
+	if _uses_balance_steps():
+		_update_balance_steps(speed)
 
 	# Pasos discretos de equilibrio: reposo, frenada, arrastre lento o giro en el sitio
 	if not _gait_cyclic and allow_steps:
@@ -1766,6 +1860,28 @@ func _update_foot_planner(dt: float, move_ratio: float) -> void:
 		if not _ft_planted[0] and not _ft_planted[1]:
 			bob += 0.012 * run_w
 	_gait_pelvis_bob = lerpf(_gait_pelvis_bob, bob * _gait_cyc_blend, 1.0 - exp(-20.0 * dt))
+
+
+## Pasos de recuperación: cuando el centro de masa se escapa de la base de apoyo, el pie más retrasado sale a buscarlo.
+## La urgencia (velocidad del cuerpo) acorta el paso en el tiempo y permite solapar los dos pies al salir despedido.
+func _update_balance_steps(speed: float) -> void:
+	var urgency: float = clampf(speed / 3.6, 0.0, 1.0)
+	var swing_t: float = lerpf(0.24, 0.12, urgency)
+	var worst: int = -1
+	var worst_err: float = lerpf(0.13, 0.09, urgency)
+	for i: int in range(2):
+		if not _ft_planted[i]:
+			continue
+		var other: int = 1 - i
+		if not _ft_planted[other] and (urgency < 0.30 or _ft_t[other] < 0.40):
+			continue
+		var tg: Vector4 = _compute_foot_target_world(i, swing_t, _discrete_step_lead(speed), speed)
+		var err: float = Vector2(tg.x - _ft_pos[i].x, tg.z - _ft_pos[i].z).length()
+		if err > worst_err:
+			worst_err = err
+			worst = i
+	if worst >= 0:
+		_begin_foot_swing(worst, swing_t, lerpf(0.05, 0.10, clampf(worst_err / 0.6, 0.0, 1.0)), false, speed)
 
 
 ## Posición final del tobillo (mundo) aplicando el rodamiento del pie sobre talón o bola según el pitch.
@@ -4022,10 +4138,14 @@ func _compute_continuous_boxing_punch(return_base_pose: Dictionary) -> Dictionar
 				var load_w: float = sin(clampf(t, 0.0, 1.0) * PI * 0.82)
 				var sgn_w: float = 1.0 if is_right_strike else -1.0
 				var sh_w: String = "shoulder_r" if is_right_strike else "shoulder_l"
-				blended_w["pelvis_pos"] = (blended_w["pelvis_pos"] as Vector3) + Vector3(sgn_w * 0.055 * load_w, -0.065 * load_w, 0.055 * load_w)
-				blended_w["pelvis"] = (blended_w["pelvis"] as Vector3) + Vector3(0.0, -sgn_w * 16.0 * load_w, -sgn_w * 4.0 * load_w)
-				blended_w["waist"] = (blended_w["waist"] as Vector3) + Vector3(-5.0 * load_w, -sgn_w * 14.0 * load_w, -sgn_w * 7.0 * load_w)
-				blended_w["chest"] = (blended_w["chest"] as Vector3) + Vector3(-4.0 * load_w, -sgn_w * 14.0 * load_w, -sgn_w * 6.0 * load_w)
+				# Gancho y directo cargan hundiéndose y girando, sin ladear el tronco ni echar la cadera atrás
+				var is_bare_punch: bool = (is_hook or anim_s.contains("cross")) and not is_weapon_anim
+				var roll_w: float = 0.15 if is_bare_punch else 1.0
+				var yaw_w: float = 0.60 if is_bare_punch else 1.0
+				blended_w["pelvis_pos"] = (blended_w["pelvis_pos"] as Vector3) + Vector3(sgn_w * 0.055 * load_w, -0.065 * load_w, 0.055 * roll_w * load_w)
+				blended_w["pelvis"] = (blended_w["pelvis"] as Vector3) + Vector3(0.0, -sgn_w * 16.0 * yaw_w * load_w, -sgn_w * 4.0 * roll_w * load_w)
+				blended_w["waist"] = (blended_w["waist"] as Vector3) + Vector3(-5.0 * load_w, -sgn_w * 14.0 * yaw_w * load_w, -sgn_w * 7.0 * roll_w * load_w)
+				blended_w["chest"] = (blended_w["chest"] as Vector3) + Vector3(-4.0 * load_w, -sgn_w * 14.0 * yaw_w * load_w, -sgn_w * 6.0 * roll_w * load_w)
 				blended_w[sh_w] = (blended_w[sh_w] as Vector3) + Vector3(-16.0 * load_w, -sgn_w * 14.0 * load_w, sgn_w * 16.0 * load_w)
 			if not is_kick and not is_knee and not is_ground_pound and absf(_strike_aim_pitch_deg) > 2.5:
 				_apply_strike_elevation_pitch(blended_w, is_right_strike, ease_body * 0.65)
@@ -5536,13 +5656,13 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 			# RECTO DERECHO (2 — POWER CROSS): pivote explosivo de talón trasero, giro total de cadera y hombros,
 			# extensión total al 100% del brazo derecho con pronación en sacacorchos y mano izquierda en sien izquierda.
 			if is_windup:
-				p["pelvis_pos"] = Vector3(0.085, 0.835, 0.03)
-				p["pelvis"] = Vector3(0.0, -40.0, -5.0)
-				p["waist"] = Vector3(-11.0, -18.0, -12.0)
-				p["chest"] = Vector3(-10.0, -22.0, -12.0)
-				p["neck"] = Vector3(4.0, 36.0, 6.0)
-				p["head"] = Vector3(2.0, 40.0, 6.0)
-				p["clavicle_r"] = Vector3(2.0, -14.0, 8.0)
+				p["pelvis_pos"] = Vector3(0.06, 0.820, 0.0)
+				p["pelvis"] = Vector3(-3.0, -32.0, -2.0)
+				p["waist"] = Vector3(-12.0, -13.0, -3.0)
+				p["chest"] = Vector3(-10.0, -14.0, -2.0)
+				p["neck"] = Vector3(5.0, 26.0, 2.0)
+				p["head"] = Vector3(3.0, 30.0, 2.0)
+				p["clavicle_r"] = Vector3(2.0, -12.0, 5.0)
 				p["shoulder_r"] = Vector3(46.0, 6.0, 8.0)
 				p["elbow_r"] = Vector3(114.0, 0.0, 0.0)
 				p["clavicle_l"] = Vector3(2.0, -6.0, -5.0)
@@ -5574,14 +5694,15 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 		&"boxing_hook_l", &"boxing_counter_check_hook_l", &"counter_hook_l":
 			# CRUZADO IZQUIERDO (3 — LEAD HOOK): arco circular amplio de codo a ~82° con látigo de cadera.
 			if is_windup:
-				p["pelvis_pos"] = Vector3(-0.09, 0.825, 0.01)
-				p["pelvis"] = Vector3(0.0, 22.0, 6.0)
-				p["waist"] = Vector3(-12.0, 20.0, 15.0)
-				p["chest"] = Vector3(-11.0, 22.0, 14.0)
-				p["neck"] = Vector3(4.0, -28.0, -6.0)
-				p["head"] = Vector3(2.0, -32.0, -6.0)
-				p["clavicle_l"] = Vector3(2.0, 14.0, -8.0)
-				p["shoulder_l"] = Vector3(84.0, 22.0, -68.0)
+				# Carga por giro y flexión: con el tronco casi de perfil, un roll grande se convertiría en caerse hacia atrás
+				p["pelvis_pos"] = Vector3(-0.06, 0.815, -0.02)
+				p["pelvis"] = Vector3(-3.0, 18.0, 2.0)
+				p["waist"] = Vector3(-13.0, 14.0, 3.0)
+				p["chest"] = Vector3(-11.0, 16.0, 2.0)
+				p["neck"] = Vector3(5.0, -20.0, -2.0)
+				p["head"] = Vector3(3.0, -24.0, -2.0)
+				p["clavicle_l"] = Vector3(2.0, 12.0, -5.0)
+				p["shoulder_l"] = Vector3(72.0, 18.0, -50.0)
 				p["elbow_l"] = Vector3(82.0, 0.0, 0.0)
 				p["shoulder_r"] = Vector3(64.0, 9.0, 6.0)
 				p["elbow_r"] = Vector3(120.0, 0.0, 0.0)
@@ -5609,14 +5730,14 @@ func _pose_boxing_attack_key(anim_state: StringName, is_windup: bool) -> Diction
 		&"boxing_hook_r":
 			# CRUZADO DERECHO (4 — REAR HOOK): carga a la derecha y barre en arco horizontal limpio de DERECHA a IZQUIERDA con pivote de talón trasero.
 			if is_windup:
-				p["pelvis_pos"] = Vector3(0.09, 0.825, 0.025)
-				p["pelvis"] = Vector3(0.0, -40.0, -6.0)
-				p["waist"] = Vector3(-12.0, -20.0, -15.0)
-				p["chest"] = Vector3(-11.0, -22.0, -14.0)
-				p["neck"] = Vector3(4.0, 34.0, 6.0)
-				p["head"] = Vector3(2.0, 38.0, 6.0)
-				p["clavicle_r"] = Vector3(2.0, -14.0, 8.0)
-				p["shoulder_r"] = Vector3(82.0, -22.0, 68.0)
+				p["pelvis_pos"] = Vector3(0.06, 0.815, 0.0)
+				p["pelvis"] = Vector3(-3.0, -32.0, -2.0)
+				p["waist"] = Vector3(-13.0, -13.0, -3.0)
+				p["chest"] = Vector3(-11.0, -14.0, -2.0)
+				p["neck"] = Vector3(5.0, 26.0, 2.0)
+				p["head"] = Vector3(3.0, 30.0, 2.0)
+				p["clavicle_r"] = Vector3(2.0, -12.0, 5.0)
+				p["shoulder_r"] = Vector3(72.0, -18.0, 50.0)
 				p["elbow_r"] = Vector3(82.0, 0.0, 0.0)
 				p["shoulder_l"] = Vector3(64.0, -8.0, -6.0)
 				p["elbow_l"] = Vector3(120.0, 0.0, 0.0)
@@ -5980,72 +6101,38 @@ func _pose_structure_broken() -> Dictionary:
 ## 1) Latigazo inmediato de cabeza/cuello según el ángulo del golpe (0..0.14s).
 ## 2) Transferencia pesada al torso, encogimiento abdominal si fue al cuerpo y pasos desesperados de recuperación.
 ## 3) Reflejo de apoyo contra pared cercana (wall-catch) y recuperación vestibular buscando de nuevo al atacante.
+## Aturdimiento sin poses direccionales: esta función solo describe la INTENCIÓN muscular (guardia que se afloja,
+## rodillas que ceden, protegerse el abdomen). Hacia dónde se va el cuerpo lo deciden el impulso real y los pasos.
 func _pose_hit_stun_grounded(move_ratio: float = 0.0) -> Dictionary:
 	var p: Dictionary = _pose_real_boxer_stance(move_ratio)
-	var lat: float = _impact_stun_bias.y
 	var mag: float = clampf(_impact_stun_bias.z, 0.45, 2.2)
 	var unbal: float = clampf(1.0 - _impact_balance_ratio, 0.0, 1.0)
-	var severity: float = clampf(mag * 0.62 + unbal * 0.60, 0.45, 1.55)
-	var knee_buckle: float = clampf(severity * 0.085, 0.04, 0.15)
+	var severity: float = clampf(mag * 0.55 + unbal * 0.55, 0.30, 1.45)
+	var slack: float = clampf(1.0 - _dynamics.tone, 0.0, 1.0)
+	var onset: float = smoothstep(0.0, 0.14, _stun_elapsed)
 
-	# Curvas Euphoria multi-fase: cabeza pega latigazo primero, torso le sigue y músculos recuperan la mirada
-	var head_snap: float = sin(clampf(_stun_elapsed / 0.18, 0.0, 1.0) * PI * 0.65) * (1.0 - smoothstep(0.18, 0.48, _stun_elapsed) * 0.55)
-	var torso_wave: float = smoothstep(0.03, 0.20, _stun_elapsed) * (1.0 - smoothstep(0.30, 0.62, _stun_elapsed) * 0.35)
-	var is_head_shot: bool = (_impact_hit_zone == CombatEnums.HitZone.HEAD)
-	var head_mult: float = 1.28 if is_head_shot else 0.72
-	var step_recovery: float = maxf(move_ratio, clampf(torso_wave * 0.52, 0.0, 0.55))
+	# Rodillas y cadera pierden sostén en proporción al tono perdido
+	var pp: Vector3 = p["pelvis_pos"] as Vector3
+	p["pelvis_pos"] = Vector3(pp.x, pp.y - (0.030 * severity + 0.105 * slack) * onset, pp.z)
+	# La guardia se cae: brazos más bajos y abiertos cuanto menos tono queda
+	var drop: float = clampf(slack * 1.05, 0.0, 0.85) * onset
+	p["shoulder_l"] = (p["shoulder_l"] as Vector3).lerp(Vector3(26.0, -6.0, -15.0), drop)
+	p["elbow_l"] = (p["elbow_l"] as Vector3).lerp(Vector3(58.0, 0.0, 0.0), drop)
+	p["shoulder_r"] = (p["shoulder_r"] as Vector3).lerp(Vector3(24.0, 6.0, 15.0), drop)
+	p["elbow_r"] = (p["elbow_r"] as Vector3).lerp(Vector3(62.0, 0.0, 0.0), drop)
+	p["neck"] = (p["neck"] as Vector3) + Vector3(-7.0 * slack, 0.0, 0.0)
 
-	match _impact_loss_dir:
-		CombatEnums.BalanceLossDirection.LEFT:
-			p["pelvis_pos"] = Vector3(-0.13 * severity * torso_wave, 0.84 - knee_buckle * torso_wave, 0.04 * severity)
-			p["pelvis"] = Vector3(0.0, -18.0, 11.0 * severity * torso_wave)
-			p["waist"] = Vector3(-6.0 * severity * torso_wave, -14.0 * severity * torso_wave, 17.0 * severity * torso_wave)
-			p["chest"] = Vector3(-6.0 * severity * torso_wave, -18.0 * severity * torso_wave, 19.0 * severity * torso_wave)
-			p["neck"] = Vector3(5.0 * head_snap * head_mult, -18.0 * severity * head_snap * head_mult, -12.0 * severity * head_snap)
-			p["head"] = Vector3(8.0 * head_snap * head_mult, -24.0 * severity * head_snap * head_mult, -14.0 * severity * head_snap)
-			p["shoulder_l"] = Vector3(36.0, -10.0, -28.0 * clampf(severity, 0.6, 1.2))
-			p["elbow_l"] = Vector3(52.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(54.0, 22.0, -18.0)
-			p["elbow_r"] = Vector3(104.0, 0.0, 0.0)
-			_apply_true_directional_legs(p, step_recovery, 46.0, -6.0, -64.0, -34.0, 15.0, 18.0, 15.0)
-		CombatEnums.BalanceLossDirection.RIGHT:
-			p["pelvis_pos"] = Vector3(0.13 * severity * torso_wave, 0.84 - knee_buckle * torso_wave, 0.04 * severity)
-			p["pelvis"] = Vector3(0.0, 16.0, -11.0 * severity * torso_wave)
-			p["waist"] = Vector3(-6.0 * severity * torso_wave, 14.0 * severity * torso_wave, -17.0 * severity * torso_wave)
-			p["chest"] = Vector3(-6.0 * severity * torso_wave, 18.0 * severity * torso_wave, -19.0 * severity * torso_wave)
-			p["neck"] = Vector3(5.0 * head_snap * head_mult, 18.0 * severity * head_snap * head_mult, 12.0 * severity * head_snap)
-			p["head"] = Vector3(8.0 * head_snap * head_mult, 24.0 * severity * head_snap * head_mult, 14.0 * severity * head_snap)
-			p["shoulder_r"] = Vector3(36.0, 10.0, 28.0 * clampf(severity, 0.6, 1.2))
-			p["elbow_r"] = Vector3(52.0, 0.0, 0.0)
-			p["shoulder_l"] = Vector3(54.0, -22.0, 18.0)
-			p["elbow_l"] = Vector3(104.0, 0.0, 0.0)
-			_apply_true_directional_legs(p, step_recovery, 14.0, 34.0, -34.0, -64.0, 15.0, 18.0, 15.0)
-		CombatEnums.BalanceLossDirection.FORWARD:
-			# Golpe al hígado/plexo: encogimiento abdominal real con ambos brazos cerrándose hacia ADENTRO protegiendo costillas
-			p["pelvis_pos"] = Vector3(lat * 0.05, 0.77 - knee_buckle * 0.75 * torso_wave, -0.06 * severity * torso_wave)
-			p["waist"] = Vector3(-24.0 * severity * torso_wave, -lat * 8.0, -lat * 8.0)
-			p["chest"] = Vector3(-22.0 * severity * torso_wave, -lat * 10.0, -lat * 8.0)
-			p["neck"] = Vector3(-14.0 * severity * head_snap, 0.0, 0.0)
-			p["head"] = Vector3(-18.0 * severity * head_snap, 0.0, 0.0)
-			p["shoulder_l"] = Vector3(38.0, -32.0, 16.0)
-			p["elbow_l"] = Vector3(106.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(38.0, 32.0, -16.0)
-			p["elbow_r"] = Vector3(106.0, 0.0, 0.0)
-			_apply_true_directional_legs(p, step_recovery, 40.0, 24.0, -62.0, -56.0, 13.0, 16.0, 12.0)
-		_:
-			# Golpe frontal al rostro/mentón: latigazo seco de cabeza atrás y peso hundido, manteniendo el torso dentro de alcance de combo
-			var back_z: float = minf(0.055, 0.045 * severity) * torso_wave
-			var spine_tilt: float = minf(9.0, 7.5 * severity) * torso_wave
-			p["pelvis_pos"] = Vector3(lat * 0.045 * severity, 0.84 - knee_buckle * torso_wave, back_z)
-			p["waist"] = Vector3(spine_tilt * 0.85, -lat * 9.0 * severity, -lat * 5.0 * severity)
-			p["chest"] = Vector3(spine_tilt * 1.10, -lat * 12.0 * severity, -lat * 7.0 * severity)
-			p["neck"] = Vector3(minf(18.0, 14.0 * severity * head_mult) * head_snap, -lat * 13.0 * severity * head_snap, 0.0)
-			p["head"] = Vector3(minf(24.0, 18.0 * severity * head_mult) * head_snap, -lat * 16.0 * severity * head_snap, 0.0)
-			p["shoulder_l"] = Vector3(48.0, -12.0, -12.0)
-			p["elbow_l"] = Vector3(102.0, 0.0, 0.0)
-			p["shoulder_r"] = Vector3(48.0, 12.0, 12.0)
-			p["elbow_r"] = Vector3(102.0, 0.0, 0.0)
-			_apply_true_directional_legs(p, step_recovery, 30.0, -10.0, -48.0, -44.0, 14.0, 18.0, 12.0)
+	if _impact_hit_zone == CombatEnums.HitZone.BODY:
+		# Reflejo tras el golpe al cuerpo: llega tarde (~0.10 s), encoge el abdomen y baja los codos a las costillas
+		var curl: float = smoothstep(0.06, 0.26, _stun_elapsed) * clampf(severity, 0.35, 1.2)
+		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(0.0, -0.045 * curl, 0.035 * curl)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(-15.0 * curl, 0.0, 0.0)
+		p["chest"] = (p["chest"] as Vector3) + Vector3(-12.0 * curl, 0.0, 0.0)
+		var cover: float = clampf(curl * 0.75, 0.0, 0.8)
+		p["shoulder_l"] = (p["shoulder_l"] as Vector3).lerp(Vector3(34.0, 14.0, 2.0), cover)
+		p["elbow_l"] = (p["elbow_l"] as Vector3).lerp(Vector3(104.0, 0.0, 0.0), cover)
+		p["shoulder_r"] = (p["shoulder_r"] as Vector3).lerp(Vector3(34.0, -14.0, -2.0), cover)
+		p["elbow_r"] = (p["elbow_r"] as Vector3).lerp(Vector3(104.0, 0.0, 0.0), cover)
 
 	# REFLEJO EUPHORIA WALL-CATCH: si pierde el equilibrio cerca de un muro, extiende el brazo cercano para apoyarse
 	if _env_wall_l > 0.34:
@@ -6909,6 +6996,11 @@ func _build_stickman_hierarchy() -> void:
 
 
 func _register_joint_springs() -> void:
+	_dynamics.setup(self, {
+		&"pelvis": pelvis, &"waist": waist, &"chest": chest, &"neck": neck, &"head": head,
+		&"clavicle_l": clavicle_l, &"shoulder_l": shoulder_l, &"elbow_l": elbow_l,
+		&"clavicle_r": clavicle_r, &"shoulder_r": shoulder_r, &"elbow_r": elbow_r,
+	})
 	_springs.clear()
 	# Jerarquía orgánica con superposición natural (overlap): caderas precisas, columna y cabeza con seguimiento fluido, brazos ágiles sin rigidez de pistón
 	_add_spring(&"pelvis", pelvis, 168.0, 22.8)

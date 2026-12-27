@@ -47,6 +47,18 @@ var _last_hit_world_dir: Vector3 = Vector3.ZERO
 var _last_hit_impulse_strength: float = 1.0
 var _last_hit_bone_suffix: String = "Spine2"
 ## Sensores ambientales GTA 6 / RAGE 9 (paredes cercanas, pendientes/escaleras, evasión de cuerpos y reflejo ante golpes)
+## Locomoción con inercia: aceleración actual de las piernas y velocidad de giro del cuerpo.
+const DRIVE_MAX_ACCEL: float = 11.5
+const DRIVE_MAX_BRAKE: float = 13.0
+const DRIVE_JERK: float = 170.0
+const TURN_MAX_SPEED: float = 11.0
+const TURN_MAX_ACCEL: float = 120.0
+var _drive_accel: Vector3 = Vector3.ZERO
+var _drive_frame: int = -10
+var _turn_speed: float = 0.0
+var _turn_frame: int = -10
+var _body_bump_cooldown: float = 0.0
+
 var _env_sense_accum: float = 0.0
 var _env_wall_l: float = 0.0
 var _env_wall_r: float = 0.0
@@ -322,6 +334,41 @@ func apply_gravity(delta: float) -> void:
 		stickman_animator.set_airborne_motion(not on_floor_now, velocity.y)
 
 
+## Mueve el cuerpo como una masa empujada por las piernas: la velocidad cambia como vector (no eje por eje),
+## con aceleración limitada por el agarre del suelo y transición suave de esfuerzo (jerk).
+func drive_planar(target_velocity: Vector3, rate: float, delta: float) -> void:
+	var frame: int = Engine.get_physics_frames()
+	if frame - _drive_frame > 1:
+		_drive_accel = Vector3.ZERO
+	_drive_frame = frame
+	var cur: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
+	var want: Vector3 = Vector3(target_velocity.x, 0.0, target_velocity.z)
+	var gap: Vector3 = want - cur
+	var braking: bool = want.length_squared() < cur.length_squared() or want.dot(cur) < 0.0
+	var max_a: float = minf(rate, DRIVE_MAX_BRAKE if braking else DRIVE_MAX_ACCEL)
+	_drive_accel = _drive_accel.move_toward((gap / maxf(0.001, delta)).limit_length(max_a), DRIVE_JERK * delta)
+	var next: Vector3 = cur + _drive_accel * delta
+	if gap.length_squared() < 0.000001 or (want - next).dot(gap) <= 0.0:
+		next = want
+		_drive_accel = Vector3.ZERO
+	velocity.x = next.x
+	velocity.z = next.z
+
+
+## Giro con inercia angular: acelera, gira y frena al llegar, sin saltos de velocidad.
+func turn_visual_to_yaw(target_yaw: float, response: float, delta: float) -> void:
+	var frame: int = Engine.get_physics_frames()
+	if frame - _turn_frame > 1:
+		_turn_speed = 0.0
+	_turn_frame = frame
+	var dt: float = maxf(0.001, delta)
+	var diff: float = angle_difference(visual_root.rotation.y, target_yaw)
+	var top: float = minf(TURN_MAX_SPEED, sqrt(1.4 * TURN_MAX_ACCEL * absf(diff)))
+	var wanted: float = clampf(diff * minf(response, 0.8 / dt), -top, top)
+	_turn_speed = move_toward(_turn_speed, wanted, TURN_MAX_ACCEL * dt)
+	visual_root.rotation.y = wrapf(visual_root.rotation.y + _turn_speed * dt, -PI, PI)
+
+
 func rotate_visual_toward(direction: Vector3, delta: float) -> void:
 	if visual_root == null:
 		return
@@ -330,7 +377,8 @@ func rotate_visual_toward(direction: Vector3, delta: float) -> void:
 		return
 	var target_yaw: float = atan2(-flat.x, -flat.z)
 	var rot_speed: float = stats.rotation_speed if stats != null else 14.0
-	visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, clampf(rot_speed * delta, 0.0, 1.0))
+	var tick: float = maxf(0.001, get_physics_process_delta_time())
+	turn_visual_to_yaw(target_yaw, rot_speed * delta / tick, tick)
 
 
 func update_locomotion_animation(world_velocity: Vector3) -> void:
@@ -349,6 +397,9 @@ func update_locomotion_animation(world_velocity: Vector3) -> void:
 			var kd_rem: float = combat_component.get_knockdown_remaining()
 			var kd_tot: float = combat_component.get_knockdown_total()
 			stickman_animator.set_knockdown_timing(kd_rem, kd_tot)
+			if humanoid_driver != null and humanoid_driver.is_living_fall() and stickman_animator.get_knockdown_rise_progress() > 0.0:
+				# Terminó la caída física: levantarse desde la postura exacta en la que quedó tendido
+				stickman_animator.begin_getup_from_floor(humanoid_driver.end_living_fall())
 			# Audios físicos sutiles al apoyar manos/rodillas para incorporarse y al plantar el pie para ponerse de pie
 			if kd_rem <= 1.28 and _knockdown_cue_stage < 1:
 				_knockdown_cue_stage = 1
@@ -923,6 +974,7 @@ func enforce_fighter_body_separation(delta: float, min_spacing: float = 0.86) ->
 	if tree == null:
 		return
 
+	_body_bump_cooldown = maxf(0.0, _body_bump_cooldown - delta)
 	var push_total: Vector3 = Vector3.ZERO
 	for grp: StringName in [&"enemies", &"player"]:
 		for node: Node in tree.get_nodes_in_group(grp):
@@ -954,6 +1006,8 @@ func enforce_fighter_body_separation(delta: float, min_spacing: float = 0.86) ->
 					push_dir = -(-visual_root.global_transform.basis.z if visual_root != null else Vector3.FORWARD)
 					push_dir.y = 0.0
 					push_dir = push_dir.normalized() if push_dir.length_squared() > 0.001 else Vector3.BACK
+				if not other_kd:
+					_exchange_body_momentum(other, push_dir)
 				var penetration: float = req_space - dist
 				push_total += push_dir * minf(penetration, 0.30 if is_same_team else 0.24)
 
@@ -961,6 +1015,30 @@ func enforce_fighter_body_separation(delta: float, min_spacing: float = 0.86) ->
 		var motion: Vector3 = push_total * clampf(delta * 16.0, 0.18, 0.65)
 		motion.y = 0.0
 		move_and_collide(motion)
+
+
+## Choque inelástico entre dos cuerpos: quien llega con más masa y velocidad desplaza al otro y pierde esa velocidad.
+func _exchange_body_momentum(other: FighterBase, away_dir: Vector3) -> void:
+	if _body_bump_cooldown > 0.0 or other._body_bump_cooldown > 0.0:
+		return
+	if combat_component.has_active_lunge() or other.combat_component.has_active_lunge():
+		return
+	var closing: float = (other.velocity - velocity).dot(away_dir)
+	if closing < 1.2:
+		return
+	var m_self: float = maxf(30.0, combat_component.weight)
+	var m_other: float = maxf(30.0, other.combat_component.weight)
+	var impulse: float = 1.15 * closing * m_self * m_other / (m_self + m_other)
+	velocity += away_dir * (impulse / m_self)
+	other.velocity -= away_dir * (impulse / m_other)
+	_body_bump_cooldown = 0.35
+	other._body_bump_cooldown = 0.35
+	# Solo una parte del choque hace girar el tronco: el resto la absorben las piernas
+	var torso_kick: Vector3 = away_dir * minf(impulse * 0.14, 16.0)
+	if stickman_animator != null:
+		stickman_animator.apply_body_bump(torso_kick)
+	if other.stickman_animator != null:
+		other.stickman_animator.apply_body_bump(-torso_kick)
 
 
 ## Hook preparado para Godot 4.3+ PhysicalBoneSimulator3D (reacciones físicas parciales o ragdoll al morir).
@@ -1243,6 +1321,8 @@ func _on_physical_impact_applied(
 	loss_dir: CombatEnums.BalanceLossDirection
 ) -> void:
 	if stickman_animator != null:
+		if combat_component != null and combat_component.last_contact_impulse != Vector3.ZERO:
+			stickman_animator.apply_contact_impulse(combat_component.last_contact_part, combat_component.last_contact_point, combat_component.last_contact_impulse, was_blocked)
 		stickman_animator.apply_physical_impact(hit_zone, local_hit_dir, connection_magnitude, was_blocked, balance_ratio, loss_dir)
 
 
@@ -1315,6 +1395,13 @@ func _on_damage_status_changed(new_status: CombatEnums.DamageStatus) -> void:
 
 
 func _on_combat_state_changed(old_state: CombatEnums.CombatState, new_state: CombatEnums.CombatState) -> void:
+	if humanoid_driver != null:
+		if new_state not in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.ACTIVE]:
+			humanoid_driver.end_strike_reach(0.18)
+		if new_state == CombatEnums.CombatState.KNOCKED_DOWN and old_state != new_state and combat_component != null:
+			humanoid_driver.begin_living_fall(combat_component.take_knockback_velocity(), _last_hit_world_dir, _last_hit_impulse_strength, _last_hit_bone_suffix)
+		elif old_state == CombatEnums.CombatState.KNOCKED_DOWN and new_state != CombatEnums.CombatState.DEAD and humanoid_driver.is_living_fall():
+			humanoid_driver.end_living_fall(0.25)
 	if stickman_animator != null:
 		if new_state == CombatEnums.CombatState.KNOCKED_DOWN and combat_component != null:
 			_knockdown_cue_stage = 0

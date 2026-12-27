@@ -123,6 +123,17 @@ var _hit_victims_this_attack: Array[Node3D] = []
 var _prev_strike_socket_pos: Vector3 = Vector3.ZERO
 var _strike_query_sphere: SphereShape3D = null
 var _knockback_velocity: Vector3 = Vector3.ZERO
+## Relación entre la potencia nominal del golpe y la velocidad física aplicada (los choques con el entorno se calibran con la nominal).
+var _knockback_env_scale: float = 1.0
+var _lunge_total: float = 0.0
+## Dirección de viaje y velocidad real del puño/pie durante el golpe activo.
+var _strike_travel_dir: Vector3 = Vector3.ZERO
+var _strike_peak_speed: float = 0.0
+var _strike_reach_active: bool = false
+## Último contacto recibido: lo consume FighterBase para mover el cuerpo desde el punto golpeado.
+var last_contact_point: Vector3 = Vector3.ZERO
+var last_contact_impulse: Vector3 = Vector3.ZERO
+var last_contact_part: CombatEnums.BodyPart = CombatEnums.BodyPart.TORSO
 var _wall_rebound_velocity: Vector3 = Vector3.ZERO
 var _lunge_velocity: Vector3 = Vector3.ZERO
 var _lunge_timer: float = 0.0
@@ -407,8 +418,11 @@ func _physics_process(delta: float) -> void:
 			_lunge_velocity = Vector3.ZERO
 			_lunge_target = null
 		else:
-			owner_body.velocity.x = _lunge_velocity.x
-			owner_body.velocity.z = _lunge_velocity.z
+			# Paso con impulso y frenada (misma distancia total): nunca arranca ni se detiene en un solo frame
+			var lunge_u: float = 1.0 - _lunge_timer / maxf(0.01, _lunge_total)
+			var lunge_k: float = clampf(minf((lunge_u + 0.06) / 0.25, (1.06 - lunge_u) / 0.30), 0.0, 1.0) / 0.78
+			owner_body.velocity.x = _lunge_velocity.x * lunge_k
+			owner_body.velocity.z = _lunge_velocity.z * lunge_k
 	elif _lunge_velocity.length_squared() > 0.01:
 		_lunge_velocity = Vector3.ZERO
 		_lunge_target = null
@@ -417,16 +431,20 @@ func _physics_process(delta: float) -> void:
 	if _wall_rebound_velocity.length_squared() > 0.04 and owner_body != null:
 		owner_body.velocity.x = _wall_rebound_velocity.x
 		owner_body.velocity.z = _wall_rebound_velocity.z
-		owner_body.move_and_slide()
-		_wall_rebound_velocity = _wall_rebound_velocity.move_toward(Vector3.ZERO, 13.5 * delta)
+		_wall_rebound_velocity = _wall_rebound_velocity.move_toward(Vector3.ZERO, 6.75 * delta)
+
+	# Derribado en caída física: la cápsula sigue a la cadera del ragdoll (y choca con paredes por el camino)
+	var fall_driver: HumanoidSkeletonDriver = _get_own_driver()
+	if current_state == CombatEnums.CombatState.KNOCKED_DOWN and fall_driver != null and fall_driver.is_living_fall():
+		_knockback_velocity = fall_driver.get_fall_follow_velocity(delta)
 
 	# Gestión de knockback físico y detección de impacto contra puertas (`env_door`), paredes (`env_wall` / muros Capa 1), props y otros cuerpos
 	if _knockback_velocity.length_squared() > 0.04 and owner_body != null:
 		var kb_dir_cur: Vector3 = _knockback_velocity.normalized()
-		var kb_spd_cur: float = _knockback_velocity.length()
+		var kb_spd_cur: float = _knockback_velocity.length() * _knockback_env_scale
 		owner_body.velocity.x = _knockback_velocity.x
 		owner_body.velocity.z = _knockback_velocity.z
-		owner_body.move_and_slide()
+		# El desplazamiento lo hace el único move_and_slide() del controlador (antes se movía dos veces por tick)
 		if not _wall_slam_checked and env_component != null:
 			var slam_info: Dictionary = env_component.check_knockback_environment_collision(kb_spd_cur, kb_dir_cur)
 			if bool(slam_info.get("hit", false)):
@@ -440,7 +458,8 @@ func _physics_process(delta: float) -> void:
 					float(slam_info.get("impact_speed", kb_spd_cur)),
 					kb_dir_cur
 				)
-		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 16.5 * delta)
+		# Frenada por fricción de las suelas mientras los pies dan pasos de recuperación
+		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 7.5 * delta)
 	elif owner_body != null and env_component != null and not _wall_slam_checked and current_state in [CombatEnums.CombatState.STUNNED, CombatEnums.CombatState.STRUCTURE_BROKEN]:
 		# Incluso al tambalearse desbalanceado tras un golpe, si choca contra pared/puerta/mueble cercano sufre rebote + micro-stun
 		var drift_spd: float = Vector2(owner_body.velocity.x, owner_body.velocity.z).length()
@@ -461,6 +480,7 @@ func _physics_process(delta: float) -> void:
 
 	# Máquina de estados de fases de ataque y recuperación
 	if current_state == CombatEnums.CombatState.ACTIVE:
+		_track_strike_reach()
 		_poll_physical_strike_contact()
 	if _state_timer > 0.0:
 		_state_timer -= delta
@@ -3582,7 +3602,16 @@ func receive_hit(
 	var loss_dir: CombatEnums.BalanceLossDirection = _determine_balance_loss_direction(local_hit_dir, hit_zone, attack_data)
 	if not was_blocked:
 		last_balance_loss_dir = loss_dir
+	# Impulso del contacto (N·s) en el punto golpeado: un jab ronda 15, un golpe cargado supera 50
+	var speed_factor: float = float(attack_data.get_meta(&"contact_speed_factor", 1.0))
+	var travel_dir: Vector3 = attack_data.get_meta(&"contact_travel_dir", raw_impact_vec) as Vector3
+	if travel_dir.length_squared() < 0.01:
+		travel_dir = kb_dir
+	last_contact_point = impact_world_pos if impact_world_pos != Vector3.ZERO else body_hit_anchor
+	last_contact_part = struck_part
+	last_contact_impulse = travel_dir.normalized() * connection_magnitude * 34.0 * speed_factor * (1.8 if was_blocked else 1.0)
 	physical_impact_applied.emit(hit_zone, local_hit_dir, connection_magnitude, was_blocked, balance_ratio, loss_dir)
+	last_contact_impulse = Vector3.ZERO
 
 	# Retroceso físico proporcional a la potencia real del golpe (simétrico para jugador y NPCs):
 	# - Jabs suaves: retroceso corto que mantiene el combo fluido.
@@ -3636,7 +3665,16 @@ func receive_hit(
 	if not was_blocked and struck_part in [CombatEnums.BodyPart.TORSO, CombatEnums.BodyPart.BACK] and chest_pain_kb > 0.22:
 		kb_force *= (1.0 + chest_pain_kb * 0.32)
 
-	_knockback_velocity = world_stumble_dir * kb_force
+	# Los golpes que llegan de lado también empujan de lado
+	if not is_shove_or_push and attack_data.has_meta(&"contact_travel_dir"):
+		var travel_flat: Vector3 = Vector3(travel_dir.x, 0.0, travel_dir.z)
+		if travel_flat.length_squared() > 0.04:
+			world_stumble_dir = (world_stumble_dir + travel_flat.normalized()).normalized()
+	# De potencia nominal a velocidad de un cuerpo de ~75 kg que se frena con los pies: se suma al movimiento que ya traía
+	var push_speed: float = kb_force * (0.80 if is_shove_or_push else 0.62) * speed_factor
+	push_speed = maxf(push_speed, (0.40 + connection_magnitude * 1.1) if was_blocked else (0.50 + connection_magnitude * 0.85))
+	_knockback_env_scale = clampf(kb_force / maxf(0.1, push_speed), 1.0, 1.7)
+	_knockback_velocity = (_knockback_velocity * 0.35 + world_stumble_dir * push_speed).limit_length(6.0)
 	_wall_rebound_velocity = Vector3.ZERO
 	_wall_slam_checked = false
 	cancel_slip_approach()
@@ -3889,10 +3927,10 @@ func _begin_attack(attack_data: AttackData, input_dir_world: Vector3, forced_tar
 			CombatEnums.CombatState.STRUCTURE_BROKEN,
 			CombatEnums.CombatState.WALL_SLAMMED,
 		]
-		var desired_dist: float = (1.12 if target_stunned else 1.22) if is_wep else (0.84 if target_stunned else 0.96)
+		var desired_dist: float = (1.12 if target_stunned else 1.22) if is_wep else (0.84 if target_stunned else 0.90)
 		if prepared_attack.has_meta(&"ground_strike_lunge_dist"):
 			desired_dist = float(prepared_attack.get_meta(&"ground_strike_lunge_dist", desired_dist))
-		var eff_reach_mult: float = 0.68 if is_stationary_ko else strike_reach_mult
+		var eff_reach_mult: float = 0.95 if is_stationary_ko else strike_reach_mult
 		_perform_magnetic_lunge(soft_lock_target, desired_dist, lunge_dur, eff_reach_mult)
 	else:
 		var free_dir: Vector3 = Vector3.ZERO
@@ -3985,6 +4023,7 @@ func _process_timed_state() -> void:
 				_hit_victims_this_attack.clear()
 				_prev_strike_socket_pos = _get_hitbox_origin(active_attack.hitbox_socket if active_attack != null else &"hand_r")
 				attack_phase_changed.emit(active_attack, CombatEnums.CombatState.ACTIVE, active_dur)
+				_begin_strike_reach(active_dur)
 				_poll_physical_strike_contact()
 		CombatEnums.CombatState.ACTIVE:
 			if _state_timer <= 0.0:
@@ -4043,6 +4082,100 @@ func _send_attack_telegraph() -> void:
 			attack_telegraphed.emit(owner_body, notified_target, active_attack)
 
 
+func _get_own_driver() -> HumanoidSkeletonDriver:
+	return (owner_body as FighterBase).humanoid_driver if owner_body is FighterBase else null
+
+
+func take_knockback_velocity() -> Vector3:
+	var v: Vector3 = _knockback_velocity
+	_knockback_velocity = Vector3.ZERO
+	return v
+
+
+## Lanza la mano/pie hacia el cuerpo real del rival. Armas, rodillas y golpes al suelo conservan su trayectoria propia.
+func _begin_strike_reach(active_dur: float) -> void:
+	_strike_reach_active = false
+	_strike_peak_speed = 0.0
+	_strike_travel_dir = _get_forward_dir()
+	if active_attack == null:
+		return
+	var sock: StringName = active_attack.hitbox_socket
+	if sock not in [&"hand_l", &"hand_r", &"foot_l", &"foot_r"]:
+		return
+	if (current_moveset != null and current_moveset.is_weapon_moveset) or bool(active_attack.get_meta(&"is_low_ground_strike", false)):
+		return
+	var driver: HumanoidSkeletonDriver = _get_own_driver()
+	var goal: Vector3 = _compute_strike_reach_goal()
+	if driver == null or goal == Vector3.ZERO:
+		return
+	_strike_reach_active = true
+	var anim: String = String(active_attack.animation_state).to_lower()
+	var side: float = 1.0 if sock in [&"hand_r", &"foot_r"] else -1.0
+	var fwd: Vector3 = _get_forward_dir()
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var curve: Vector3 = Vector3.ZERO
+	if anim.contains("uppercut") or anim.contains("gazelle"):
+		curve = Vector3(0.0, -0.16, 0.0)
+	elif anim.contains("overhand") or anim.contains("haymaker"):
+		curve = right * side * 0.10 + Vector3(0.0, 0.14, 0.0)
+	elif anim.contains("hook") or anim.contains("backfist"):
+		curve = right * side * 0.17
+	driver.begin_strike_reach(sock, goal, curve, active_dur * 0.62)
+
+
+## Punto donde debe quedar la muñeca/tobillo para que los nudillos toquen la superficie del rival.
+func _compute_strike_reach_goal() -> Vector3:
+	if soft_lock_target == null or not is_instance_valid(soft_lock_target) or not (soft_lock_target is FighterBase) or owner_body == null:
+		return Vector3.ZERO
+	var victim: FighterBase = soft_lock_target as FighterBase
+	if victim.humanoid_driver == null:
+		return Vector3.ZERO
+	var fwd: Vector3 = _get_forward_dir()
+	var to_v: Vector3 = victim.global_position - owner_body.global_position
+	to_v.y = 0.0
+	if to_v.length() > 2.1 or fwd.dot(to_v.normalized()) < 0.25:
+		return Vector3.ZERO
+	var bone: String = "Spine2"
+	if active_attack.attack_height == CombatEnums.AttackHeight.HIGH:
+		bone = "Head"
+	elif active_attack.attack_height == CombatEnums.AttackHeight.LOW:
+		var dl: float = victim.humanoid_driver.get_bone_world_position("LeftLeg").distance_squared_to(owner_body.global_position)
+		var dr: float = victim.humanoid_driver.get_bone_world_position("RightLeg").distance_squared_to(owner_body.global_position)
+		bone = "LeftUpLeg" if dl < dr else "RightUpLeg"
+	var hb: Dictionary = victim.humanoid_driver.get_hurtbox_sphere(bone)
+	if hb.is_empty():
+		return Vector3.ZERO
+	var center: Vector3 = hb["center"] as Vector3
+	var from: Vector3 = owner_body.global_position + Vector3(0.0, 1.38, 0.0)
+	if active_attack.hitbox_socket in [&"foot_l", &"foot_r"]:
+		from.y = owner_body.global_position.y + 0.92
+	var line: Vector3 = (center - from).normalized()
+	var side: float = 1.0 if active_attack.hitbox_socket in [&"hand_r", &"foot_r"] else -1.0
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var anim: String = String(active_attack.animation_state).to_lower()
+	if anim.contains("uppercut") or anim.contains("gazelle"):
+		_strike_travel_dir = (line * 0.55 + Vector3.UP * 0.80).normalized()
+	elif anim.contains("hook") or anim.contains("backfist"):
+		_strike_travel_dir = (line * 0.62 - right * side * 0.78).normalized()
+	elif anim.contains("overhand") or anim.contains("haymaker"):
+		_strike_travel_dir = (line * 0.85 - Vector3.UP * 0.35 - right * side * 0.35).normalized()
+	else:
+		_strike_travel_dir = line
+	return center - _strike_travel_dir * (float(hb["radius"]) * 0.80 + 0.075)
+
+
+## Corrige la trayectoria solo en la primera mitad: después el golpe va lanzado y una esquiva tardía lo hace fallar.
+func _track_strike_reach() -> void:
+	if not _strike_reach_active or active_attack == null:
+		return
+	var driver: HumanoidSkeletonDriver = _get_own_driver()
+	if driver == null or driver.get_strike_reach_progress() > 0.55 or not _hit_victims_this_attack.is_empty():
+		return
+	var goal: Vector3 = _compute_strike_reach_goal()
+	if goal != Vector3.ZERO:
+		driver.update_strike_reach(goal)
+
+
 ## Detección física 3D continua frame-a-frame durante ACTIVE:
 ## Barre la trayectoria real del puño/pie/arma del modelo 3D contra los Hurtboxes 3D montados en los huesos del rival (Capa 64).
 ## Si el puño pasa por el aire o el rival agachó/movió su cabeza/cuerpo fuera de la trayectoria -> NO conecta.
@@ -4093,12 +4226,20 @@ func _poll_physical_strike_contact() -> void:
 		var p_rad: float = deg_to_rad(_active_strike_aim_pitch_deg)
 		strike_dir_3d = (fwd * cos(p_rad) + Vector3(0.0, sin(p_rad), 0.0)).normalized()
 
-	if target_is_stunned and not is_wep and not is_low_ground:
-		tip_len = maxf(tip_len, 0.36)
+	# Puños y pies: solo cuenta el volumen real de nudillos/empeine, sin alargar el brazo de forma invisible
+	var is_bare_limb: bool = not is_wep and not is_low_ground and sock_name in [&"hand_l", &"hand_r", &"foot_l", &"foot_r"]
+	var is_foot: bool = sock_name in [&"foot_l", &"foot_r"]
+	if is_bare_limb:
+		tip_len = 0.11 if is_foot else 0.09
+		y_bias = 0.0
+		if _strike_reach_active:
+			strike_dir_3d = _strike_travel_dir
 
 	var tip_offset: Vector3 = strike_dir_3d * tip_len + Vector3(0.0, y_bias, 0.0)
 	var cur_pos: Vector3 = raw_socket_pos + tip_offset
 	var prev_pos: Vector3 = _prev_strike_socket_pos + tip_offset
+	var tick: float = maxf(0.004, get_physics_process_delta_time())
+	_strike_peak_speed = maxf(_strike_peak_speed, raw_socket_pos.distance_to(_prev_strike_socket_pos) / tick)
 	_prev_strike_socket_pos = raw_socket_pos
 
 	# Física de impacto: empujar props RigidBody3D (`env_throwable`) solo si el puño/arma pasa cerca
@@ -4112,6 +4253,9 @@ func _poll_physical_strike_contact() -> void:
 		_strike_query_sphere = SphereShape3D.new()
 	_strike_query_sphere.radius = 0.30 if is_wep else (0.27 if (is_low_ground or is_low_kick) else (0.26 if (on_elevation_diff or target_is_stunned or is_hook_reach) else 0.24))
 
+	if is_bare_limb:
+		_strike_query_sphere.radius = 0.13 if is_foot else 0.085
+
 	var space: PhysicsDirectSpaceState3D = owner_body.get_world_3d().direct_space_state
 	var q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
 	q.shape = _strike_query_sphere
@@ -4121,7 +4265,7 @@ func _poll_physical_strike_contact() -> void:
 
 	# Barrer puntos a lo largo del recorrido real del puño/pie/rodilla/arma entre el frame anterior y el actual
 	var best_per_victim: Dictionary = {}
-	var sweep_steps: int = 4 if is_low_ground else 3
+	var sweep_steps: int = 5 if is_bare_limb else (4 if is_low_ground else 3)
 	for step_i: int in range(sweep_steps):
 		var t: float = float(step_i) / float(sweep_steps - 1)
 		var sample_p: Vector3 = prev_pos.lerp(cur_pos, t)
@@ -4181,10 +4325,22 @@ func _poll_physical_strike_contact() -> void:
 			strike_atk.knockback_force = active_attack.knockback_force * kb_stam_mult
 			strike_atk.hitstop_duration = active_attack.hitstop_duration * lerpf(0.55, 1.0, clampf((pwr_mult - 0.30) / 0.70, 0.0, 1.0))
 
+		# Datos físicos del contacto: hacia dónde viajaba el puño y a qué velocidad real llegó
+		if is_bare_limb:
+			strike_atk.set_meta(&"contact_travel_dir", _strike_travel_dir)
+			strike_atk.set_meta(&"contact_speed_factor", clampf(_strike_peak_speed / 7.5, 0.75, 1.30))
 		var landed: bool = bool(victim.call(&"receive_hit", owner_body, strike_atk, hit_dir, contact_pos, int(struck_part)))
+		if is_bare_limb:
+			strike_atk.remove_meta(&"contact_travel_dir")
+			strike_atk.remove_meta(&"contact_speed_factor")
 		_hit_victims_this_attack.append(victim)
 		if landed:
 			hit_connected = true
+			# El rival frena al atacante: parte del impulso del paso se queda en el impacto
+			_lunge_velocity *= 0.35
+			var own_driver: HumanoidSkeletonDriver = _get_own_driver()
+			if own_driver != null:
+				own_driver.notify_strike_contact(_strike_travel_dir)
 			var v_combat: CombatComponent = _get_combat_component(victim)
 			var was_blocked: bool = v_combat != null and v_combat.is_guarding()
 			var is_heavy_hit: bool = active_attack.attack_type in [CombatEnums.AttackType.HEAVY, CombatEnums.AttackType.COUNTER] or active_attack.is_ko_finisher
@@ -4786,13 +4942,12 @@ func _perform_magnetic_lunge(target: Node3D, desired_distance: float, duration: 
 	var step_dist_real: float = Vector2(dest.x - owner_body.global_position.x, dest.z - owner_body.global_position.z).length()
 	if step_dist_real < 0.03:
 		return
-	var lunge_time: float = maxf(0.11, duration)
+	var lunge_time: float = maxf(0.15, duration * 1.2)
 	_lunge_velocity = step_dir * clampf(step_dist_real / lunge_time, 1.0, 5.6)
 	_lunge_timer = lunge_time
+	_lunge_total = lunge_time
 	_lunge_target = target
 	_lunge_stop_dist = safe_dist
-	owner_body.velocity.x = _lunge_velocity.x
-	owner_body.velocity.z = _lunge_velocity.z
 
 
 ## Paso atlético físico frontal al lanzar golpes sin objetivo fijado (100% pegado al suelo/escaleras vía move_and_slide).
@@ -4822,13 +4977,12 @@ func _perform_free_strike_step(step_dir_world: Vector3, step_dist: float, durati
 		return
 	if _magnet_tween != null and _magnet_tween.is_valid():
 		_magnet_tween.kill()
-	var lunge_time: float = maxf(0.11, duration)
+	var lunge_time: float = maxf(0.15, duration * 1.2)
 	_lunge_velocity = dir * clampf(real_dist / lunge_time, 0.8, 4.2)
 	_lunge_timer = lunge_time
+	_lunge_total = lunge_time
 	_lunge_target = null
 	_lunge_stop_dist = 0.0
-	owner_body.velocity.x = _lunge_velocity.x
-	owner_body.velocity.z = _lunge_velocity.z
 
 
 func is_slip_approaching() -> bool:
@@ -5176,6 +5330,7 @@ func _face_direction_smoothly(world_flat_dir: Vector3, duration: float = 0.075) 
 		return
 	if _face_tween != null and _face_tween.is_valid():
 		_face_tween.kill()
+	duration = maxf(duration, minf(absf(diff) / 14.0, 0.14)) # Un giro amplio necesita más tiempo que un ajuste
 	_face_tween = create_tween()
 	var end_yaw: float = start_yaw + diff
 	_face_tween.tween_property(visual_root, "rotation:y", end_yaw, clampf(duration, 0.04, 0.14)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)

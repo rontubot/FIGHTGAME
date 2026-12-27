@@ -321,8 +321,7 @@ func _physics_process(delta: float) -> void:
 	if input_blocked_by_ui:
 		_force_release_sprint_state(true)
 		combat_component.set_guarding(false, false)
-		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+		drive_planar(Vector3.ZERO, 14.0, delta)
 		apply_gravity(delta)
 		move_and_slide()
 		update_locomotion_animation(velocity)
@@ -417,8 +416,7 @@ func _physics_process(delta: float) -> void:
 		if active_lean:
 			combat_component.drain_stamina(4.0 * delta)
 		# Frenar pies en seco para mantener base firme estática
-		velocity.x = move_toward(velocity.x, 0.0, friction * 1.8 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, friction * 1.8 * delta)
+		drive_planar(Vector3.ZERO, friction * 1.8, delta)
 		move_and_slide()
 		update_locomotion_animation(Vector3.ZERO)
 		_update_player_status_card_tag(true, dodge_component.planted_lean)
@@ -556,8 +554,7 @@ func _physics_process(delta: float) -> void:
 					var base_fric: float = 23.0 if is_stealthing else friction
 					var sprint_inertia: float = 0.90 if is_sprinting else 1.0
 					var blend: float = (base_acc * heaviness_accel * sprint_inertia) if move_dir.length_squared() > 0.01 else (base_fric * lerpf(1.0, 0.70, stam_fat))
-					velocity.x = move_toward(velocity.x, desired_vel.x, blend * delta)
-					velocity.z = move_toward(velocity.z, desired_vel.z, blend * delta)
+					drive_planar(desired_vel, blend, delta)
 
 					var pre_slide_pos: Vector3 = global_position
 					move_and_slide()
@@ -598,8 +595,7 @@ func _physics_process(delta: float) -> void:
 				var move_dir: Vector3 = _get_camera_relative_input()
 				var spd_mult: float = 0.68 if combat_component.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN else 1.0
 				var desired_vel: Vector3 = move_dir * (stagger_retreat_speed * spd_mult)
-				velocity.x = move_toward(velocity.x, desired_vel.x, 14.0 * delta)
-				velocity.z = move_toward(velocity.z, desired_vel.z, 14.0 * delta)
+				drive_planar(desired_vel, 14.0, delta)
 				move_and_slide()
 				_handle_dynamic_object_collisions(desired_vel, false)
 				update_locomotion_animation(velocity)
@@ -608,8 +604,7 @@ func _physics_process(delta: float) -> void:
 				if stickman_animator != null:
 					stickman_animator.set_sprinting(false)
 				if not combat_component.has_active_lunge() and not combat_component.has_active_knockback_or_rebound():
-					velocity.x = move_toward(velocity.x, 0.0, friction * 1.25 * delta)
-					velocity.z = move_toward(velocity.z, 0.0, friction * 1.25 * delta)
+					drive_planar(Vector3.ZERO, friction * 1.25, delta)
 				# Ejecutar siempre física real (gravedad + floor_snap + move_and_slide) salvo en saltos de parkour/remates:
 				# evita por completo flotar en el aire al golpear avanzando por escaleras.
 				var locked_cinematic: bool = env_component.is_vaulting or combat_component.current_state in [
@@ -1380,7 +1375,7 @@ func _align_body_to_mouse(delta: float) -> void:
 		return
 	var target_yaw: float = atan2(-target_dir.x, -target_dir.z)
 	var turn_heavy: float = lerpf(1.0, 0.58, combat_component.get_stamina_fatigue_factor()) if combat_component != null else 1.0
-	visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, clampf(body_follow_mouse_speed * turn_heavy * delta, 0.0, 1.0))
+	turn_visual_to_yaw(target_yaw, body_follow_mouse_speed * turn_heavy, delta)
 
 
 func _apply_proximity_threat_focus_assist(delta: float) -> void:
