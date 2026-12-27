@@ -8,6 +8,9 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // - Ondas concéntricas de lluvia puramente por normales + 8 ondas interactivas en tiempo real al pisar o caer en charcos.
 // - Compatible 100% con Forward+ (Desktop) y gl_compatibility (WebGL2).
 
+#include "res://shaders/lib/surface_common.gdshaderinc"
+#include "res://shaders/lib/planar_reflection.gdshaderinc"
+
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D orm_tex : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -36,23 +39,6 @@ uniform vec4 foot_ripple_7 = vec4(0.0);
 
 varying vec3 world_pos;
 varying vec3 world_normal;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float noise2d(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-		f.y
-	);
-}
 
 float fbm2(vec2 p) {
 	return 0.64 * noise2d(p) + 0.36 * noise2d(p * 2.13 + vec2(13.7, 7.3));
@@ -108,7 +94,7 @@ void fragment() {
 
 	// Parallax Occlusion Mapping de 3 pasos sobre el mapa de altura real (orm.b)
 	vec3 view_world = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
-	vec2 p_dir = (view_world.xz / max(0.32, abs(view_world.y))) * parallax_depth * texture_scale;
+	vec2 p_dir = (view_world.xz / max(0.32, abs(view_world.y))) * parallax_depth * texture_scale * sf_parallax_fade(orm_tex, uv_base);
 
 	vec2 uv = uv_base;
 	if (use_textures && parallax_depth > 0.001) {
@@ -125,19 +111,19 @@ void fragment() {
 	vec3 tex_col = vec3(0.20, 0.21, 0.22);
 	vec3 orm = vec3(0.85, 0.74, 0.5);
 	vec3 tn = vec3(0.0, 0.0, 1.0);
+	float n_var = 0.0;
 
 	if (use_textures) {
 		tex_col = texture(albedo_tex, uv).rgb;
 		orm = texture(orm_tex, uv).rgb;
-		vec2 n_xy = texture(normal_tex, uv).xy * 2.0 - 1.0;
-		n_xy *= normal_strength;
-		tn = normalize(vec3(n_xy, sqrt(max(0.05, 1.0 - clamp(dot(n_xy, n_xy), 0.0, 0.95)))));
+		tn = sf_sample_normal(normal_tex, uv, normal_strength, n_var);
 	}
 
 	// Charcos orgánicos localizados en depresiones reales del pavimento (sin cubrir ni inundar toda la calle)
 	float macro_var = fbm2(wp * 0.22 + vec2(3.1, 8.7));
 	float oil_stain = smoothstep(0.68, 0.90, noise2d(wp * 0.46 + vec2(17.2, 4.5)));
 	float puddle_noise = fbm2(wp * 0.28 + vec2(1.4, -2.6));
+	float grime = sf_fbm(wp * 0.85 + vec2(6.3, 11.9));
 
 	float puddle_raw = puddle_noise + (0.5 - orm.b) * 0.36;
 	float puddle_mask = clamp((puddle_raw - (1.0 - puddle_coverage)) * puddle_sharpness, 0.0, 1.0);
@@ -146,6 +132,7 @@ void fragment() {
 	// Agua cristalina transparente: NO añade color azul ni opacidad lechosa; solo oscurece físicamente el asfalto mojado visible debajo
 	vec3 dry_albedo = tex_col * asphalt_dry_color * mix(0.84, 1.14, macro_var);
 	dry_albedo *= mix(1.0, 0.78, oil_stain * 0.55);
+	dry_albedo *= mix(0.86, 1.12, grime);
 	vec3 wet_albedo = tex_col * asphalt_wet_color * mix(0.88, 1.12, macro_var);
 	vec3 final_albedo = mix(dry_albedo, mix(dry_albedo * 0.68, wet_albedo, 0.60), damp_rim);
 	final_albedo = mix(final_albedo, wet_albedo * 0.76, puddle_mask);
@@ -175,6 +162,7 @@ void fragment() {
 	vec2 total_water_n = rain_n + foot_n;
 
 	// Superficie plana de agua cristalina en los charcos con perturbación óptica exacta de las ondas
+	tn.xy += sf_detail_slope(wp, 120.0) * 0.30 * (1.0 - puddle_mask);
 	vec3 dry_wn = normalize(vec3(tn.x, tn.z, tn.y));
 	vec3 water_wn = normalize(vec3(total_water_n.x, 1.0, total_water_n.y));
 	vec3 final_wn = normalize(mix(dry_wn, water_wn, clamp(puddle_mask * 0.96 + clamp(length(foot_n), 0.0, 0.35), 0.0, 1.0)));
@@ -184,7 +172,7 @@ void fragment() {
 	// Refleja con nitidez luces, neón, edificios y siluetas vía SSR + ReflectionProbe manteniendo el asfalto visible debajo
 	float ndotv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float fresnel = pow(1.0 - ndotv, 4.0);
-	float base_r = clamp(orm.g * 0.92, 0.34, 0.90);
+	float base_r = clamp(orm.g * 0.92 + (grime - 0.5) * 0.24, 0.34, 0.92);
 	float damp_r = clamp(base_r * 0.42, 0.14, 0.42);
 	float final_rough = mix(base_r, damp_r, damp_rim);
 	final_rough = mix(final_rough - fresnel * 0.12, 0.012, puddle_mask);
@@ -192,11 +180,19 @@ void fragment() {
 	// Sutil refracción en la cresta de las ondas al pisar para que se sienta viva incluso en sombra
 	float foot_crest = clamp(length(foot_n) * 1.45, 0.0, 1.0);
 	ALBEDO = final_albedo + vec3(0.06, 0.07, 0.08) * foot_crest * water_presence;
-	ROUGHNESS = clamp(final_rough, 0.010, 0.92);
+	// El agua conserva su espejo nítido; el filtro solo actúa sobre el asfalto
+	ROUGHNESS = mix(sf_filter_roughness(clamp(final_rough, 0.010, 0.92), final_wn, n_var), clamp(final_rough, 0.010, 0.92), puddle_mask);
 	METALLIC = mix(0.02, 0.06, puddle_mask);
-	SPECULAR = mix(0.55 + fresnel * 0.35, 1.0, puddle_mask);
-	CLEARCOAT = mix(0.24 * damp_rim + fresnel * 0.22, 1.0, puddle_mask);
-	CLEARCOAT_ROUGHNESS = mix(0.22, 0.010, puddle_mask);
+	SPECULAR = mix(0.55 + fresnel * 0.35 + damp_rim * 0.20, 1.0, puddle_mask);
+	// Barniz solo en el agua lisa: sobre el relieve del asfalto parpadea y no se puede filtrar
+	CLEARCOAT = puddle_mask * (1.0 - planar_amount); // con espejo real, el barniz solo duplicaría el reflejo
+	CLEARCOAT_ROUGHNESS = 0.010;
 	AO = clamp(mix(orm.r, 1.0, puddle_mask * 0.45), 0.38, 1.0);
 	AO_LIGHT_AFFECT = 0.55;
+
+	RADIANCE = vec4(0.0);
+	if (planar_amount > 0.0 && world_normal.y > 0.5) {
+		vec2 slope = mix(dry_wn.xz * 0.35, total_water_n, puddle_mask);
+		RADIANCE = vec4(pr_reflect(SCREEN_UV, slope, (1.0 - puddle_mask) * smoothstep(0.1, 0.8, ROUGHNESS)), planar_amount);
+	}
 }

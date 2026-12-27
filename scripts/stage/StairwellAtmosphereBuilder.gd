@@ -714,6 +714,7 @@ func _build_lighting_and_atmosphere() -> void:
 	_breakable_light.omni_range = 12.5
 	_breakable_light.omni_attenuation = 1.15
 	_breakable_light.shadow_enabled = not _is_low_perf
+	_breakable_light.shadow_blur = 1.8
 	lights.add_child(_breakable_light)
 
 	# Luz roja de emergencia del Pasillo Superior (sube al estallar el tubo fluorescente!)
@@ -761,7 +762,9 @@ func _add_fixture_light(parent: Node3D, l_name: String, pos: Vector3, col: Color
 	l.light_energy = energy
 	l.omni_range = rng
 	l.omni_attenuation = 1.15
+	l.light_volumetric_fog_energy = 2.5 # halo de polvo alrededor de cada tubo
 	l.shadow_enabled = shadows
+	l.shadow_blur = 1.8
 	parent.add_child(l)
 	if register_flicker:
 		_flicker_lights.append(l)

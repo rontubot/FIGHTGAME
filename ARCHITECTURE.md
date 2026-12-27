@@ -1,7 +1,7 @@
 # ARCHITECTURE.md — Project Alleyway (Modular 3D Brawler / Beat 'em Up)
 
 > **Motor Objetivo:** Godot 4.3+ (GDScript con tipado estático estricto)  
-> **Perfil de Renderizado:** `Mobile` (compatible con `Forward+`), sin post-procesado pesado (sin SDFGI, SSIL ni Volumetric Fog) para mantener 60 FPS en hardware de gama media/baja.  
+> **Perfil de Renderizado:** `Forward+` en escritorio y `Compatibility` (WebGL2) en web. Los efectos caros (niebla volumétrica, reflexión planar, SSR, resplandor, penumbra) solo se activan en calidad Alta; Equilibrado queda por debajo de 16,6 ms de GPU a 1280×720 en la gráfica integrada de referencia. Detalle y mediciones en `docs/PLAN_VISUAL.md`.  
 > **Filosofía:** 100% Data-Driven & UGC-Ready. Ninguna regla de combate depende de un modelo 3D, esqueleto ni animación concreta.
 
 ---

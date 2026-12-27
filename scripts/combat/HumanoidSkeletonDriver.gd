@@ -71,6 +71,16 @@ var _contact_shadow_mat: ShaderMaterial = null
 var _wound_target_surfaces: Array[Dictionary] = []
 var _wound_shader_mats: Array[ShaderMaterial] = []
 var _wound_overlay_attached: bool = false
+## Luz de borde: color y dirección de la luz dominante alrededor del personaje
+var _rim_mats: Array[ShaderMaterial] = []
+var _rim_timer: float = 0.0
+var _rim_color: Vector3 = Vector3(0.55, 0.65, 0.80)
+var _rim_dir: Vector3 = Vector3.UP
+var _rim_strength: float = -1.0 # -1 = aún sin calcular
+## Luces del escenario, compartidas por todos los personajes
+static var _stage_lights: Array[Light3D] = []
+static var _stage_lights_ms: int = -100000
+const RIM_INTERVAL: float = 0.2
 var _wound_marks: Array[Dictionary] = []
 var _wound_mark_cursor: int = 0
 var _wound_zone_head: float = 0.0
@@ -268,6 +278,10 @@ func ensure_initialized() -> void:
 	_attach_combat_sockets()
 	_attach_bone_hurtboxes()
 	_build_contact_shadow()
+	# Desde el principio: así el primer golpe no cambia el acabado ni provoca un tirón al hornear la malla
+	_ensure_wound_overlay_attached()
+	_attach_hair_shader(inst)
+	_rim_timer = randf() * RIM_INTERVAL
 
 
 ## Cada ficha de luchador puede traer su propio modelo; con varios, los reparte por turnos.
@@ -935,6 +949,7 @@ func _sync_ragdoll_to_skeleton() -> void:
 func _process(delta: float) -> void:
 	if skeleton == null or _stickman == null or _visual_root == null or _bone_links.is_empty():
 		return
+	_update_rim_light(delta)
 
 	# Si el Ragdoll físico está activo, transferir poses 1:1 desde los RigidBody3D (cero CPU al congelarse)
 	if _ragdoll_active:
@@ -2719,6 +2734,17 @@ func _detect_indoor_stage() -> bool:
 	return tree.current_scene.find_child("HallwayAtmosphereBuilder", true, false) != null
 
 
+## Solo llueve en el callejón, el muelle y el menú: en el resto la ropa está seca.
+func _detect_rain_stage() -> bool:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return false
+	for n: String in ["AlleyAtmosphereBuilder", "DocksAtmosphereBuilder", "MainMenuAlleyBackdrop3D"]:
+		if tree.root.find_child(n, true, false) != null:
+			return true
+	return false
+
+
 func _build_contact_shadow() -> void:
 	if _contact_shadow_mesh != null:
 		return
@@ -2967,8 +2993,7 @@ func _ensure_wound_overlay_attached() -> void:
 
 	# 3. Hornear coordenadas inmutables de pose de reposo + máscara piel/ropa en COLOR (cacheado por modelo+malla)
 	var processed_meshes: Dictionary = {}
-	var is_indoor_stage: bool = _detect_indoor_stage()
-	var rain_w: float = 1.0 if (apply_wet_rain_sheen and not is_indoor_stage and not _is_low_perf) else 0.0
+	var rain_w: float = 1.0 if (apply_wet_rain_sheen and _detect_rain_stage()) else 0.0
 	var shader_by_source_mat: Dictionary = {}
 	_wound_shader_mats.clear()
 
@@ -2991,6 +3016,8 @@ func _ensure_wound_overlay_attached() -> void:
 			var sm: ShaderMaterial = shader_by_source_mat.get(mat_id, null) as ShaderMaterial
 			if sm == null:
 				sm = _create_unified_wound_shader_mat(sh, std_m, rain_w)
+				_apply_surface_kind(sm, std_m, String(mi.name).to_lower())
+				_rim_mats.append(sm)
 				shader_by_source_mat[mat_id] = sm
 				_wound_shader_mats.append(sm)
 			mi.set_surface_override_material(surf_i, sm)
@@ -3047,7 +3074,7 @@ func _get_or_bake_rest_pose_mesh(mi: MeshInstance3D, model_key: String) -> Mesh:
 		var orig_fmt: int = src_am.surface_get_format(s_i)
 		var prim: Mesh.PrimitiveType = src_am.surface_get_primitive_type(s_i)
 		var flags: int = orig_fmt & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
-		baked.add_surface_from_arrays(prim, arrays, [], {}, flags)
+		baked.add_surface_from_arrays(prim, arrays, [], _read_surface_lods(src_am, s_i), flags)
 		var orig_mat: Material = src_am.surface_get_material(s_i)
 		if orig_mat != null:
 			baked.surface_set_material(s_i, orig_mat)
@@ -3055,6 +3082,138 @@ func _get_or_bake_rest_pose_mesh(mi: MeshInstance3D, model_key: String) -> Mesh:
 	if SettingsManager != null:
 		SettingsManager.runtime_material_cache[mesh_key] = baked
 	return baked
+
+
+## Conserva los niveles de detalle del modelo importado al hornear la malla.
+func _read_surface_lods(src: ArrayMesh, surf: int) -> Dictionary:
+	var out: Dictionary = {}
+	var data: Dictionary = RenderingServer.mesh_get_surface(src.get_rid(), surf)
+	var wide: bool = int(data.get("vertex_count", 0)) > 65536
+	for lod: Dictionary in data.get("lods", []):
+		var bytes: PackedByteArray = lod["index_data"]
+		var idx: PackedInt32Array = PackedInt32Array()
+		if wide:
+			idx = bytes.to_int32_array()
+		else:
+			idx.resize(bytes.size() / 2)
+			for i: int in range(idx.size()):
+				idx[i] = bytes.decode_u16(i * 2)
+		out[float(lod["edge_length"])] = idx
+	return out
+
+
+## Piel, tela, cuero, metal u ojos según la pieza del modelo.
+func _apply_surface_kind(sm: ShaderMaterial, src: StandardMaterial3D, mesh_name: String) -> void:
+	var mat_name: String = src.resource_name.to_lower()
+	var skin_mode: float = -1.0
+	var cloth_r: Vector2 = Vector2(0.72, 0.95)
+	var weave: float = 0.5
+	if mat_name.contains("eye") or mesh_name.contains("eyes"):
+		skin_mode = 0.0
+		cloth_r = Vector2(0.22, 0.30)
+		weave = 0.0
+	elif mesh_name.contains("earring") or src.metallic > 0.5:
+		skin_mode = 0.0
+		cloth_r = Vector2(0.30, 0.42)
+		weave = 0.0
+	elif mat_name.contains("cuero") or mesh_name.contains("leather") or mesh_name.contains("belt"):
+		skin_mode = 0.0
+		cloth_r = Vector2(0.52, 0.74)
+		weave = 0.0
+	elif mesh_name.contains("sneaker") or mesh_name.contains("shoe") or mesh_name.contains("boot"):
+		skin_mode = 0.0
+		cloth_r = Vector2(0.55, 0.82)
+		weave = 0.15
+	elif mesh_name.contains("body") or mesh_name.contains("skin") or mesh_name.contains("head") or mesh_name.contains("face"):
+		skin_mode = 1.0
+	else:
+		for part: String in ["hood", "shirt", "pants", "suit", "tie", "cap", "mask", "cloth", "vest", "jacket", "coat"]:
+			if mesh_name.contains(part):
+				skin_mode = 0.0
+				break
+	sm.set_shader_parameter(&"skin_mode", skin_mode)
+	sm.set_shader_parameter(&"cloth_roughness", cloth_r)
+	sm.set_shader_parameter(&"weave_strength", weave)
+
+
+func _attach_hair_shader(root_node: Node) -> void:
+	var sh: Shader = load("res://shaders/character_hair.gdshader") as Shader
+	for mi: MeshInstance3D in root_node.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		for surf_i: int in range(mi.mesh.get_surface_count()):
+			var src: StandardMaterial3D = mi.get_active_material(surf_i) as StandardMaterial3D
+			if src == null or mi.name.to_lower().contains("lash"):
+				continue
+			var mat_name: String = src.resource_name.to_lower()
+			if mat_name.contains("lash") or not (mat_name.contains("hair") or mi.name.to_lower().contains("hair")):
+				continue
+			var sm: ShaderMaterial = ShaderMaterial.new()
+			sm.shader = sh
+			sm.set_shader_parameter(&"albedo_color", src.albedo_color)
+			sm.set_shader_parameter(&"albedo_tex", src.albedo_texture)
+			if src.normal_enabled and src.normal_texture != null:
+				sm.set_shader_parameter(&"normal_tex", src.normal_texture)
+				sm.set_shader_parameter(&"normal_scale", src.normal_scale)
+			sm.set_shader_parameter(&"base_roughness", src.roughness)
+			sm.set_shader_parameter(&"cutoff", src.alpha_scissor_threshold)
+			mi.set_surface_override_material(surf_i, sm)
+			_rim_mats.append(sm)
+
+
+## Tiñe el borde con las luces que de verdad alcanzan al personaje; cambia con suavidad al moverse entre ellas.
+func _update_rim_light(delta: float) -> void:
+	_rim_timer -= delta
+	if _rim_timer > 0.0 or _rim_mats.is_empty() or not is_inside_tree():
+		return
+	_rim_timer = RIM_INTERVAL
+	var now: int = Time.get_ticks_msec()
+	if now - _stage_lights_ms > 6000:
+		_stage_lights_ms = now
+		_stage_lights.clear()
+		for n: Node in get_tree().root.find_children("*", "Light3D", true, false):
+			_stage_lights.append(n as Light3D)
+	var at: Vector3 = _visual_root.global_position + Vector3.UP * 1.2
+	var col: Vector3 = Vector3(0.30, 0.34, 0.40) * 0.01 # tono neutro si no hay ninguna luz
+	var lit: float = 0.0
+	var dir: Vector3 = Vector3.UP * 0.02
+	for i: int in range(_stage_lights.size()):
+		if not is_instance_valid(_stage_lights[i]):
+			_stage_lights_ms = -100000
+			continue
+		var l: Light3D = _stage_lights[i]
+		if not l.is_visible_in_tree() or l.light_energy <= 0.01:
+			continue
+		var to_light: Vector3 = l.global_basis.z
+		var w: float = l.light_energy
+		if not (l is DirectionalLight3D):
+			var delta_p: Vector3 = l.global_position - at
+			var dist: float = delta_p.length()
+			var reach: float = (l as SpotLight3D).spot_range if l is SpotLight3D else (l as OmniLight3D).omni_range
+			if dist < 0.05:
+				continue
+			to_light = delta_p / dist
+			# Más allá de su alcance la luz ya no ilumina, pero su color sigue siendo el del ambiente
+			var near: float = pow(maxf(1.0 - dist / reach, 0.0), 1.5)
+			w *= near + 0.03 / (1.0 + pow(dist / reach, 4.0))
+			if l is SpotLight3D and rad_to_deg(l.global_basis.z.angle_to(to_light)) > (l as SpotLight3D).spot_angle * 1.3:
+				w *= 0.15 # fuera del cono solo llega el rebote
+		var c: Color = l.light_color
+		col += Vector3(c.r, c.g, c.b) * w
+		dir += to_light * w
+		lit += w * c.get_luminance()
+	col /= maxf(maxf(col.x, col.y), maxf(col.z, 0.001))
+	col = Vector3(pow(col.x, 1.5), pow(col.y, 1.5), pow(col.z, 1.5)).lerp(Vector3.ONE, 0.06)
+	# En penumbra el borde sostiene la silueta; a plena luz casi desaparece
+	var strength: float = lerpf(0.36, 0.17, smoothstep(0.8, 5.0, lit))
+	var k: float = 1.0 if _rim_strength < 0.0 else 0.35
+	_rim_strength = lerpf(maxf(_rim_strength, 0.0), strength, k)
+	_rim_color = _rim_color.lerp(col, k)
+	_rim_dir = _rim_dir.lerp(dir.normalized(), k)
+	for sm: ShaderMaterial in _rim_mats:
+		sm.set_shader_parameter(&"rim_color", _rim_color)
+		sm.set_shader_parameter(&"rim_dir", _rim_dir)
+		sm.set_shader_parameter(&"rim_strength", _rim_strength)
 
 
 func _channel_to_mask(ch: BaseMaterial3D.TextureChannel) -> Vector4:

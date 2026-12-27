@@ -8,6 +8,9 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 //   2 = Hierro fundido / Metal oxidado / Radiadores / Contenedores basura (corrosión y aceite)
 //   3 = Concreto industrial húmedo / Escaleras / Muelles / Pilares (textura PBR real de concreto)
 
+#include "res://shaders/lib/surface_common.gdshaderinc"
+#include "res://shaders/lib/caustics.gdshaderinc"
+
 uniform int surface_mode = 0;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -26,23 +29,6 @@ uniform float parallax_depth : hint_range(0.0, 0.05) = 0.018;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(127.1, 311.7));
-	p += dot(p, p + 34.53);
-	return fract(p.x * p.y);
-}
-
-float noise2d(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-		f.y
-	);
-}
 
 float sample_proc_h(vec2 uv) {
 	if (surface_mode == 0) {
@@ -98,12 +84,13 @@ void fragment() {
 
 	vec3 view_world = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
 	float v_dot_n = max(0.30, abs(dot(view_world, n_w)));
-	vec2 p_dir = vec2(dot(view_world, T_w), dot(view_world, B_w)) / v_dot_n * parallax_depth * uv_scale;
+	vec2 p_dir = vec2(dot(view_world, T_w), dot(view_world, B_w)) / v_dot_n * parallax_depth * uv_scale * sf_parallax_fade(orm_tex, uv_base);
 
 	vec2 uv = uv_base;
 	vec3 tex_col = vec3(1.0);
 	vec3 orm = vec3(0.85, base_roughness, 0.5);
 	vec3 tn = vec3(0.0, 0.0, 1.0);
+	float n_var = 0.0;
 
 	if (use_textures) {
 		if (parallax_depth > 0.001) {
@@ -114,9 +101,7 @@ void fragment() {
 		}
 		tex_col = texture(albedo_tex, uv).rgb;
 		orm = texture(orm_tex, uv).rgb;
-		vec2 n_xy = texture(normal_tex, uv).xy * 2.0 - 1.0;
-		n_xy *= normal_strength;
-		tn = normalize(vec3(n_xy, sqrt(max(0.05, 1.0 - clamp(dot(n_xy, n_xy), 0.0, 0.95)))));
+		tn = sf_sample_normal(normal_tex, uv, normal_strength, n_var);
 	} else {
 		float h0 = sample_proc_h(uv_base);
 		uv = uv_base - p_dir * (1.0 - h0);
@@ -124,7 +109,9 @@ void fragment() {
 		float eps = 0.018;
 		float hx = sample_proc_h(uv + vec2(eps, 0.0));
 		float hy = sample_proc_h(uv + vec2(0.0, eps));
-		vec2 n_xy = vec2(hc - hx, hc - hy) * 4.4;
+		float proc_fade = sf_wave_fade(max(length(dFdx(uv)), length(dFdy(uv))) * 26.0);
+		vec2 n_xy = vec2(hc - hx, hc - hy) * 4.4 * proc_fade;
+		n_var = 0.08 * (1.0 - proc_fade);
 		tn = normalize(vec3(n_xy, 1.0));
 		orm = vec3(clamp(0.48 + hc * 0.52, 0.40, 1.0), base_roughness, hc);
 	}
@@ -132,16 +119,19 @@ void fragment() {
 	// Si es contenedor corrugado (mode 0) CON textura PBR de detalle encima, sumar nervaduras metálicas
 	if (surface_mode == 0 && use_textures) {
 		float rib_phase = uv_world_m.x * 22.0;
-		float rib_h = smoothstep(0.18, 0.82, 0.5 + 0.5 * sin(rib_phase));
-		float rib_dx = -cos(rib_phase) * 0.72;
+		float rib_fade = sf_wave_fade(rib_phase);
+		float rib_h = mix(0.5, smoothstep(0.18, 0.82, 0.5 + 0.5 * sin(rib_phase)), rib_fade);
+		float rib_dx = -cos(rib_phase) * 0.72 * rib_fade;
+		n_var += 0.10 * (1.0 - rib_fade);
 		tn = normalize(vec3(tn.x + rib_dx, tn.y, tn.z));
 		orm.r *= mix(0.68, 1.0, rib_h);
 	}
 
+	tn = normalize(vec3(tn.xy + sf_detail_slope(uv_world_m, 130.0) * 0.28, tn.z));
 	vec3 final_wn = normalize(T_w * tn.x + B_w * tn.y + n_w * tn.z);
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_wn, 0.0)).xyz);
 
-	float macro_grime = noise2d(uv_world_m * 0.52 + vec2(5.2, 2.7));
+	float macro_grime = sf_fbm(uv_world_m * 0.52 + vec2(5.2, 2.7));
 	float streak = noise2d(vec2(uv_world_m.x * 3.2, uv_world_m.y * 0.48));
 	float wear_mask = clamp((macro_grime * 0.65 + streak * 0.55 - (1.0 - rust_grime)) * 1.9, 0.0, 1.0);
 	float bottom_dirt = smoothstep(0.95, 0.0, fract(max(0.0, world_pos.y) / 3.6) * 3.6) * 0.30 * rust_grime;
@@ -156,11 +146,12 @@ void fragment() {
 	float rough = clamp(mix(r_src, min(0.95, r_src + 0.18), wear_mask) - wetness * 0.26 - fresnel * 0.08 * wetness, 0.14, 0.96);
 
 	ALBEDO = col;
-	ROUGHNESS = rough;
+	rough = clamp(rough + (sf_fbm(uv_world_m * 1.9 + vec2(8.6, 3.3)) - 0.5) * 0.20, 0.14, 0.96);
+	ROUGHNESS = sf_filter_roughness(rough, final_wn, n_var);
 	METALLIC = clamp(base_metallic * (1.0 - wear_mask * 0.58), 0.0, 0.92);
-	SPECULAR = mix(0.44, 0.84, wetness);
-	CLEARCOAT = wetness * (0.40 + fresnel * 0.32) * (1.0 - wear_mask * 0.45);
-	CLEARCOAT_ROUGHNESS = mix(0.30, 0.11, wetness);
+	SPECULAR = mix(0.44, 1.0, wetness);
+	// Sin CLEARCOAT: el motor le da un brillo casi de espejo que no se puede filtrar y parpadea sobre el relieve
 	AO = clamp(orm.r, 0.32, 1.0);
 	AO_LIGHT_AFFECT = 0.55;
+	EMISSION = (ALBEDO + 0.05) * sf_caustics(world_pos, n_w, uv_world_m); // + película de agua
 }

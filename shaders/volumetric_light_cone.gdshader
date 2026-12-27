@@ -39,8 +39,8 @@ float noise2(vec2 p) {
 void vertex() {
 	vec4 vp = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	v_cam_dist = length(vp.xyz);
-	// En CylinderMesh de Godot, UV.y = 0 arriba (foco) y UV.y = 1 abajo (suelo)
-	v_height_t = UV.y;
+	// En CylinderMesh el lateral ocupa solo la mitad de la textura: UV.y = 0 arriba (foco) y 0.5 abajo (suelo)
+	v_height_t = UV.y * 2.0;
 }
 
 void fragment() {

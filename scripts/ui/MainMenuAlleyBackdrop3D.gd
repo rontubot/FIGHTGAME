@@ -89,14 +89,14 @@ func _build_environment_and_camera() -> void:
 	env.ambient_light_color = Color(0.16, 0.23, 0.31, 1.0)
 	env.ambient_light_energy = 0.18
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.98
+	env.tonemap_exposure = 1.12
 	env.tonemap_white = 6.0
 	env.glow_enabled = true
-	env.glow_intensity = 0.90
-	env.glow_strength = 1.04
-	env.glow_bloom = 0.34
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
-	env.glow_hdr_threshold = 0.94
+	env.glow_intensity = 0.95
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.glow_hdr_threshold = 1.0
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.055, 0.082, 0.108, 1.0)
 	env.fog_density = 0.038
@@ -562,9 +562,6 @@ func _make_pbr_standard_mat(tex_prefix: String, tint: Color, rough: float, metal
 	m.roughness = rough
 	m.metallic = metal
 	m.metallic_specular = 0.76
-	m.clearcoat_enabled = true
-	m.clearcoat = 0.34
-	m.clearcoat_roughness = 0.16
 	m.uv1_scale = uv_sc
 	return m
 

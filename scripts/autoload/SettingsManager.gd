@@ -116,8 +116,12 @@ func _process(_delta: float) -> void:
 	var sid: int = tree.current_scene.get_instance_id()
 	if sid != _last_scene_id:
 		_last_scene_id = sid
-		_world_env_base_props.clear()
-		_light_base_props.clear()
+		# El escenario ya pudo aplicar la calidad en su _ready: borrar sus valores originales haría
+		# pasar por originales los recortados y Alta no recuperaría resplandor ni sombras
+		for props: Dictionary in [_world_env_base_props, _light_base_props]:
+			for id: int in props.keys():
+				if not is_instance_id_valid(id):
+					props.erase(id)
 		_apply_scene_video_settings.call_deferred()
 
 
@@ -193,6 +197,15 @@ func _apply_audio_settings() -> void:
 		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(master_volume))
 
 
+## Cambia la exposición de partida de un escenario respetando el brillo elegido por el jugador
+func set_scene_exposure(world_env: WorldEnvironment, exposure: float) -> void:
+	var eid: int = world_env.get_instance_id()
+	if _world_env_base_props.has(eid):
+		_world_env_base_props[eid]["exposure"] = exposure
+		exposure = clampf(exposure * brightness, 0.35, 3.2)
+	world_env.environment.tonemap_exposure = exposure
+
+
 func _apply_scene_video_settings() -> void:
 	var vp: Viewport = get_viewport()
 	if vp != null:
@@ -214,6 +227,7 @@ func _apply_scene_video_settings() -> void:
 		var probes: Array[ReflectionProbe] = []
 		_collect_scene_visual_nodes(tree.current_scene, envs, lights, probes)
 
+		var real_fog: bool = false
 		var needs_bright_adj: bool = absf(brightness - 1.0) > 0.02
 		for we: WorldEnvironment in envs:
 			if we.environment == null:
@@ -253,6 +267,13 @@ func _apply_scene_video_settings() -> void:
 				env.ssr_enabled = bool(base_d.get("ssr", false))
 				env.ssao_enabled = bool(base_d.get("ssao", false))
 				env.volumetric_fog_enabled = bool(base_d.get("vol_fog", false))
+			real_fog = real_fog or (env.volumetric_fog_enabled and RenderingServer.get_current_rendering_method() == "forward_plus")
+
+		# Los haces falsos solo se ven donde no hay niebla que las farolas puedan iluminar
+		for cone: Node in tree.get_nodes_in_group(&"fake_light_cone"):
+			(cone as Node3D).visible = not real_fog
+		for beam: Node in tree.get_nodes_in_group(&"fog_beam"):
+			(beam as Node3D).visible = real_fog
 
 		# En lugar de apagar sombras fijas en pisos superiores, usamos `distance_fade_shadow` para que
 		# SOLO las 2-3 luces más cercanas al jugador rendericen shadow maps en cualquier piso o zona.
@@ -265,6 +286,7 @@ func _apply_scene_video_settings() -> void:
 					"dist_begin": lt.distance_fade_begin,
 					"dist_shadow": lt.distance_fade_shadow,
 					"dist_length": lt.distance_fade_length,
+					"size": lt.light_size,
 				}
 				if lt is DirectionalLight3D:
 					var dl_init: DirectionalLight3D = lt as DirectionalLight3D
@@ -274,6 +296,8 @@ func _apply_scene_video_settings() -> void:
 
 			var lbase: Dictionary = _light_base_props[lid] as Dictionary
 			var orig_shadow: bool = bool(lbase.get("shadow", false))
+			# La penumbra variable es la sombra más cara: solo en calidad Alta (en direccionales es light_angular_distance)
+			lt.light_size = float(lbase["size"]) if graphics_quality == QUALITY_HIGH else 0.0
 
 			if lt is DirectionalLight3D:
 				var dl: DirectionalLight3D = lt as DirectionalLight3D
@@ -376,11 +400,11 @@ func _sync_controls() -> void:
 	if _quality_hint_lbl != null:
 		match graphics_quality:
 			QUALITY_PERFORMANCE:
-				_quality_hint_lbl.text = "Máxima fluidez en navegador: LOD agresivo, sombras ligeras y sin post-procesado pesado."
+				_quality_hint_lbl.text = "Máxima fluidez: sombras ligeras, menos resolución y sin efectos de pantalla."
 			QUALITY_BALANCED:
-				_quality_hint_lbl.text = "Balance visual con 1 sombra clave y resolución media-alta."
+				_quality_hint_lbl.text = "Resolución completa y oclusión ambiental, sin reflejos en charcos ni niebla."
 			_:
-				_quality_hint_lbl.text = "Máxima calidad visual (recomendado en escritorio o PC potente)."
+				_quality_hint_lbl.text = "Todos los efectos: reflejos en charcos, niebla iluminada, resplandor y penumbra."
 
 
 func _build_ui() -> void:

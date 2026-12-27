@@ -32,8 +32,8 @@ var _boxes: Dictionary = {}
 var _mat_concrete: Material = null
 var _mat_steel: StandardMaterial3D = null
 var _mat_dark: StandardMaterial3D = null
-var _mat_brick: StandardMaterial3D = null
-var _mat_plank: StandardMaterial3D = null
+var _mat_brick: Material = null
+var _mat_plank: Material = null
 
 
 func _ready() -> void:
@@ -295,15 +295,18 @@ func _build_lights() -> void:
 		sp.spot_angle = 47.0
 		sp.spot_attenuation = 0.9
 		sp.shadow_enabled = (k % 2 == 0) and not (_is_low_perf and k > 0)
-		sp.shadow_blur = 1.4
-		sp.light_volumetric_fog_energy = 0.7
+		sp.shadow_blur = 1.0
+		sp.light_size = 0.0 # sin penumbra variable: costaba 1 ms, que aquí paga la niebla
+		sp.light_volumetric_fog_energy = 0.015 # la niebla la dibuja el haz de abajo; el foco entero la volvería lechosa
 		add_child(sp)
 		sp.look_at(Vector3(-dir.x * 1.5, 0.0, -dir.z * 1.5), Vector3.UP)
+		FogBeam.add(self, p, Vector3(-dir.x * 1.5, 0.0, -dir.z * 1.5), 11.0, sp.light_color, 60.0)
 		# Relleno cálido sobre las gradas: el público se lee sin robar protagonismo a la pelea
 		var fill: OmniLight3D = OmniLight3D.new()
 		fill.position = dir * 11.5 + Vector3(0.0, 5.6, 0.0)
 		fill.light_color = Color(1.0, 0.72, 0.46)
 		fill.light_energy = 5.0
+		fill.light_volumetric_fog_energy = 0.05
 		fill.omni_range = 13.0
 		add_child(fill)
 
@@ -372,12 +375,12 @@ func _flat(col: Color, rough: float, met: float) -> StandardMaterial3D:
 	return m
 
 
-func _pbr(prefix: String, tint: Color, uv_scale: float) -> StandardMaterial3D:
-	var m: StandardMaterial3D = _flat(tint, 0.88, 0.0)
-	m.albedo_texture = load("res://assets/textures/pbr/%s_albedo.jpg" % prefix) as Texture2D
-	m.normal_enabled = true
-	m.normal_texture = load("res://assets/textures/pbr/%s_normal.png" % prefix) as Texture2D
-	m.uv1_triplanar = true
-	m.uv1_world_triplanar = true
-	m.uv1_scale = Vector3.ONE * uv_scale
+func _pbr(prefix: String, tint: Color, uv_scale: float) -> ShaderMaterial:
+	var m: ShaderMaterial = ShaderMaterial.new()
+	m.shader = load("res://shaders/dry_surface.gdshader") as Shader
+	m.set_shader_parameter(&"albedo_tex", load("res://assets/textures/pbr/%s_albedo.jpg" % prefix))
+	m.set_shader_parameter(&"normal_tex", load("res://assets/textures/pbr/%s_normal.png" % prefix))
+	m.set_shader_parameter(&"orm_tex", load("res://assets/textures/pbr/%s_orm.png" % prefix))
+	m.set_shader_parameter(&"tint", tint)
+	m.set_shader_parameter(&"uv_scale", uv_scale)
 	return m

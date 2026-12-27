@@ -509,7 +509,7 @@ func _build_reinforced_crate_visual(parent: Node3D, base_color: Color) -> void:
 
 	var inner_mat: StandardMaterial3D = _make_pbr_obstacle_mat("wainscot_wood", base_color.darkened(0.08), 0.68, 0.03, Vector3(1.2, 1.2, 1.0))
 	var frame_mat: StandardMaterial3D = _make_pbr_obstacle_mat("wainscot_wood", base_color.lightened(0.08), 0.56, 0.05, Vector3(1.6, 1.6, 1.0))
-	var iron_mat: StandardMaterial3D = _make_pbr_obstacle_mat("shutter", Color(0.58, 0.64, 0.70, 1.0), 0.34, 0.78, Vector3(1.4, 1.4, 1.0))
+	var iron_mat: StandardMaterial3D = _make_pbr_obstacle_mat("shutter", Color(0.58, 0.64, 0.70, 1.0), 0.72, 0.78, Vector3(1.4, 1.4, 1.0))
 
 	# Núcleo de tablones interiores (ligeramente remetido para crear sombra real)
 	_add_part(parent, Vector3.ZERO, Vector3(sx * 0.90, sy * 0.92, sz * 0.90), inner_mat, true)
@@ -555,13 +555,7 @@ func _build_industrial_table_visual(parent: Node3D, base_color: Color) -> void:
 	var sz: float = box_size.z
 
 	var top_mat: StandardMaterial3D = _make_pbr_obstacle_mat("hallway_wood", base_color.lightened(0.10), 0.40, 0.08, Vector3(1.5, 1.2, 1.0))
-	top_mat.clearcoat_enabled = true
-	top_mat.clearcoat = 0.52
-	top_mat.clearcoat_roughness = 0.14
-	var steel_mat: StandardMaterial3D = _make_pbr_obstacle_mat("shutter", Color(0.56, 0.62, 0.68, 1.0), 0.32, 0.80, Vector3(1.4, 1.4, 1.0))
-	steel_mat.clearcoat_enabled = true
-	steel_mat.clearcoat = 0.36
-	steel_mat.clearcoat_roughness = 0.18
+	var steel_mat: StandardMaterial3D = _make_pbr_obstacle_mat("shutter", Color(0.56, 0.62, 0.68, 1.0), 0.55, 0.80, Vector3(1.4, 1.4, 1.0))
 
 	# Tablero superior sólido con borde metálico
 	var top_h: float = 0.085

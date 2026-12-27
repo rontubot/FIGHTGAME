@@ -451,6 +451,7 @@ func _add_wall_streetlamp(parent_node: Node3D, wall_pos: Vector3, inward_sign: f
 
 
 func _add_feathered_light_cone(parent_node: Node3D, top_pos: Vector3, top_r: float, bot_r: float, height: float, glow_col: Color, intensity_val: float, softness: float) -> void:
+	FogBeam.add(parent_node, top_pos, top_pos + Vector3.DOWN * height, rad_to_deg(atan2(bot_r, height)), glow_col, 130.0)
 	var sh: Shader = load("res://shaders/volumetric_light_cone.gdshader") as Shader
 	if sh == null:
 		return
@@ -477,6 +478,7 @@ func _add_feathered_light_cone(parent_node: Node3D, top_pos: Vector3, top_r: flo
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.mesh = cm
 	mi.position = top_pos - Vector3(0.0, height * 0.5, 0.0)
+	mi.add_to_group(&"fake_light_cone") # SettingsManager lo oculta cuando hay niebla volumétrica real
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent_node.add_child(mi)
 
@@ -907,6 +909,8 @@ func _init_floor_foot_ripples() -> void:
 			var m: Material = floor_mi.get_active_material(0)
 			if m is ShaderMaterial:
 				_floor_water_mat = m as ShaderMaterial
+			var floors: Array[MeshInstance3D] = [floor_mi]
+			PlanarReflection.attach(self, floors, 0.0)
 
 
 func spawn_foot_water_ripple(world_pos: Vector3, strength: float = 0.95) -> void:
@@ -991,9 +995,6 @@ func _make_pbr_prop_mat(tex_prefix: String, tint: Color, rough: float, metal: fl
 	m.roughness = rough
 	m.metallic = metal
 	m.metallic_specular = 0.76
-	m.clearcoat_enabled = true
-	m.clearcoat = 0.34
-	m.clearcoat_roughness = 0.16
 	m.uv1_scale = uv_sc
 	return m
 
@@ -1299,6 +1300,11 @@ func _make_wet_brick_wall_mat() -> Material:
 	sm.set_shader_parameter(&"normal_strength", 1.5)
 	sm.set_shader_parameter(&"wall_tint", Color(0.52, 0.47, 0.44, 1.0))
 	sm.set_shader_parameter(&"wetness", 0.80)
+	if not _is_low_perf:
+		# Luz que los charcos devuelven al pie de los muros; caustic_puddles = puddle_coverage del suelo
+		sm.set_shader_parameter(&"caustic_strength", 1.5)
+		sm.set_shader_parameter(&"caustic_reach", 1.8)
+		sm.set_shader_parameter(&"caustic_puddles", 0.40)
 	sm.set_shader_parameter(&"parallax_depth", 0.028 if not _is_low_perf else 0.012)
 	return sm
 

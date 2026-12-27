@@ -1,0 +1,21 @@
+{
+	"stage": "alley",
+	"note": "Fase 5 terminada: plan completo",
+	"freeze_enemies": true,
+	"shot": null,
+	"env": {},
+	"effects": [
+		["Ruido procedural", "hecho"],
+		["Mapa de normales", "hecho"],
+		["Mapa de rugosidad", "hecho"],
+		["Oclusión ambiental", "hecho"],
+		["Sombras suaves", "hecho"],
+		["Dispersión subsuperficial", "hecho"],
+		["Reflexión planar", "hecho"],
+		["Cáusticas del agua", "hecho"],
+		["Luz de borde Fresnel", "hecho"],
+		["Niebla volumétrica", "hecho"],
+		["Resplandor emisivo", "hecho"],
+		["Tonos ACES", "hecho"]
+	]
+}

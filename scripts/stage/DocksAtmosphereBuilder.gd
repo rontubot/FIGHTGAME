@@ -51,6 +51,7 @@ func _ready() -> void:
 	_build_docks_containment_and_stealth_routes()
 	_build_lighting_and_towers()
 	_build_reflection_probes()
+	_attach_planar_reflection()
 	_build_rain_system()
 	_init_dock_foot_ripples()
 	_hook_combat_impacts()
@@ -95,6 +96,15 @@ func _process(delta: float) -> void:
 			_neon_light.light_energy = 3.8 + sin(_time * 16.0) * 0.12
 
 
+func _attach_planar_reflection() -> void:
+	var floors: Array[MeshInstance3D] = []
+	for slab: String in ["DockYard_Slab", "Pier_DeckSlab", "Shed_Floor"]:
+		floors.append(get_node("DocksArchitecture/" + slab).find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D)
+	var ocean: MeshInstance3D = get_node("DocksArchitecture/HarborOcean") as MeshInstance3D
+	var water: Array[ShaderMaterial] = [ocean.get_active_material(0) as ShaderMaterial]
+	PlanarReflection.attach(self, floors, 0.0, water)
+
+
 func _build_ocean_and_pier_architecture() -> void:
 	var root: Node3D = Node3D.new()
 	root.name = "DocksArchitecture"
@@ -110,11 +120,14 @@ func _build_ocean_and_pier_architecture() -> void:
 	var pier_concrete_mat: Material = _make_wet_asphalt_shader_mat(Color(0.36, 0.38, 0.40, 1.0), Color(0.15, 0.16, 0.18, 1.0), 0.36, 0.36, "dock_concrete", 0.34)
 	var wood_crate_mat: Material = _make_gritty_dock_mat(1, Color(0.76, 0.64, 0.50, 1.0), Color(0.20, 0.14, 0.09, 1.0), 0.68, 0.58, 0.42, 0.74, 0.04)
 	var steel_dark_mat: Material = _make_gritty_dock_mat(2, Color(0.28, 0.32, 0.36, 1.0), Color(0.22, 0.11, 0.06, 1.0), 0.55, 0.62, 0.55, 0.42, 0.78)
+	_add_water_caustics(steel_dark_mat, 4.5, 2.4)
 	var cont_red: Material = _make_gritty_dock_mat(0, Color(0.68, 0.20, 0.18, 1.0), Color(0.24, 0.11, 0.055, 1.0), 0.42, 0.66, 0.56, 0.54, 0.52)
 	var cont_blue: Material = _make_gritty_dock_mat(0, Color(0.18, 0.36, 0.58, 1.0), Color(0.22, 0.11, 0.055, 1.0), 0.42, 0.64, 0.56, 0.52, 0.52)
 	var cont_green: Material = _make_gritty_dock_mat(0, Color(0.20, 0.42, 0.28, 1.0), Color(0.24, 0.12, 0.06, 1.0), 0.42, 0.66, 0.54, 0.56, 0.48)
 	var cont_rust: Material = _make_gritty_dock_mat(0, Color(0.46, 0.28, 0.18, 1.0), Color(0.20, 0.09, 0.045, 1.0), 0.42, 0.76, 0.52, 0.66, 0.44)
 	var shed_mat: Material = _make_gritty_dock_mat(0, Color(0.32, 0.36, 0.40, 1.0), Color(0.20, 0.11, 0.06, 1.0), 0.48, 0.64, 0.52, 0.58, 0.48)
+	for wall: Material in [cont_red, cont_blue, cont_green, cont_rust, shed_mat]:
+		_add_water_caustics(wall, 0.9, 1.4, 0.40)
 
 	# 1. Océano nocturno reflectante bajo todo el puerto y el barco
 	var water_mi: MeshInstance3D = MeshInstance3D.new()
@@ -309,6 +322,8 @@ func _build_cargo_ship_ss_nocturno() -> void:
 	var hull_red_mat: Material = _make_gritty_dock_mat(0, Color(0.42, 0.11, 0.09, 1.0), Color(0.18, 0.07, 0.04, 1.0), 0.36, 0.72, 0.62, 0.56, 0.38)
 	var cabin_white_mat: Material = _make_gritty_dock_mat(0, Color(0.42, 0.44, 0.46, 1.0), Color(0.20, 0.14, 0.09, 1.0), 0.45, 0.58, 0.46, 0.62, 0.26)
 	var rail_mat: Material = _make_gritty_dock_mat(2, Color(0.28, 0.31, 0.34, 1.0), Color(0.22, 0.11, 0.05, 1.0), 0.55, 0.60, 0.52, 0.40, 0.78)
+	_add_water_caustics(hull_red_mat, 3.4, 3.8)
+	_add_water_caustics(hull_upper_mat, 3.4, 3.8)
 	var crane_yellow: Material = _make_gritty_dock_mat(0, Color(0.76, 0.56, 0.16, 1.0), Color(0.24, 0.12, 0.05, 1.0), 0.48, 0.62, 0.48, 0.48, 0.52)
 	var cont_blue: Material = _make_gritty_dock_mat(0, Color(0.18, 0.36, 0.58, 1.0), Color(0.22, 0.11, 0.055, 1.0), 0.42, 0.64, 0.56, 0.52, 0.52)
 	var cont_red: Material = _make_gritty_dock_mat(0, Color(0.68, 0.20, 0.18, 1.0), Color(0.24, 0.11, 0.055, 1.0), 0.42, 0.66, 0.56, 0.54, 0.52)
@@ -720,6 +735,9 @@ func _build_lighting_and_towers() -> void:
 		omni.distance_fade_shadow = 12.0 if _is_low_perf else 22.0
 		omni.distance_fade_length = 8.0
 		lights_root.add_child(omni)
+		if lpos.y >= 5.5:
+			var floor_y: float = 0.0 if lpos.z > -44.0 else (DECK_Y if lpos.z > -86.0 else BRIDGE_Y)
+			FogBeam.add(lights_root, omni.position, Vector3(lpos.x, floor_y, lpos.z), 27.0, omni.light_color, 170.0)
 
 		if bool(cfg.get("neon", false)):
 			_neon_light = omni
@@ -1151,6 +1169,18 @@ func _make_gritty_dock_mat(mode: int, base_col: Color, wear_col: Color, uv_sc: f
 	sm.set_shader_parameter(&"base_metallic", met)
 	sm.set_shader_parameter(&"parallax_depth", 0.018 if not _is_low_perf else 0.008)
 	return sm
+
+
+## Luz ondulante que el agua devuelve a cascos y pilotes. `reach`: hasta qué altura sobre el agua llega (m).
+## Con `puddles` (puddle_coverage del suelo) la luz sale de los charcos del muelle y no del mar
+func _add_water_caustics(mat: Material, strength: float, reach: float, puddles: float = 0.0) -> void:
+	var sm: ShaderMaterial = mat as ShaderMaterial
+	if sm == null or _is_low_perf:
+		return
+	sm.set_shader_parameter(&"caustic_strength", strength)
+	sm.set_shader_parameter(&"caustic_level", WATER_Y if puddles <= 0.0 else 0.0)
+	sm.set_shader_parameter(&"caustic_puddles", puddles)
+	sm.set_shader_parameter(&"caustic_reach", reach)
 
 
 func _make_dark_ocean_mat() -> Material:

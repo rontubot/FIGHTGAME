@@ -1,6 +1,9 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
+#include "res://shaders/lib/surface_common.gdshaderinc"
+#include "res://shaders/lib/character_rim.gdshaderinc"
+
 // Shader PBR unificado de personaje (1 sola pasada, cero next_pass flotante, cero deslizamiento):
 // - Conserva el Albedo, Normal, Roughness y Metallic originales del modelo (.glb).
 // - Todas las heridas, moretones, chorreos y manchas empapadas en tela se evalúan en
@@ -30,6 +33,12 @@ uniform float base_metallic = 0.0;
 uniform float base_specular = 0.44;
 uniform float rain_wetness = 0.0;
 
+// Tipo de superficie: 1 = piel, 0 = tela/cuero/calzado, -1 = malla única (se decide por el tono de la textura)
+uniform float skin_mode = -1.0;
+uniform vec2 cloth_roughness = vec2(0.72, 0.95);
+uniform float weave_strength = 0.5;
+uniform float sss_strength : hint_range(0.0, 2.0) = 0.38;
+
 // Caja de pose de reposo en metros (Y-up) para decodificar COLOR.rgb con máxima precisión
 uniform vec3 rest_bounds_min = vec3(-0.95, -0.05, -0.30);
 uniform vec3 rest_bounds_size = vec3(1.90, 1.90, 0.60);
@@ -56,21 +65,12 @@ uniform vec4 mark_7 = vec4(0.0);
 varying vec3 v_rest_pos;
 varying float v_is_cloth;
 
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float noise2(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-		f.y
-	);
+// Tono de piel (de claro a oscuro): rojo > verde > azul con saturación moderada. Descarta telas grises, rojas y frías
+float skin_tone(vec3 c) {
+	float gr = c.g / max(c.r, 0.001);
+	float bg = c.b / max(c.g, 0.001);
+	return smoothstep(0.26, 0.36, gr) * (1.0 - smoothstep(0.80, 0.90, gr)) * smoothstep(0.22, 0.34, bg)
+		* (1.0 - smoothstep(0.88, 0.97, bg)) * smoothstep(0.02, 0.05, c.r);
 }
 
 float hash31(vec3 p) {
@@ -203,21 +203,34 @@ void fragment() {
 	if (use_roughness_tex) {
 		rough *= dot(texture(roughness_tex, UV), roughness_channel_mask);
 	}
-	// La tela seca (algodón/buzo/pantalón) mantiene acabado textil mate real (nunca látex/plástico); piel conserva suavidad natural
-	rough = v_is_cloth > 0.45 ? clamp(max(rough, 0.62), 0.62, 0.92) : clamp(max(rough, 0.46), 0.46, 0.84);
+	float skin = skin_mode < 0.0 ? skin_tone(base_albedo) : skin_mode;
+	float wn_y = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y;
+	float soaked = rain_wetness * smoothstep(-0.1, 0.75, wn_y);
+	// Tela y cuero: mate, con variación de uso. Piel: satinada, sin llegar nunca a espejo
+	float wear = noise2d(UV * 21.0) - 0.5;
+	float cloth_r = clamp(mix(cloth_roughness.x, cloth_roughness.y, rough) + wear * 0.10, cloth_roughness.x * 0.9, 0.97);
+	float skin_r = clamp(mix(0.42, 0.66, rough) + wear * 0.08, 0.40, 0.68);
+	rough = mix(cloth_r, skin_r, skin);
+	// La lluvia cala hombros y cabeza: oscurece y alisa un poco la tela, sin barniz
+	rough = mix(rough, rough * mix(0.74, 0.80, skin), soaked);
+	base_albedo *= 1.0 - 0.22 * soaked * (1.0 - skin);
 
 	float metal = base_metallic;
 	if (use_metallic_tex) {
 		metal *= dot(texture(metallic_tex, UV), metallic_channel_mask);
 	}
 
+	float normal_var = 0.0;
+	vec3 tn = vec3(0.0, 0.0, 1.0);
 	if (use_normal_tex) {
-		NORMAL_MAP = texture(normal_tex, UV).rgb;
-		NORMAL_MAP_DEPTH = normal_scale;
+		tn = sf_sample_normal(normal_tex, UV, normal_scale, normal_var);
 	}
-
-	float spec = base_specular;
-	float cc = rain_wetness > 0.01 ? 0.14 * rain_wetness : 0.0;
+	// Trama del tejido y poros: solo de cerca (UV de personaje: 1 unidad ronda los 2 m)
+	vec2 micro = mix(sf_detail_slope(UV * vec2(1.0, 0.7), 900.0) * weave_strength, sf_detail_slope(UV, 1300.0) * 0.22, skin);
+	NORMAL_MAP = normalize(vec3(tn.xy + micro, tn.z)) * 0.5 + 0.5;
+	NORMAL_MAP_DEPTH = 1.0;
+	float spec = mix(base_specular * 0.5, base_specular, skin); // el algodón apenas refleja
+	float cc = 0.0; // barniz solo en sangre fresca: en la tela parecía látex
 	float cc_rough = 0.42;
 
 	// Salida rápida cuando el personaje está completamente ileso
@@ -225,29 +238,34 @@ void fragment() {
 		+ mark_0.w + mark_1.w + mark_2.w + mark_3.w + mark_4.w + mark_5.w + mark_6.w + mark_7.w;
 
 	if (any_dmg > 0.01) {
+		// En mallas únicas el cuello de la prenda también es tela aunque quede por encima del corte por altura
+		float is_cloth = v_is_cloth;
+		if (skin_mode < 0.0 && v_rest_pos.y < zone_head.y - 0.03 && skin < 0.1) {
+			is_cloth = 1.0;
+		}
 		// Ruido 3D en espacio INMUTABLE de pose de reposo + grano textil UV (jamás se desliza al caminar/pelear)
 		float n_coarse = noise3(v_rest_pos * 14.5);
 		float n_fine = noise3(v_rest_pos * 36.0);
-		float n_weave = noise2(UV * 210.0);
+		float n_weave = noise2d(UV * 210.0);
 
 		vec2 acc = vec2(0.0);
-		acc = max(acc, eval_hit_mark(v_rest_pos, mark_0, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_hit_mark(v_rest_pos, mark_1, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_hit_mark(v_rest_pos, mark_2, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_hit_mark(v_rest_pos, mark_3, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_hit_mark(v_rest_pos, mark_4, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_hit_mark(v_rest_pos, mark_5, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_hit_mark(v_rest_pos, mark_6, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_hit_mark(v_rest_pos, mark_7, v_is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_hit_mark(v_rest_pos, mark_0, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_hit_mark(v_rest_pos, mark_1, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_hit_mark(v_rest_pos, mark_2, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_hit_mark(v_rest_pos, mark_3, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_hit_mark(v_rest_pos, mark_4, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_hit_mark(v_rest_pos, mark_5, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_hit_mark(v_rest_pos, mark_6, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_hit_mark(v_rest_pos, mark_7, is_cloth, n_coarse, n_fine, n_weave));
 
-		acc = max(acc, eval_zone_wear(v_rest_pos, zone_head, 0.17, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_zone_wear(v_rest_pos, zone_torso, 0.27, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_zone_wear(v_rest_pos, zone_larm, 0.21, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_zone_wear(v_rest_pos, zone_rarm, 0.21, v_is_cloth, n_coarse, n_fine, n_weave));
-		acc = max(acc, eval_zone_wear(v_rest_pos, zone_legs, 0.26, v_is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_zone_wear(v_rest_pos, zone_head, 0.17, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_zone_wear(v_rest_pos, zone_torso, 0.27, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_zone_wear(v_rest_pos, zone_larm, 0.21, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_zone_wear(v_rest_pos, zone_rarm, 0.21, is_cloth, n_coarse, n_fine, n_weave));
+		acc = max(acc, eval_zone_wear(v_rest_pos, zone_legs, 0.26, is_cloth, n_coarse, n_fine, n_weave));
 
 		// Sangre escurriendo desde la cabeza/rostro hacia el cuello y pecho del buzo de manga larga
-		if (v_is_cloth > 0.45 && zone_head.w > 0.18) {
+		if (is_cloth > 0.45 && zone_head.w > 0.18) {
 			vec3 collar_origin = vec3(zone_head.x, zone_head.y - 0.14, zone_head.z + 0.08);
 			float down_c = collar_origin.y - v_rest_pos.y;
 			float max_c = 0.42 * zone_head.w;
@@ -264,7 +282,7 @@ void fragment() {
 		// Nudillos ensangrentados en piel + empapado subiendo por los puños de las mangas largas
 		if (zone_lhand.w > 0.05) {
 			float dl = length(v_rest_pos - zone_lhand.xyz) + (n_fine - 0.5) * 0.032;
-			if (v_is_cloth > 0.45) {
+			if (is_cloth > 0.45) {
 				float cuff_l = smoothstep(0.24, 0.05, dl) * zone_lhand.w;
 				acc.x = max(acc.x, cuff_l * 0.88);
 				acc.y = max(acc.y, cuff_l * smoothstep(0.30, 0.78, n_coarse) * 0.82);
@@ -275,7 +293,7 @@ void fragment() {
 		}
 		if (zone_rhand.w > 0.05) {
 			float dr = length(v_rest_pos - zone_rhand.xyz) + (n_fine - 0.5) * 0.032;
-			if (v_is_cloth > 0.45) {
+			if (is_cloth > 0.45) {
 				float cuff_r = smoothstep(0.24, 0.05, dr) * zone_rhand.w;
 				acc.x = max(acc.x, cuff_r * 0.88);
 				acc.y = max(acc.y, cuff_r * smoothstep(0.30, 0.78, n_coarse) * 0.82);
@@ -285,7 +303,7 @@ void fragment() {
 			}
 		}
 
-		if (v_is_cloth > 0.45) {
+		if (is_cloth > 0.45) {
 			// ROPA EMPAPADA DE SANGRE: absorción capilar irregular en tela de algodón/buzo + oscurecimiento profundo + humedad realista (sin aspecto plástico)
 			float blotch = smoothstep(0.18, 0.82, n_coarse * 0.62 + n_fine * 0.24 + n_weave * 0.14);
 			float wick_w = clamp(acc.x * mix(0.68, 1.12, blotch), 0.0, 1.0);
@@ -324,9 +342,13 @@ void fragment() {
 	}
 
 	ALBEDO = base_albedo;
-	ROUGHNESS = clamp(rough, 0.10, 0.96);
+	ROUGHNESS = sf_filter_roughness(clamp(rough, 0.10, 0.96), NORMAL, normal_var);
 	METALLIC = clamp(metal, 0.0, 1.0);
 	SPECULAR = spec;
 	CLEARCOAT = cc;
 	CLEARCOAT_ROUGHNESS = cc_rough;
+	EMISSION = character_rim(NORMAL, VIEW, INV_VIEW_MATRIX, 1.0 - skin) * (1.0 - clamp(cc * 1.6, 0.0, 0.8));
+	// Dispersión subsuperficial: la luz que entra por el otro lado sale rojiza y ablanda la sombra de la piel.
+	// SSS_STRENGTH da un resultado parecido, pero su pasada a pantalla completa costaba de 1 a 2,5 ms
+	BACKLIGHT = vec3(0.30, 0.075, 0.035) * (skin * sss_strength) * (0.35 + 0.65 * clamp(base_albedo.r * 1.6, 0.0, 1.0));
 }

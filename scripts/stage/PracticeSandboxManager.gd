@@ -908,10 +908,10 @@ func _apply_theme(theme_id: String) -> void:
 	match theme_id:
 		"night_studio":
 			if env != null:
-				env.background_color = Color(0.032, 0.042, 0.062, 1.0)
+				env.background_color = Color(0.052, 0.064, 0.088, 1.0)
 				env.ambient_light_color = Color(0.24, 0.32, 0.44, 1.0)
-				env.ambient_light_energy = 0.55
-				env.fog_light_color = Color(0.035, 0.048, 0.072, 1.0)
+				env.ambient_light_energy = 1.0
+				env.fog_light_color = Color(0.055, 0.069, 0.096, 1.0)
 				env.fog_density = 0.011
 			if _sun_light != null:
 				_sun_light.light_color = Color(0.72, 0.84, 1.0, 1.0)
@@ -949,6 +949,10 @@ func _apply_theme(theme_id: String) -> void:
 				floor_mat.set_shader_parameter(&"base_color", Color(0.955, 0.962, 0.974, 1.0))
 				floor_mat.set_shader_parameter(&"minor_line_color", Color(0.80, 0.83, 0.87, 1.0))
 				floor_mat.set_shader_parameter(&"major_line_color", Color(0.60, 0.65, 0.72, 1.0))
+
+	if env != null:
+		# ACES satura el cuarto blanco con la exposición de los temas oscuros
+		SettingsManager.set_scene_exposure(_world_env, 1.8 if theme_id in ["night_studio", "warm_hall"] else 0.7)
 
 	_refresh_theme_buttons()
 

@@ -586,10 +586,11 @@ func _build_overhead_lighting_and_pipes() -> void:
 		omni.light_energy = float(cfg["energy"])
 		omni.omni_range = float(cfg["range"])
 		omni.omni_attenuation = 1.42
+		omni.light_volumetric_fog_energy = 3.0 # halo de polvo alrededor de cada lámpara
 		omni.shadow_enabled = bool(cfg["shadow"])
 		omni.shadow_bias = 0.032
 		omni.shadow_normal_bias = 0.42
-		omni.shadow_blur = 1.65
+		omni.shadow_blur = 1.8
 		omni.shadow_opacity = 0.94
 		# Atenuación por distancia de sombras: solo las 2-3 lámparas cercanas al jugador renderizan shadow maps a la vez
 		omni.distance_fade_enabled = true

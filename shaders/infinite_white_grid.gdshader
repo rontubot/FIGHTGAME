@@ -5,6 +5,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // Usa coordenadas de mundo (`world_pos.xz`) y derivadas `fwidth` para líneas nítidas sin aliasing
 // y desvanecimiento limpio al horizonte blanco infinito (ultra ligero en WebGL2 y Forward+).
 
+#include "res://shaders/lib/surface_common.gdshaderinc"
+
 uniform vec3 base_color : source_color = vec3(0.955, 0.962, 0.974);
 uniform vec3 minor_line_color : source_color = vec3(0.80, 0.83, 0.87);
 uniform vec3 major_line_color : source_color = vec3(0.60, 0.65, 0.72);
@@ -44,8 +46,10 @@ void fragment() {
 	col = mix(col, major_line_color, major_g * dist_fade);
 	col = mix(col, origin_axis_color, origin_line * 0.55 * dist_fade);
 
-	ALBEDO = col;
-	ROUGHNESS = 0.72;
+	// Desgaste muy leve para que el suelo no parezca plástico liso; se apaga con la distancia
+	float wear = (sf_fbm(wp * 0.7) - 0.5) * dist_fade;
+	ALBEDO = col * (1.0 + wear * 0.12);
+	ROUGHNESS = 0.72 + wear * 0.30;
 	METALLIC = 0.0;
 	SPECULAR = 0.25;
 }

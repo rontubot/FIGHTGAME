@@ -4,28 +4,14 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // Océano nocturno oscuro y peligroso para el Muelle (Stage 3): oleaje animado,
 // micro-ondas de lluvia y reflejos Fresnel de luna y balizas rojas. 100% WebGL2 safe.
 
+#include "res://shaders/lib/surface_common.gdshaderinc"
+#include "res://shaders/lib/planar_reflection.gdshaderinc"
+
 uniform vec3 deep_color : source_color = vec3(0.006, 0.014, 0.024);
 uniform vec3 crest_color : source_color = vec3(0.018, 0.042, 0.062);
 uniform float wave_speed = 0.85;
 
 varying vec3 world_pos;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float noise2d(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-		f.y
-	);
-}
 
 float wave_h(vec2 wp, float t) {
 	float w1 = noise2d(wp * 0.22 + vec2(t * 0.28, -t * 0.19));
@@ -44,11 +30,13 @@ void fragment() {
 	float h0 = wave_h(wp, t);
 	float hx = wave_h(wp + vec2(0.14, 0.0), t);
 	float hz = wave_h(wp + vec2(0.0, 0.14), t);
-	vec2 n_xy = vec2(h0 - hx, h0 - hz) * 3.8;
+	float wave_px = sqrt(max(length(dFdx(wp)) * length(dFdy(wp)), 0.0001));
+	float wave_fade = 1.0 - smoothstep(0.35, 2.4, wave_px);
+	vec2 n_xy = vec2(h0 - hx, h0 - hz) * 3.8 * wave_fade;
 
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.2);
 	ALBEDO = mix(deep_color, crest_color, clamp(h0 * 0.65 + fresnel * 0.55, 0.0, 1.0));
-	ROUGHNESS = mix(0.14, 0.03, fresnel);
+	ROUGHNESS = mix(mix(0.14, 0.03, fresnel), 0.26, 1.0 - wave_fade);
 	METALLIC = 0.16;
 	SPECULAR = 0.95;
 	CLEARCOAT = 0.92;
@@ -56,4 +44,10 @@ void fragment() {
 
 	NORMAL_MAP = vec3(clamp(n_xy.x * 0.5 + 0.5, 0.0, 1.0), clamp(n_xy.y * 0.5 + 0.5, 0.0, 1.0), 1.0);
 	NORMAL_MAP_DEPTH = 0.95;
+
+	// El espejo se calcula a la altura del muelle; con este oleaje la diferencia no se aprecia
+	RADIANCE = vec4(0.0);
+	if (planar_amount > 0.0) {
+		RADIANCE = vec4(pr_reflect(SCREEN_UV, n_xy * 1.6, 0.14) * 0.6, planar_amount * 0.85);
+	}
 }
