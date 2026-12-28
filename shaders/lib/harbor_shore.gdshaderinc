@@ -68,3 +68,20 @@ vec3 bay_water(vec3 wpos, vec3 cam, float t) {
 	col += shore_reflection(wpos, cam, t) * 0.30;
 	return mix(col, WATER_HAZE, 1.0 - exp(-d * 0.0032));
 }
+
+// Barcos, cascos y muelles reflejados en la bahía. Requiere planar_reflection.gdshaderinc.
+// Las olas estiran la imagen hacia quien mira y la rompen más cuanto más lejos está el agua
+vec3 bay_mirror(vec3 wpos, vec3 cam, vec2 screen_uv, float t) {
+	float d = distance(wpos, cam);
+	float near = 1.0 - smoothstep(60.0, 190.0, d);
+	vec2 p = wpos.xz;
+	float a = noise2d(p * 0.60 + vec2(t * 0.55, -t * 0.40)) - 0.5;
+	float b = noise2d(p * 1.70 + vec2(-t * 0.80, t * 0.65)) - 0.5;
+	vec2 uv = vec2(1.0 - screen_uv.x, screen_uv.y) + vec2(a * 0.010 + b * 0.006, a * 0.055 + b * 0.030) * mix(0.35, 1.0, near);
+	vec3 c = vec3(0.0);
+	for (int i = 0; i < 4; i++) {
+		c += min(textureLod(planar_tex, uv + vec2(b * 0.004, (float(i) - 1.5) * 0.011), 0.0).rgb, vec3(3.0));
+	}
+	float graze = pow(1.0 - clamp((cam.y - wpos.y) / d, 0.0, 1.0), 3.0);
+	return c * 0.25 * mix(0.16, 0.62, graze);
+}

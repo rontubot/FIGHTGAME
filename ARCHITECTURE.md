@@ -209,8 +209,11 @@ Cualquier diseñador de niveles o creador de contenido UGC puede construir un es
 ## Muelle (escenario 3): entorno y cierres
 
 - `DocksAtmosphereBuilder.gd` monta el recorrido jugable y sus colisiones. Al final une las cajas quietas por material (`MeshMerge.gd`); quedan sueltas las cajas rompibles, las puertas y los suelos que reflejan.
-- `HarborBackdrop.gd` es todo lo que se ve fuera del recorrido: ciudad, puente, muelles vecinos, faro, boyas y ocho barcos en un circuito cerrado (nunca aparecen ni desaparecen). No tiene colisiones ni luces reales: la iluminación y la bruma están en `harbor_backdrop.gdshader`.
+- `HarborBackdrop.gd` es todo lo que se ve fuera del recorrido: ciudad, puente, muelles vecinos, faro, boyas y ocho barcos en un circuito cerrado (nunca aparecen ni desaparecen). No tiene colisiones ni luces propias. `harbor_backdrop.gdshader` le da texturas, relieve, óxido, humedad y cáusticas; recibe la luna y las lámparas cercanas, y calcula las farolas lejanas y la bruma.
 - `HarborMesh.gd` junta cajas, cilindros y cascos en una sola malla por sector; las luces lejanas van en `MultiMesh` (`harbor_light.gdshader`), cada una con su reflejo en el agua.
+- Reflejos: hay dos `PlanarReflection`, uno al nivel del muelle y otro al del mar para cuando se está en el barco. Sus zonas no se solapan, así que solo trabaja uno a la vez. Solo en calidad Alta.
+- Los enseres (`DocksDressing`) proyectan sombra con cajas sencillas (`ShadowProxies`); las mallas de detalle no, porque bajaban mucho los FPS.
+- Web: el mismo shader se compila con `FLAT_LIGHT` y el fondo va en su propia capa, fuera de las lámparas. Sin eso, cada luz con sombra repinta la ciudad y se pierden las ventanas.
 - La elipse de la orilla está en dos sitios que deben coincidir: `HarborBackdrop.SHORE_*` y `shaders/lib/harbor_shore.gdshaderinc`.
 - `DocksDressing.gd` pone barandas, vallas, verja de entrada, proa y enseres. Sus obstáculos usan `env_wall`: con `env_low_obstacle` el juego los cambiaría por cajas rompibles.
 - Cierres: `_add_invisible_boundary` lleva cada pared desde el fondo del agua (`SEAL_BOTTOM`) hasta el techo (`SEAL_TOP`). Quien caiga al agua vuelve al recorrido (`_rescue_from_water`), tanto el jugador como los rivales.

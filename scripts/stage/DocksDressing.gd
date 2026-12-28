@@ -17,6 +17,7 @@ const OPEN_RAILS: Array[Array] = [
 var _mats: Dictionary[StringName, Material] = {}
 var _meshes: Dictionary[StringName, HarborMesh] = {}
 var _lights: Array[Array] = []
+var _shadow: HarborMesh = HarborMesh.new()
 
 
 ## `mats`: steel, rust, red, blue, green, wood, cabin, hull, yellow, rubber, white, window.
@@ -32,6 +33,9 @@ func build(stage: Node3D, mats: Dictionary[StringName, Material], backdrop: Harb
 	for key: StringName in _meshes:
 		_meshes[key].commit(self, "Dressing_%s" % key, _mats[key])
 	backdrop.commit_lights(self, _lights, "DressingLights")
+	# Sombras con cajas sencillas: las mallas de detalle tienen demasiados triángulos para repetirlas en cada farola
+	var proxy: MeshInstance3D = _shadow.commit(self, "ShadowProxies", _mats[&"steel"], true)
+	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	_meshes.clear()
 
 
@@ -67,6 +71,8 @@ func _rail(a: Vector3, b: Vector3, kerb: float, height: float) -> void:
 	var yaw: float = atan2(dir.x, dir.z)
 	hm.box_at((a + b) * 0.5 + Vector3.UP * kerb * 0.5, Vector3(0.24, kerb, len_m), Color.WHITE, 0, 0.0, yaw)
 	var posts: int = maxi(1, roundi(len_m / 1.75))
+	_shadow.box_at((a + b) * 0.5 + Vector3.UP * kerb * 0.5, Vector3(0.24, kerb, len_m), Color.WHITE, 0, 0.0, yaw)
+	_shadow.beam(a + Vector3.UP * (height - 0.03), b + Vector3.UP * (height - 0.03), 0.085, Color.WHITE)
 	for i: int in posts + 1:
 		var p: Vector3 = a.lerp(b, float(i) / float(posts))
 		hm.box_at(p + Vector3.UP * height * 0.5, Vector3(0.09, height, 0.09), Color.WHITE)
@@ -99,6 +105,7 @@ func _yard_walls() -> void:
 		[-7.0, 2.0, 5.9, 1, &"green"], [-7.1, 10.2, 6.0, 2, &"blue"], [-7.0, -11.2, 5.8, 1, &"rust"],
 		[7.0, 14.6, 6.0, 1, &"rust"], [7.1, -1.2, 6.0, 2, &"blue"], [7.0, -11.0, 5.8, 1, &"red"]]
 	for s: Array in stacks:
+		_shadow.box_at(Vector3(float(s[0]), 2.8 + 1.31 + float(int(s[3]) - 1) * 2.62, float(s[1])), Vector3(2.4, 2.58, float(s[2])), Color.WHITE)
 		_m(s[4] as StringName).box_at(Vector3(float(s[0]), 2.8 + 1.31 + float(int(s[3]) - 1) * 2.62, float(s[1])), Vector3(2.4, 2.58, float(s[2])), Color.WHITE)
 	_fence(Vector3(-5.95, 2.8, -8.2), Vector3(-5.95, 2.8, -1.1), 1.7, Vector3.RIGHT)
 	_fence(Vector3(-5.95, 2.8, 14.9), Vector3(-5.95, 2.8, 18.0), 1.7, Vector3.RIGHT)
@@ -259,6 +266,7 @@ func _solid(node_name: String, pos: Vector3, size: Vector3) -> void:
 	body.add_child(col)
 	add_child(body)
 	body.position = pos + Vector3.UP * size.y * 0.5
+	_shadow.box_at(body.position, size * Vector3(0.92, 1.0, 0.92), Color.WHITE)
 
 
 func _drums(pos: Vector3, count: int) -> void:
@@ -341,6 +349,13 @@ func _vent(pos: Vector3) -> void:
 func _lifebuoys() -> void:
 	for spot: Array in [[Vector3(5.70, 0.86, -25.2), Vector3.LEFT], [Vector3(6.28, DECK_Y + 0.98, -55.4), Vector3.LEFT], [Vector3(-6.28, DECK_Y + 0.98, -63.0), Vector3.RIGHT], [Vector3(-5.82, BRIDGE_Y + 0.84, -91.0), Vector3.RIGHT], [Vector3(5.82, BRIDGE_Y + 0.84, -94.6), Vector3.LEFT]]:
 		_m(&"orange").ring(spot[0] as Vector3, spot[1] as Vector3, 0.27, 0.11, 14, Color.WHITE)
+		# Cuatro bandas blancas
+		for k: int in 4:
+			var a: float = PI * 0.25 + PI * 0.5 * float(k)
+			var side: Vector3 = (spot[1] as Vector3).cross(Vector3.UP)
+			var r: Vector3 = side * cos(a) + Vector3.UP * sin(a)
+			var t: Vector3 = -side * sin(a) + Vector3.UP * cos(a)
+			_m(&"white").beam((spot[0] as Vector3) + r * 0.27 - t * 0.05, (spot[0] as Vector3) + r * 0.27 + t * 0.05, 0.125, Color.WHITE)
 
 
 ## Guirnaldas de bombillas: marcan los pasillos y rompen el negro del cielo.

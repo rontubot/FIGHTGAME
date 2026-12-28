@@ -16,6 +16,8 @@ var plane_y: float = 0.0
 var _floors: Array[MeshInstance3D] = []
 var _materials: Array[ShaderMaterial] = []
 var _bounds: AABB
+## Zona fija donde funciona, si no hay suelos que la definan (agua del mar vista desde el barco)
+var _area: AABB
 var _probes: Array[ReflectionProbe] = []
 var _view: SubViewport = null
 var _cam: Camera3D = null
@@ -24,12 +26,13 @@ var _active: bool = false
 
 
 ## `floors`: mallas con charcos a la altura `height`. `extra`: otros materiales que también muestran el reflejo.
-static func attach(stage: Node3D, floors: Array[MeshInstance3D], height: float, extra: Array[ShaderMaterial] = []) -> PlanarReflection:
+static func attach(stage: Node3D, floors: Array[MeshInstance3D], height: float, extra: Array[ShaderMaterial] = [], area: AABB = AABB()) -> PlanarReflection:
 	var node: PlanarReflection = PlanarReflection.new()
 	node.name = "PlanarReflection"
 	node.plane_y = height
 	node._floors = floors
 	node._materials = extra.duplicate()
+	node._area = area
 	stage.add_child(node)
 	return node
 
@@ -45,6 +48,8 @@ func _ready() -> void:
 		if m != null and not _materials.has(m):
 			_materials.append(m)
 	_bounds = _bounds.grow(ACTIVE_MARGIN)
+	if _area.has_volume():
+		_bounds = _area
 
 
 func _process(_delta: float) -> void:
@@ -67,6 +72,9 @@ func _set_active(on: bool) -> void:
 	for f: MeshInstance3D in _floors:
 		f.layers = LAYER_FLOOR if on else LAYER_HIDDEN
 	for m: ShaderMaterial in _materials:
+		# Si otro espejo ya se ha quedado con este material, no se lo quita
+		if not on and m.get_shader_parameter(&"planar_tex") != _view.get_texture():
+			continue
 		m.set_shader_parameter(&"planar_tex", _view.get_texture() if on else null)
 		m.set_shader_parameter(&"planar_amount", 1.0 if on else 0.0)
 

@@ -13,10 +13,12 @@ var _n: PackedVector3Array = PackedVector3Array()
 var _c: PackedColorArray = PackedColorArray()
 var _uv: PackedVector2Array = PackedVector2Array()
 var _uv2: PackedVector2Array = PackedVector2Array()
+## Medidas de la cara (m): el shader las usa para gastar los cantos
+var _size: PackedFloat32Array = PackedFloat32Array()
 
 
 ## Cuadrilátero a-b (base) y d-c (techo). `out` indica hacia dónde mira.
-func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, out: Vector3, col: Color, kind: int = Kind.PLAIN, seed_v: float = 0.0) -> void:
+func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, out: Vector3, col: Color, kind: int = Kind.PLAIN, seed_v: float = 0.0, normals: PackedVector3Array = PackedVector3Array()) -> void:
 	var cr: Vector3 = (b - a).cross(c - a)
 	if cr.length_squared() < 0.000001:
 		cr = (c - a).cross(d - a)
@@ -28,10 +30,12 @@ func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, out: Vector3, col: Col
 	var n: Vector3 = cr.normalized() * (1.0 if cr.dot(out) > 0.0 else -1.0)
 	for i: int in order:
 		_v.append(pts[i])
-		_n.append(n)
+		_n.append(n if normals.is_empty() else normals[i])
 		_c.append(col)
 		_uv.append(uvs[i])
 		_uv2.append(Vector2(float(kind), seed_v))
+		_size.append(w)
+		_size.append(h)
 
 
 ## Caja centrada en `xf`.
@@ -69,7 +73,7 @@ func cylinder(pos: Vector3, r_bottom: float, r_top: float, height: float, sides:
 		var d0: Vector3 = Vector3(cos(a0), 0.0, sin(a0))
 		var d1: Vector3 = Vector3(cos(a1), 0.0, sin(a1))
 		var up: Vector3 = Vector3.UP * height
-		quad(pos + d0 * r_bottom, pos + d1 * r_bottom, pos + d1 * r_top + up, pos + d0 * r_top + up, d0 + d1, col, kind)
+		quad(pos + d0 * r_bottom, pos + d1 * r_bottom, pos + d1 * r_top + up, pos + d0 * r_top + up, d0 + d1, col, kind, 0.0, PackedVector3Array([d0, d1, d1, d0]))
 		quad(pos + up, pos + d0 * r_top + up, pos + d1 * r_top + up, pos + up, Vector3.UP, col, kind)
 
 
@@ -77,10 +81,19 @@ func cylinder(pos: Vector3, r_bottom: float, r_top: float, height: float, sides:
 func ring(pos: Vector3, axis: Vector3, radius: float, thick: float, sides: int, col: Color) -> void:
 	var u: Vector3 = axis.cross(Vector3.UP if absf(axis.y) < 0.9 else Vector3.RIGHT).normalized()
 	var w: Vector3 = axis.cross(u).normalized()
+	var tube: int = 6
 	for i: int in sides:
-		var a0: float = TAU * float(i) / float(sides)
-		var a1: float = TAU * float(i + 1) / float(sides)
-		beam(pos + (u * cos(a0) + w * sin(a0)) * radius, pos + (u * cos(a1) + w * sin(a1)) * radius, thick, col)
+		var r0: Vector3 = u * cos(TAU * float(i) / float(sides)) + w * sin(TAU * float(i) / float(sides))
+		var r1: Vector3 = u * cos(TAU * float(i + 1) / float(sides)) + w * sin(TAU * float(i + 1) / float(sides))
+		for k: int in tube:
+			var c0: Vector2 = Vector2.from_angle(TAU * float(k) / float(tube))
+			var c1: Vector2 = Vector2.from_angle(TAU * float(k + 1) / float(tube))
+			var n00: Vector3 = r0 * c0.x + axis * c0.y
+			var n10: Vector3 = r1 * c0.x + axis * c0.y
+			var n11: Vector3 = r1 * c1.x + axis * c1.y
+			var n01: Vector3 = r0 * c1.x + axis * c1.y
+			var t: float = thick * 0.5
+			quad(pos + r0 * radius + n00 * t, pos + r1 * radius + n10 * t, pos + r1 * radius + n11 * t, pos + r0 * radius + n01 * t, n00 + n11, col, Kind.PLAIN, 0.0, PackedVector3Array([n00, n10, n11, n01]))
 
 
 ## Casco con proa afilada hacia -Z y popa plana en +Z. `y0` es el fondo y `height` la altura de la borda.
@@ -128,8 +141,9 @@ func commit(parent: Node3D, node_name: String, mat: Material, shadows: bool = fa
 	arrays[Mesh.ARRAY_COLOR] = _c
 	arrays[Mesh.ARRAY_TEX_UV] = _uv
 	arrays[Mesh.ARRAY_TEX_UV2] = _uv2
+	arrays[Mesh.ARRAY_CUSTOM0] = _size
 	var mesh: ArrayMesh = ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	mesh.surface_set_material(0, mat)
 	var node: MeshInstance3D = MeshInstance3D.new()
 	node.name = node_name

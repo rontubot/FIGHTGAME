@@ -129,7 +129,11 @@ func _attach_planar_reflection() -> void:
 		floors.append(get_node("DocksArchitecture/" + slab).find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D)
 	var ocean: MeshInstance3D = get_node("DocksArchitecture/HarborOcean") as MeshInstance3D
 	var water: Array[ShaderMaterial] = [ocean.get_active_material(0) as ShaderMaterial]
-	PlanarReflection.attach(self, floors, 0.0, water)
+	water.append((get_node("HarborBackdrop/BayWater") as MeshInstance3D).mesh.surface_get_material(0) as ShaderMaterial)
+	# Dos espejos que nunca coinciden: uno al nivel del muelle y otro al del mar cuando se está en el barco
+	PlanarReflection.attach(self, floors, 0.0, water, AABB(Vector3(-20.0, -2.0, -46.0), Vector3(40.0, 30.0, 80.0)))
+	var none: Array[MeshInstance3D] = []
+	PlanarReflection.attach(self, none, WATER_Y, water, AABB(Vector3(-20.0, WATER_Y, -130.0), Vector3(40.0, 40.0, 83.9)))
 
 
 func _build_ocean_and_pier_architecture() -> void:
@@ -578,12 +582,15 @@ func _build_harbor_surroundings() -> void:
 		&"cabin": _make_gritty_dock_mat(2, Color(0.46, 0.48, 0.50, 1.0), Color(0.22, 0.14, 0.09, 1.0), 0.45, 0.52, 0.46, 0.60, 0.24),
 		&"hull": _make_gritty_dock_mat(2, Color(0.18, 0.20, 0.23, 1.0), Color(0.24, 0.11, 0.05, 1.0), 0.38, 0.68, 0.55, 0.52, 0.62),
 		&"yellow": _make_gritty_dock_mat(2, Color(0.76, 0.56, 0.16, 1.0), Color(0.24, 0.12, 0.05, 1.0), 0.48, 0.55, 0.48, 0.52, 0.30),
-		&"orange": _make_mat(Color(0.72, 0.24, 0.07, 1.0), 0.55, 0.0, 0.25),
-		&"white": _make_mat(Color(0.62, 0.63, 0.62, 1.0), 0.55, 0.15, 0.2),
-		&"rubber": _make_mat(Color(0.035, 0.035, 0.04, 1.0), 0.82, 0.0, 0.0),
+		&"orange": _make_gritty_dock_mat(2, Color(1.9, 0.52, 0.14, 1.0), Color(0.30, 0.12, 0.06, 1.0), 0.62, 0.40, 0.58, 0.52, 0.05),
+		&"white": _make_gritty_dock_mat(2, Color(1.7, 1.75, 1.75, 1.0), Color(0.24, 0.13, 0.07, 1.0), 0.62, 0.60, 0.55, 0.50, 0.25),
+		&"rubber": _make_gritty_dock_mat(2, Color(0.10, 0.10, 0.11, 1.0), Color(0.06, 0.055, 0.05, 1.0), 0.90, 0.60, 0.62, 0.74, 0.0),
 		&"window": window,
 		&"mesh": wire,
 	}
+	# El agua también ilumina lo que cuelga sobre ella
+	for key: StringName in [&"steel", &"hull", &"rubber", &"wood"]:
+		_add_water_caustics(mats[key], 3.4, 2.6)
 	var dressing: DocksDressing = DocksDressing.new()
 	dressing.name = "DocksDressing"
 	add_child(dressing)

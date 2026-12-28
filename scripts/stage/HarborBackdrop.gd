@@ -4,6 +4,7 @@ extends Node3D
 ## y barcos que navegan en un circuito cerrado. Solo decorado: no tiene colisiones ni luces reales.
 ## Cada sector es una malla única (HarborMesh) y todas las luces lejanas van en MultiMesh, así que cuesta pocos dibujos.
 
+const BACKDROP_LAYER: int = 1 << 17
 const WATER_Y: float = -1.75
 ## La misma orilla que `shaders/lib/harbor_shore.gdshaderinc`, para que los reflejos caigan bajo los edificios
 const SHORE_CENTER: Vector2 = Vector2(0.0, -45.0)
@@ -37,6 +38,18 @@ func _ready() -> void:
 	_rng.seed = 40417
 	_mat = ShaderMaterial.new()
 	_mat.shader = load("res://shaders/harbor_backdrop.gdshader") as Shader
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		var flat_shader: Shader = Shader.new()
+		flat_shader.code = _mat.shader.code.replace("shader_type spatial;", "shader_type spatial;\n#define FLAT_LIGHT")
+		_mat.shader = flat_shader
+		_skip_real_lights.call_deferred()
+	for slot: Array in [["metal", "dumpster"], ["stone", "dock_concrete"], ["brick", "brick"]]:
+		_mat.set_shader_parameter(slot[0] + "_albedo", load("res://assets/textures/pbr/%s_albedo.jpg" % slot[1]))
+		_mat.set_shader_parameter(slot[0] + "_normal", load("res://assets/textures/pbr/%s_normal.png" % slot[1]))
+	_mat.set_shader_parameter(&"stone_orm", load("res://assets/textures/pbr/dock_concrete_orm.png"))
+	_mat.set_shader_parameter(&"caustic_strength", 2.6)
+	_mat.set_shader_parameter(&"caustic_level", WATER_Y)
+	_mat.set_shader_parameter(&"caustic_reach", 3.2)
 	_light_mat = ShaderMaterial.new()
 	_light_mat.shader = load("res://shaders/harbor_light.gdshader") as Shader
 	_build_water()
@@ -47,6 +60,7 @@ func _ready() -> void:
 	_build_east_pier()
 	_build_lighthouse()
 	_build_buoys()
+	_build_mist()
 	commit_lights(self, _lights, "HarborLights")
 	_lights = []
 	_build_lane()
@@ -142,6 +156,7 @@ func _build_city() -> void:
 			var hm: HarborMesh = sectors[int(floorf(wrapf(a, 0.0, TAU) / (PI * 0.5))) % 4]
 			var top: float = pos.y + 2.0 + h
 			hm.box_at(pos + Vector3(0.0, 2.0 + h * 0.5, 0.0), Vector3(w, h, w * 0.8), col, HarborMesh.Kind.CITY, sd, yaw)
+			_roof_clutter(hm, Vector3(pos.x, top, pos.z), w, yaw, li)
 			if li > 0 and h > 34.0:
 				# Remate escalonado y antena con baliza
 				var ch: float = h * _rng.randf_range(0.08, 0.20)
@@ -179,6 +194,54 @@ func _build_city() -> void:
 			_light(_shore_point(a, 1.72) + Vector3(0.0, _rng.randf_range(5.0, 14.0), 0.0), WARM, 2.4)
 	for i: int in 4:
 		sectors[i].commit(self, "City_%d" % i, _mat)
+
+
+## Cornisa, casetas, depósitos y máquinas: rompen la silueta de caja de cada azotea.
+func _roof_clutter(hm: HarborMesh, top: Vector3, w: float, yaw: float, layer: int) -> void:
+	var b: Basis = Basis(Vector3.UP, yaw)
+	var grey: Color = Color(0.30, 0.31, 0.33)
+	hm.box_at(top + Vector3(0.0, 0.25, 0.0), Vector3(w * 1.05, 0.9, w * 0.85), grey, HarborMesh.Kind.PLAIN, 0.0, yaw)
+	for k: int in _rng.randi_range(1, 3):
+		var off: Vector3 = b * Vector3(_rng.randf_range(-0.36, 0.36) * w, 0.0, _rng.randf_range(-0.28, 0.28) * w)
+		var s: Vector3 = Vector3(_rng.randf_range(1.6, 4.0), _rng.randf_range(1.4, 3.2), _rng.randf_range(1.6, 3.4))
+		hm.box_at(top + off + Vector3(0.0, 0.7 + s.y * 0.5, 0.0), s, grey, HarborMesh.Kind.PLAIN, float(k), yaw)
+	if layer == 1 and _rng.randf() < 0.35:
+		var at: Vector3 = top + b * Vector3(w * 0.25, 0.0, -w * 0.2)
+		for x: float in [-1.0, 1.0]:
+			for z: float in [-1.0, 1.0]:
+				hm.beam(at + Vector3(x, 0.4, z), at + Vector3(x, 3.4, z), 0.25, grey)
+		hm.cylinder(at + Vector3(0.0, 3.4, 0.0), 1.7, 1.7, 3.0, 10, Color(0.36, 0.26, 0.18))
+		hm.cylinder(at + Vector3(0.0, 6.4, 0.0), 1.9, 0.1, 1.3, 10, grey)
+
+
+## Web: el fondo vive en su propia capa y las lámparas del muelle no lo tocan. Si no, cada luz con sombra lo repinta entero.
+func _skip_real_lights() -> void:
+	for g: GeometryInstance3D in find_children("*", "GeometryInstance3D", true, false):
+		g.layers = BACKDROP_LAYER
+	for l: Light3D in get_parent().find_children("*", "Light3D", true, false):
+		l.light_cull_mask &= ~BACKDROP_LAYER
+
+
+## Dos anillos de niebla baja entre los barcos y la ciudad.
+func _build_mist() -> void:
+	for ring: Array in [[0.93, 26.0, 0.62, 1.0], [0.70, 11.0, 0.42, -1.6]]:
+		var hm: HarborMesh = HarborMesh.new()
+		var steps: int = 64
+		var run: float = 0.0
+		for i: int in steps:
+			var p0: Vector3 = _shore_point(TAU * float(i) / float(steps), float(ring[0])) + Vector3.UP * 0.2
+			var p1: Vector3 = _shore_point(TAU * float(i + 1) / float(steps), float(ring[0])) + Vector3.UP * 0.2
+			var up: Vector3 = Vector3.UP * float(ring[1])
+			var first: int = hm._v.size()
+			hm.quad(p0, p1, p1 + up, p0 + up, Vector3(-p0.x, 0.0, SHORE_CENTER.y - p0.z), Color.WHITE)
+			for k: int in range(first, hm._v.size()):
+				hm._uv[k] = Vector2(run + hm._uv[k].x, hm._uv[k].y / float(ring[1]))
+			run += p0.distance_to(p1)
+		var m: ShaderMaterial = ShaderMaterial.new()
+		m.shader = load("res://shaders/harbor_mist.gdshader") as Shader
+		m.set_shader_parameter(&"density", float(ring[2]))
+		m.set_shader_parameter(&"drift", float(ring[3]))
+		hm.commit(self, "Mist", m)
 
 
 func _build_bridge() -> void:

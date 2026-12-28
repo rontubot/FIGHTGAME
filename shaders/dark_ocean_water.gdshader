@@ -46,19 +46,17 @@ void fragment() {
 	NORMAL_MAP = vec3(clamp(n_xy.x * 0.5 + 0.5, 0.0, 1.0), clamp(n_xy.y * 0.5 + 0.5, 0.0, 1.0), 1.0);
 	NORMAL_MAP_DEPTH = 0.95;
 
-	// El espejo se calcula a la altura del muelle; con este oleaje la diferencia no se aprecia
 	RADIANCE = vec4(0.0);
-	if (planar_amount > 0.0) {
-		RADIANCE = vec4(pr_reflect(SCREEN_UV, n_xy * 1.6, 0.14) * 0.26, planar_amount * 0.85);
-	}
 
 	// De cerca es agua iluminada por el muelle; a media distancia se funde con el agua de la bahía
 	float away = smoothstep(9.0, 38.0, distance(world_pos, CAMERA_POSITION_WORLD));
 	EMISSION = bay_water(world_pos, CAMERA_POSITION_WORLD, t) * mix(0.55, 1.0, away);
+	if (planar_amount > 0.0) {
+		EMISSION += bay_mirror(world_pos, CAMERA_POSITION_WORLD, SCREEN_UV, t) * planar_amount;
+	}
 	ALBEDO *= 1.0 - away;
 	SPECULAR *= 1.0 - away;
 	METALLIC *= 1.0 - away;
 	CLEARCOAT *= 1.0 - away;
-	RADIANCE.rgb *= 1.0 - away;
-	if (planar_amount <= 0.0) RADIANCE = vec4(0.0, 0.0, 0.0, away);
+	RADIANCE = vec4(0.0, 0.0, 0.0, max(away, planar_amount * 0.85));
 }
