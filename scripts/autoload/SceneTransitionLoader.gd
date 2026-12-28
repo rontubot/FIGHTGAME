@@ -170,6 +170,9 @@ func load_scene(
 	if change_err != OK:
 		tree.change_scene_to_file(scene_path)
 	await _wait_frames(3)
+	# La escena anterior pudo pausar mientras se cargaba esta (el tutorial congela el tiempo)
+	tree.paused = false
+	Engine.time_scale = 1.0
 
 	# 4. Calentamiento GPU/Shaders/Física (compila shaders WebGL2/Vulkan y estabiliza FPS antes de abrir)
 	if is_stage:

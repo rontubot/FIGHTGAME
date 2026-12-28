@@ -61,7 +61,7 @@ func _evaluate_escalation_waves() -> void:
 
 func _physics_process(delta: float) -> void:
 	_tidy_bodies(delta)
-	if not _running:
+	if not _running or is_intro_playing():
 		return
 	if _start_timer > 0.0:
 		_start_timer -= delta

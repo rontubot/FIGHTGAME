@@ -56,10 +56,11 @@ res://
     ├── stage/
     │   ├── StageWaveResource.gd      # Resource de configuración de fases y oleadas de un stage
     │   ├── StageFlowManager.gd       # Máquina de estados reutilizable de 4 fases (Exploración -> Cierre)
+    │   ├── StageIntro.gd             # Entrada de todos los escenarios: cámara quieta, el jugador entra de costado y la cámara pasa a su espalda (se salta con cualquier tecla)
     │   ├── EnemySpawner.gd           # Punto de aparición parametrizable por arquetipo
     │   ├── SurvivalStageManager.gd   # La Jaula: entrada de rivales sin final, presión por tiempo, jefes y récord (reglas en stage_05_cage.json)
     │   ├── CageAtmosphereBuilder.gd  # La Jaula: octógono, portones con túnel, gradas y luces
-    │   ├── TutorialStageManager.gd   # La Plaza (tutorial): guion de lecciones; congela con `paused` y espera la tecla que enseña. Rivales con `set_scripted_pursuit`
+    │   ├── TutorialStageManager.gd   # La Plaza (tutorial): guion de lecciones; congela con `paused` y espera la tecla que enseña. Cada tecla (y su aviso) está cerrada hasta su lección: `takedown_locked`, `input_gate`. Rivales con `set_scripted_pursuit`
     │   ├── PlazaAtmosphereBuilder.gd # La Plaza: monumento, mercadillo, farolas y bocacalles por donde entran los rivales
     │   ├── ArenaCrowd.gd             # Público: cuerpos (MultiMesh) y sonido movidos por una emoción compartida
     │   └── StageTriggerZone.gd       # Area3D detonante de fases / encuentros

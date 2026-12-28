@@ -79,6 +79,8 @@ var suppress_combat_actions: bool = false
 ## Escenas guiadas (tutorial): con `input_blocked_by_ui` activo, el cuerpo camina solo a esta velocidad y sigue a la cámara.
 var scripted_walk_velocity: Vector3 = Vector3.ZERO
 var scripted_control: bool = false
+## Hacia dónde mira el cuerpo mientras va guiado; cero = hacia donde mira la cámara.
+var scripted_facing: Vector3 = Vector3.ZERO
 ## Filtro opcional de acciones (`func(event) -> bool`): si devuelve false, esa pulsación se ignora. La cámara nunca se filtra.
 var input_gate: Callable = Callable()
 var _platform_push_timer: float = 0.0
@@ -332,7 +334,11 @@ func _physics_process(delta: float) -> void:
 		if scripted_control:
 			_update_combat_readiness()
 			if combat_component.can_move():
-				_align_body_to_mouse(delta)
+				if scripted_facing.length_squared() > 0.001:
+					turn_visual_to_yaw(atan2(-scripted_facing.x, -scripted_facing.z), body_follow_mouse_speed, delta)
+				else:
+					_align_body_to_mouse(delta)
+			_update_combat_camera_zoom(delta)
 		drive_planar(scripted_walk_velocity if scripted_control and combat_component.can_move() else Vector3.ZERO, 14.0, delta)
 		apply_gravity(delta)
 		move_and_slide()

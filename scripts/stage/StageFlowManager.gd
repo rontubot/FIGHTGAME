@@ -16,6 +16,8 @@ signal stage_completed(stage_id: StringName, next_stage_scene: String)
 
 var stage_config: StageWaveResource = null
 var current_phase: CombatEnums.StagePhase = CombatEnums.StagePhase.EXPLORATION
+## Entrada con cámara fija; null si el escenario no la usa
+var intro: StageIntro = null
 
 var _player: PlayerController = null
 var _enemies_container: Node = null
@@ -44,6 +46,20 @@ func _ready() -> void:
 
 	# Fase 1: Exploración / Tensión en el callejón
 	_enter_phase_exploration()
+	if _player != null:
+		intro = StageIntro.new()
+		add_child(intro)
+		_configure_intro()
+		intro.begin(_player)
+
+
+## Para que un escenario ajuste la entrada antes de empezar.
+func _configure_intro() -> void:
+	pass
+
+
+func is_intro_playing() -> bool:
+	return intro != null and intro.is_playing
 
 
 func _exit_tree() -> void:

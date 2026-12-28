@@ -10,6 +10,9 @@ const DONE: Color = Color(0.42, 0.90, 0.58)
 @export var hud_path: NodePath
 @export var pause_menu_path: NodePath
 
+## Calla los avisos de teclas del HUD aunque no haya panel (lecciones que aún no han explicado esas teclas)
+var mute_hud_keys: bool = true
+
 var _hud: CombatHUD = null
 var _menu: StagePauseMenu = null
 var _dim: ColorRect = null
@@ -70,7 +73,7 @@ func _process(delta: float) -> void:
 		_toast_left -= delta
 	_toast_box.modulate.a = move_toward(_toast_box.modulate.a, 1.0 if _toast_left > 0.0 and not _is_frozen else 0.0, delta * 5.0)
 	if _hud != null:
-		_hud.set_key_prompt_suppressed(_card.visible)
+		_hud.set_key_prompt_suppressed(_card.visible or mute_hud_keys)
 	if _is_frozen:
 		for cap: KeyCap in _caps:
 			cap.pulse = 0.5 + 0.5 * sin(_t * 5.0)

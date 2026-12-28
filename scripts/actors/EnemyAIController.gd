@@ -2707,6 +2707,15 @@ func _on_enemy_state_changed(old_state: CombatEnums.CombatState, new_state: Comb
 	_refresh_debug_label()
 
 
+func refresh_finisher_prompt() -> void:
+	_refresh_debug_label()
+
+
+func _is_takedown_locked() -> bool:
+	var p: FighterBase = CombatDirector.player_target
+	return p != null and is_instance_valid(p) and p.combat_component != null and p.combat_component.takedown_locked
+
+
 func _refresh_debug_label() -> void:
 	if status_label != null:
 		status_label.visible = false
@@ -2737,7 +2746,7 @@ func _refresh_debug_label() -> void:
 		return
 
 	# Indicador 3D de Finalización [F] con exactamente la misma línea gráfica Noir que [E]
-	if combat_component.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN:
+	if combat_component.current_state == CombatEnums.CombatState.STRUCTURE_BROKEN and not _is_takedown_locked():
 		if _finisher_prompt_mode != 1:
 			_finisher_prompt_mode = 1
 			var dur: float = maxf(1.2, combat_component.structure_broken_duration)

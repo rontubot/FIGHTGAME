@@ -22,6 +22,14 @@ var _pulse_time: float = 0.0
 var _last_drawn_bar_val: float = -1.0
 
 
+## Con true no se muestra el aviso de contraataque (el tutorial aún no lo ha explicado o no toca usarlo).
+var muted: bool = false:
+	set(v):
+		muted = v
+		if v:
+			hide_prompt()
+
+
 func _ready() -> void:
 	top_level = true
 	visible = false
@@ -38,6 +46,8 @@ func is_showing_result_flash() -> bool:
 
 
 func show_counter_opportunity(attacker: Node3D, plan: Dictionary, window_duration: float) -> void:
+	if muted:
+		return
 	_tracked_attacker = attacker
 	_active = true
 	_is_result_flash = false

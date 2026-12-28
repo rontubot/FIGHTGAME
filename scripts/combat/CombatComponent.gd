@@ -192,6 +192,8 @@ var _is_lucidity_slowmo_active: bool = false
 var _env_counter_combo_toggle: int = 0
 var _env_grapple_slam_cooldown: float = 0.0
 var auto_revive_in_practice: bool = false
+## El tutorial lo activa hasta explicar el remate [F]: ni se puede usar ni se anuncia.
+var takedown_locked: bool = false
 var _practice_revive_invuln_timer: float = 0.0
 
 
@@ -961,7 +963,7 @@ func notify_critical_incoming_opportunity() -> void:
 
 
 func find_stealth_takedown_candidate() -> Node3D:
-	if owner_body == null or not is_inside_tree():
+	if takedown_locked or owner_body == null or not is_inside_tree():
 		return null
 	var tree: SceneTree = get_tree()
 	if tree == null:
@@ -3340,6 +3342,8 @@ func find_soft_lock_target(input_dir_world: Vector3, max_range: float) -> Node3D
 
 
 func find_takedown_candidate(input_dir_world: Vector3) -> Node3D:
+	if takedown_locked:
+		return null
 	if threat_perception != null:
 		var vis_cand: Node3D = threat_perception.get_best_visible_target(takedown_range, true, true)
 		if vis_cand != null and not _is_node_boss(vis_cand):

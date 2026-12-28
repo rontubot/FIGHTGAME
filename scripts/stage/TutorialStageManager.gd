@@ -20,6 +20,8 @@ const GATED: Array[StringName] = [
 ## Segundos antes del impacto en los que se congela la imagen: el puño ya viene, pero aún se puede esquivar
 const FREEZE_BEFORE_HIT: float = 0.04
 const STRIKE_DISTANCE: float = 1.15
+## Junto al monumento, a la luz de una farola: a la vista desde la cámara de entrada
+const FIRST_RIVAL_POS: Vector3 = Vector3(3.2, 0.05, 2.4)
 
 @export var plaza_path: NodePath
 @export var overlay_path: NodePath
@@ -61,12 +63,18 @@ func _ready() -> void:
 	_pc.attack_started.connect(_on_player_attack_started)
 	_player.dodge_component.dodge_started.connect(_on_player_dodge_started)
 	_player.input_gate = _gate_input
+	_pc.takedown_locked = true
+	_player.dodge_component.floating_prompt.muted = true
 	# Junto a una mesa o caja, SHIFT la salta: también vale como salida
 	_player.environment_action_performed.connect(func(kind: StringName) -> void:
 		if lesson == &"practice" and kind == EnvironmentInteractionComponent.GROUP_LOW_OBSTACLE:
 			_dashes += 1
 	)
 	_run()
+
+
+func _configure_intro() -> void:
+	intro.keep_control = true
 
 
 func _process(delta: float) -> void:
@@ -129,31 +137,24 @@ func get_clear_texts() -> Dictionary:
 ## --- Guion --------------------------------------------------------------------------------------
 
 func _run() -> void:
-	_block_player(true)
-	while SceneTransitionLoader != null and SceneTransitionLoader.is_loading():
-		await _tick
-	await _wait(0.6)
-
-	# 1. Camina solo por la plaza; alguien sale de la oscuridad corriendo hacia él
+	# 1. Entra en la plaza con alguien ya esperándole en plano, que echa a correr hacia él en cuanto llega
 	lesson = &"dodge"
-	_player.scripted_walk_velocity = Vector3(0.0, 0.0, -1.6)
-	await _wait(2.4)
-	var first: EnemyAIController = _spawn(&"rusher", _plaza.get_entries()[0], 1.0, 1.0)
-	_send(first, 5.6)
-	await _wait(0.9)
-	_camera_target = first
-	while _flat_distance(first) > 5.0:
-		await _tick
-	_player.scripted_walk_velocity = Vector3.ZERO
+	var first: EnemyAIController = _spawn(&"rusher", FIRST_RIVAL_POS, 1.0, 1.0)
+	CombatDirector.unregister_enemy(first)
+	first.rotate_visual_toward(_player.global_position - first.global_position, 1.0)
+	if intro != null and intro.is_playing:
+		await intro.settling
 	_player.set_exploration_mode(false)
-	_player.transition_camera_spring(stage_config.combat_spring_length, 0.5, -10.0)
+	_send(first, 5.6)
+	if intro != null and intro.is_playing:
+		await intro.finished
+	_block_player(true)
+	_camera_target = first
 	await _strike_until_impact(first)
-	_player.dodge_component.floating_prompt.hide_prompt()
 	await _freeze(&"dodge", ["ESPACIO"], "¡ESQUIVA!", "Pulsa justo antes de que llegue el golpe y tu cuerpo se aparta solo.", true)
 	_block_player(false)
 	_rearm_threat(first)
 	_pc.request_smart_tap_dodge(Vector2.ZERO)
-	_player.dodge_component.floating_prompt.hide_prompt()
 	_allow([])
 	await _wait(0.9)
 	while _player.dodge_component.counter_ready or not first.combat_component.can_move():
@@ -171,6 +172,7 @@ func _run() -> void:
 	_block_player(true)
 	var second: EnemyAIController = _spawn(&"brawler", _nearest_entry(), 2.0, 3.0)
 	_send(second, 5.0)
+	_player.dodge_component.floating_prompt.muted = false
 	_camera_target = second
 	await _walk_to_surface()
 	await _strike_until_impact(second)
@@ -178,6 +180,7 @@ func _run() -> void:
 	_block_player(false)
 	_rearm_threat(second)
 	_pc.try_arkham_counter()
+	_player.dodge_component.floating_prompt.muted = true
 	_allow([])
 	await _wait(1.2)
 	while _pc.current_state == CombatEnums.CombatState.COUNTERING:
@@ -211,12 +214,10 @@ func _run() -> void:
 	_send(third, 5.0)
 	_camera_target = third
 	await _strike_until_impact(third)
-	_player.dodge_component.floating_prompt.hide_prompt()
 	await _freeze(&"sprint", ["SHIFT"], "DASH", "Un paso explosivo para salir del golpe. Con W, A, S o D eliges hacia dónde.", true)
 	_block_player(false)
 	_rearm_threat(third)
 	_player.start_combat_dash(_free_side_dir())
-	_player.dodge_component.floating_prompt.hide_prompt()
 	_camera_target = null
 	await _wait(0.7)
 
@@ -273,8 +274,14 @@ func _teach_finisher(enemy: EnemyAIController) -> void:
 			ec.raise_vitals(0.6, 0.0)
 			ec.cap_vitals(1.0, 1.0, 0.20)
 		await _tick
-		if get_tree().paused or not _pc.can_attack() or _pc.find_takedown_candidate(Vector3.ZERO) == null:
+		if get_tree().paused or not _pc.can_attack():
 			continue
+		# El remate se abre justo cuando se va a explicar, ni un fotograma antes
+		_pc.takedown_locked = false
+		if _pc.find_takedown_candidate(Vector3.ZERO) == null:
+			_pc.takedown_locked = true
+			continue
+		enemy.refresh_finisher_prompt()
 		_overlay.clear()
 		_allow([])
 		await _freeze(&"takedown", ["F"], "REMÁTALO Y CÚRATE", "Con el rival roto, el remate lo noquea y te devuelve vida y equilibrio.")
@@ -282,9 +289,11 @@ func _teach_finisher(enemy: EnemyAIController) -> void:
 		_pc.try_takedown(_flat_dir(enemy))
 		await _wait(1.0)
 		if ec.is_alive():
+			_pc.takedown_locked = true
 			_overlay.highlight_bar(-1)
 			_overlay.guide(["CLIC IZQ"], "OTRA VEZ", "Rómpele el equilibrio y remata.")
 	_allow([])
+	_pc.takedown_locked = false
 	_overlay.toast("TE HAS CURADO", "Cada remate con F recupera vida: es la forma de aguantar una pelea larga.")
 	await _wait(3.0)
 	_overlay.highlight_bar(-1)
@@ -295,6 +304,8 @@ func _practice(first: EnemyAIController) -> void:
 	_dodges = 0
 	_dashes = 0
 	_allow(GATED)
+	_overlay.mute_hud_keys = false
+	_player.dodge_component.floating_prompt.muted = false
 	CombatDirector.set_max_tokens(1)
 	if first.combat_component.is_alive():
 		first.release_scripted()
