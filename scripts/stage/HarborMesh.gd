@@ -13,7 +13,7 @@ var _n: PackedVector3Array = PackedVector3Array()
 var _c: PackedColorArray = PackedColorArray()
 var _uv: PackedVector2Array = PackedVector2Array()
 var _uv2: PackedVector2Array = PackedVector2Array()
-## Medidas de la cara (m): el shader las usa para gastar los cantos
+## Por vértice: ancho y alto de la cara (m), y hasta qué altura le tapan los vecinos la luna y el cielo
 var _size: PackedFloat32Array = PackedFloat32Array()
 
 
@@ -36,6 +36,8 @@ func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, out: Vector3, col: Col
 		_uv2.append(Vector2(float(kind), seed_v))
 		_size.append(w)
 		_size.append(h)
+		_size.append(-1000.0)
+		_size.append(-1000.0)
 
 
 ## Caja centrada en `xf`.
@@ -128,6 +130,41 @@ func hull(length: float, width: float, y0: float, height: float, col: Color, low
 	quad(xf * Vector3(-hw, y0, zs), xf * Vector3(hw, y0, zs), xf * Vector3(hw, y0 + height * 1.06, zs), xf * Vector3(-hw, y0 + height * 1.06, zs), xf.basis * Vector3.BACK, col, Kind.HULL)
 
 
+## Edificio: caja con las fachadas partidas en columnas. `shade.call(punto, hacia_fuera)` devuelve las dos alturas de sombra
+## de cada columna. La cara que da la espalda a `center` no se construye: nunca se ve.
+func tower(xf: Transform3D, size: Vector3, col: Color, seed_v: float, center: Vector3, shade: Callable) -> void:
+	var e: Vector3 = size * 0.5
+	var inward: Vector3 = (center - xf.origin) * Vector3(1.0, 0.0, 1.0)
+	for side: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]:
+		var out: Vector3 = xf.basis * side
+		if out.dot(inward.normalized()) < -0.6:
+			continue
+		var t: Vector3 = Vector3.UP.cross(side)
+		var c0: Vector3 = side * (e.x if side.x != 0.0 else e.z)
+		var half: float = e.z if side.x != 0.0 else e.x
+		var parts: int = clampi(ceili(half * 2.0 / 2.6), 1, 8)
+		var occ: PackedVector2Array = PackedVector2Array()
+		for i: int in parts + 1:
+			occ.append(shade.call(xf * (c0 + t * half * (2.0 * float(i) / float(parts) - 1.0)) + out * 0.05, out))
+		for i: int in parts:
+			var u0: float = float(i) / float(parts)
+			var u1: float = float(i + 1) / float(parts)
+			var p0: Vector3 = c0 + t * half * (2.0 * u0 - 1.0)
+			var p1: Vector3 = c0 + t * half * (2.0 * u1 - 1.0)
+			var up: Vector3 = Vector3.UP * e.y
+			var pts: Array[Vector3] = [xf * (p0 - up), xf * (p1 - up), xf * (p1 + up), xf * (p0 + up)]
+			for k: int in ORDER_FLIP:
+				var right: bool = k == 1 or k == 2
+				var o: Vector2 = occ[i + 1] if right else occ[i]
+				_v.append(pts[k])
+				_n.append(out)
+				_c.append(col)
+				_uv.append(Vector2((u1 if right else u0) * half * 2.0, size.y if k >= 2 else 0.0))
+				_uv2.append(Vector2(float(Kind.CITY), seed_v))
+				_size.append_array(PackedFloat32Array([half * 2.0, size.y, o.x, o.y]))
+	quad(xf * Vector3(-e.x, e.y, -e.z), xf * Vector3(e.x, e.y, -e.z), xf * e, xf * Vector3(-e.x, e.y, e.z), Vector3.UP, col)
+
+
 func is_empty() -> bool:
 	return _v.is_empty()
 
@@ -143,7 +180,7 @@ func commit(parent: Node3D, node_name: String, mat: Material, shadows: bool = fa
 	arrays[Mesh.ARRAY_TEX_UV2] = _uv2
 	arrays[Mesh.ARRAY_CUSTOM0] = _size
 	var mesh: ArrayMesh = ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	mesh.surface_set_material(0, mat)
 	var node: MeshInstance3D = MeshInstance3D.new()
 	node.name = node_name

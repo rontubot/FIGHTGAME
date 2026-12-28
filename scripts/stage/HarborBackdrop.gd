@@ -28,6 +28,11 @@ var _ships: Array[Node3D] = []
 var _ship_at: PackedFloat32Array = PackedFloat32Array()
 var _floating: Array[Node3D] = []
 var _beam: Node3D = null
+## Volúmenes de la ciudad: [transformación, tamaño, color, semilla, sector]. Se conocen todos antes de construir ninguno,
+## porque cada fachada necesita saber qué vecinos le dan sombra
+var _towers: Array[Array] = []
+## Vecinos de la torre que se está construyendo
+var _near: Array[Array] = []
 var _heli: Node3D = null
 var _horn: AudioStreamPlayer3D = null
 var _horn_left: float = 9.0
@@ -43,7 +48,7 @@ func _ready() -> void:
 		flat_shader.code = _mat.shader.code.replace("shader_type spatial;", "shader_type spatial;\n#define FLAT_LIGHT")
 		_mat.shader = flat_shader
 		_skip_real_lights.call_deferred()
-	for slot: Array in [["metal", "dumpster"], ["stone", "dock_concrete"], ["brick", "brick"]]:
+	for slot: Array in [["metal", "dumpster"], ["stone", "dock_concrete"], ["brick", "brick"], ["plaster", "tenement_plaster"]]:
 		_mat.set_shader_parameter(slot[0] + "_albedo", load("res://assets/textures/pbr/%s_albedo.jpg" % slot[1]))
 		_mat.set_shader_parameter(slot[0] + "_normal", load("res://assets/textures/pbr/%s_normal.png" % slot[1]))
 	_mat.set_shader_parameter(&"stone_orm", load("res://assets/textures/pbr/dock_concrete_orm.png"))
@@ -155,12 +160,26 @@ func _build_city() -> void:
 			var sd: float = _rng.randf_range(1.0, 90.0)
 			var hm: HarborMesh = sectors[int(floorf(wrapf(a, 0.0, TAU) / (PI * 0.5))) % 4]
 			var top: float = pos.y + 2.0 + h
-			hm.box_at(pos + Vector3(0.0, 2.0 + h * 0.5, 0.0), Vector3(w, h, w * 0.8), col, HarborMesh.Kind.CITY, sd, yaw)
+			var sector: int = sectors.find(hm)
+			var turn: Basis = Basis(Vector3.UP, yaw)
+			_towers.append([Transform3D(turn, pos + Vector3(0.0, 2.0 + h * 0.5, 0.0)), Vector3(w, h, w * 0.8), col, sd, sector])
+			if li > 0 and h > 24.0 and _rng.randf() < 0.70:
+				# Basamento más ancho y un ala lateral: los volúmenes se dan sombra entre sí
+				var ph: float = h * _rng.randf_range(0.14, 0.30)
+				_towers.append([Transform3D(turn, pos + Vector3(0.0, 2.0 + ph * 0.5, 0.0)), Vector3(w * 1.28, ph, w * 1.12), col, sd + 5.0, sector])
+				var wh: float = h * _rng.randf_range(0.45, 0.80)
+				var off: float = w * 0.5 * (1.0 if _rng.randf() < 0.5 else -1.0)
+				_towers.append([Transform3D(turn, pos + turn * Vector3(off, 2.0 + wh * 0.5, 0.0)), Vector3(w * 0.42, wh, w * 0.98), col, sd, sector])
+			elif li > 0 and _rng.randf() < 0.5:
+				# Machones en las esquinas
+				for cx: float in [-0.5, 0.5]:
+					for cz: float in [-0.4, 0.4]:
+						_towers.append([Transform3D(turn, pos + turn * Vector3(cx * w, 2.4 + h * 0.5, cz * w)), Vector3(1.7, h + 0.8, 1.7), col, sd, sector])
 			_roof_clutter(hm, Vector3(pos.x, top, pos.z), w, yaw, li)
 			if li > 0 and h > 34.0:
 				# Remate escalonado y antena con baliza
 				var ch: float = h * _rng.randf_range(0.08, 0.20)
-				hm.box_at(Vector3(pos.x, top + ch * 0.5, pos.z), Vector3(w * 0.62, ch, w * 0.5), col, HarborMesh.Kind.CITY, sd + 3.0, yaw)
+				_towers.append([Transform3D(turn, Vector3(pos.x, top + ch * 0.5, pos.z)), Vector3(w * 0.62, ch, w * 0.5), col, sd + 3.0, sector])
 				var ant: float = h * _rng.randf_range(0.10, 0.26)
 				hm.box_at(Vector3(pos.x, top + ch + ant * 0.5, pos.z), Vector3(0.7, ant, 0.7), Color(0.2, 0.2, 0.22), HarborMesh.Kind.PLAIN, 0.0, yaw)
 				_light(Vector3(pos.x, top + ch + ant, pos.z), RED, 2.6, 0.45, _rng.randf())
@@ -170,6 +189,24 @@ func _build_city() -> void:
 					hm.box_at(Vector3(pos.x, top - 1.2, pos.z), Vector3(w * 1.02, 0.9, w * 0.82), neon, HarborMesh.Kind.GLOW, 0.0, yaw)
 			elif li == 0 and i % 2 == 0:
 				_light(_shore_point(a, 0.985) + Vector3(0.0, 7.0, 0.0), WARM if _rng.randf() < 0.7 else COLD, 2.2)
+	var middle: Vector3 = Vector3(SHORE_CENTER.x, 0.0, SHORE_CENTER.y)
+	# Datos de cada volumen preparados una vez: [inversa, medio tamaño, altura del techo]
+	var spots: PackedVector2Array = PackedVector2Array()
+	var blocks: Array[Array] = []
+	for tw: Array in _towers:
+		var bxf: Transform3D = tw[0]
+		var bsize: Vector3 = tw[1]
+		spots.append(Vector2(bxf.origin.x, bxf.origin.z) if bsize.x > 2.0 else Vector2.INF) # los machones no cuentan
+		blocks.append([bxf.affine_inverse(), bsize * 0.5, bxf.origin.y + bsize.y * 0.5])
+	for ti: int in _towers.size():
+		var tw: Array = _towers[ti]
+		var txf: Transform3D = tw[0]
+		var here: Vector2 = Vector2(txf.origin.x, txf.origin.z)
+		_near.clear()
+		for k: int in spots.size():
+			if k != ti and here.distance_squared_to(spots[k]) < 3600.0:
+				_near.append(blocks[k])
+		sectors[int(tw[4])].tower(txf, tw[1], tw[2], float(tw[3]), middle, _tower_shade)
 	# Malecón continuo: ningún edificio nace directamente del agua
 	var steps: int = 96
 	for i: int in steps:
@@ -194,6 +231,35 @@ func _build_city() -> void:
 			_light(_shore_point(a, 1.72) + Vector3(0.0, _rng.randf_range(5.0, 14.0), 0.0), WARM, 2.4)
 	for i: int in 4:
 		sectors[i].commit(self, "City_%d" % i, _mat)
+
+
+## Alturas por debajo de las cuales los vecinos tapan la luna (x) y el cielo de enfrente (y) en esa columna de fachada.
+## La dirección de la luna es la misma que calcula `harbor_backdrop.gdshader`.
+func _tower_shade(p: Vector3, out: Vector3) -> Vector2:
+	var to_bay: Vector3 = Vector3(SHORE_CENTER.x - p.x, 0.0, SHORE_CENTER.y - p.z).normalized()
+	var moon: Vector3 = to_bay * 0.55 + Vector3(0.10, 0.55, -0.75)
+	return Vector2(_shade_height(p, moon), _shade_height(p, out + Vector3.UP * 0.7))
+
+
+func _shade_height(p: Vector3, dir: Vector3) -> float:
+	var highest: float = -1000.0
+	for n: Array in _near:
+		if float(n[2]) <= highest:
+			continue
+		var inv: Transform3D = n[0]
+		var half: Vector3 = n[1]
+		var o: Vector3 = inv * p
+		var d: Vector3 = inv.basis * dir
+		var dx: float = d.x if absf(d.x) > 0.0001 else 0.0001
+		var dz: float = d.z if absf(d.z) > 0.0001 else 0.0001
+		var tx0: float = (-half.x * signf(dx) - o.x) / dx
+		var tx1: float = (half.x * signf(dx) - o.x) / dx
+		var tz0: float = (-half.z * signf(dz) - o.z) / dz
+		var tz1: float = (half.z * signf(dz) - o.z) / dz
+		var enter: float = maxf(tx0, tz0)
+		if enter > 0.0 and enter < minf(tx1, tz1):
+			highest = maxf(highest, float(n[2]) - enter * dir.y)
+	return highest
 
 
 ## Cornisa, casetas, depósitos y máquinas: rompen la silueta de caja de cada azotea.
