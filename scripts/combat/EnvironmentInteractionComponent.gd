@@ -662,7 +662,7 @@ func try_throw_equipped_weapon(target_world_pos: Vector3) -> bool:
 				live_target = lt as Vector3
 
 		SoundManager.play_sfx_3d(&"whoosh_heavy", spawn_pos, 1.0, 0.96, 60)
-		SoundManager.play_sfx_3d(&"exert_heavy", owner_body.global_position + Vector3(0.0, 1.55, 0.0), 0.0, 1.0, 120)
+		(owner_body as FighterBase).speak(&"exert_heavy", 0.0)
 
 		proj.launch_toward(live_target, owner_body, 1.05, false, spawn_pos)
 
@@ -944,7 +944,7 @@ func try_parkour_vault(preferred_world_dir: Vector3 = Vector3.ZERO, from_dodge: 
 		dodge_c.is_evade_iframe_active = true
 
 	SoundManager.play_sfx_3d(&"dodge_slip", start_pos + Vector3(0.0, 1.0, 0.0), 0.5, 1.04, 90)
-	SoundManager.play_sfx_3d(&"exert_light", start_pos + Vector3(0.0, 1.45, 0.0), -1.2, 1.0, 180)
+	(owner_body as FighterBase).speak(&"exert_light", -1.2)
 
 	vault_started.emit(obstacle)
 	return {"vaulted": true, "blocked": false, "style": style, "obstacle": obstacle, "duration": duration}
@@ -1300,7 +1300,7 @@ func _step_active_vault(delta: float) -> void:
 			_vault_pull_sfx_done = true
 			SoundManager.play_sfx_3d(&"parkour_climb_pull", next_pos + Vector3(0.0, 1.25, 0.0), -2.5, 1.0, 90)
 			if active_vault_style == &"parkour_cornice_climb":
-				SoundManager.play_sfx_3d(&"exert_light", next_pos + Vector3(0.0, 1.48, 0.0), -5.0, 0.96, 180)
+				(owner_body as FighterBase).speak(&"exert_light", -5.0)
 	else:
 		# Curva cuadrática suave para vaults / step-up
 		var t: float = smoothstep(0.0, 1.0, u)

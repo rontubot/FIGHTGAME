@@ -205,3 +205,18 @@ Cualquier diseñador de niveles o creador de contenido UGC puede construir un es
 - **`Q` / `L`:** Guardia / Bloqueo (mientras se mantiene pulsado).
 - **`E`:** Interactuar con Entorno (recoger `env_weapon`, arrojar/patear `env_throwable`, hacer `Vault` sobre `env_low_obstacle` o lanzar enemigo por `env_ledge`).
 - **`F`:** Remate (`Takedown`) sobre un enemigo cercano con postura rota (`STRUCTURE_BROKEN`).
+
+## Línea gráfica de los menús: neón
+
+Menú principal, selector de escenarios, opciones, pausa/resultados y pantalla de carga comparten las piezas de `scripts/ui/neon/`:
+
+- **`NeonText`**: texto de tubo de un trazo. Las letras salen de un atlas de distancias (`assets/ui/neon/neon_letras.png` + `data/ui/neon_letras.json`) que genera `models/_originales_mixamo/hornear_letras_neon.gd`; el brillo lo pone `shaders/ui_neon_text.gdshader`. Si un nombre tiene un símbolo sin letra de tubo, se escribe entero con la letra normal.
+- **`NeonFrame`**: tubo alrededor de un panel (`shaders/ui_neon_frame.gdshader`). `NeonUI.panel()` devuelve el panel ya montado.
+- **`NeonButton`**: un `Button` normal (`text`, `disabled`, `pressed`) dibujado en neón.
+- **`NeonUI`**: colores, barras, deslizadores y epígrafes. Los párrafos van en letra normal para que se lean bien.
+
+Regla: lo no elegido es vidrio apagado y lo elegido se enciende; nunca hay dos opciones encendidas en la misma lista. Cada escenario tiene su color (`MainMenu._accent_for`) y su foto (`assets/ui/stages/<nombre de la escena>.jpg`), que usan el selector y la pantalla de carga.
+
+## Voces de los luchadores
+
+Cada `FighterBase` lleva una boca (`scripts/audio/FighterVoice.gd`) y todo pasa por `speak(tipo, volumen)`: un solo sonido a la vez, con prioridad de los quejidos sobre las frases y de estas sobre los esfuerzos. La respiración del protagonista es continua (`SoundManager.set_player_breath`). Los cortes de `audio/voices/` salen de `models/_originales_mixamo/hornear_voces.gd`.

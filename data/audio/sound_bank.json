@@ -50,6 +50,15 @@
 			"pitch_max": 1.12,
 			"max_distance": 14.0
 		},
+		"neon_tick": {
+			"files": [
+				"res://audio/ambience/neon_flicker_01.mp3",
+				"res://audio/ambience/neon_flicker_02.mp3"
+			],
+			"volume_db": -14.0,
+			"pitch_min": 1.05,
+			"pitch_max": 1.25
+		},
 		"electric_spark_a": {
 			"file": "",
 			"volume_db": -7.0,
@@ -241,33 +250,6 @@
 			"pitch_max": 1.06,
 			"max_distance": 18.0
 		},
-		"breath_calm": {
-			"files": [
-				"res://audio/vocals/breath_tired.ogg"
-			],
-			"volume_db": -14.0,
-			"pitch_min": 0.86,
-			"pitch_max": 0.94,
-			"max_distance": 8.0
-		},
-		"breath_heavy": {
-			"files": [
-				"res://audio/vocals/breath_tired.ogg"
-			],
-			"volume_db": -7.5,
-			"pitch_min": 0.95,
-			"pitch_max": 1.04,
-			"max_distance": 10.0
-		},
-		"breath_exhausted": {
-			"files": [
-				"res://audio/vocals/breath_tired.ogg"
-			],
-			"volume_db": -4.0,
-			"pitch_min": 1.00,
-			"pitch_max": 1.09,
-			"max_distance": 10.0
-		},
 		"ear_ring": {
 			"file": "",
 			"volume_db": -9.5,
@@ -290,93 +272,225 @@
 			"pitch_min": 0.98,
 			"pitch_max": 1.02
 		},
-		"exert_light": {
+		"breath_in": {
 			"files": [
-				"res://audio/vocals/exert_light_01.wav",
-				"res://audio/vocals/exert_light_02.wav",
-				"res://audio/vocals/exert_light_03.wav"
+				"res://audio/voices/breath_in_01.wav"
 			],
-			"volume_db": -12.5,
-			"pitch_min": 0.94,
-			"pitch_max": 1.08,
-			"max_distance": 13.0
+			"volume_db": -6.0
 		},
-		"exert_heavy": {
+		"breath_rival": {
 			"files": [
-				"res://audio/vocals/exert_heavy_01.wav",
-				"res://audio/vocals/exert_heavy_02.wav",
-				"res://audio/vocals/exert_heavy_03.wav"
+				"res://audio/voices/breath_rival_01.wav",
+				"res://audio/voices/breath_rival_02.wav",
+				"res://audio/voices/breath_rival_03.wav",
+				"res://audio/voices/breath_rival_04.wav",
+				"res://audio/voices/breath_rival_05.wav"
 			],
-			"volume_db": -8.5,
-			"pitch_min": 0.90,
-			"pitch_max": 1.04,
-			"max_distance": 15.0
+			"volume_db": -6.0
 		},
-		"pain_light": {
+		"duro_exert_heavy": {
 			"files": [
-				"res://audio/vocals/pain_light_01.wav",
-				"res://audio/vocals/pain_light_02.wav",
-				"res://audio/vocals/pain_light_03.wav",
-				"res://audio/vocals/pain_light_04.wav"
+				"res://audio/voices/duro_exert_heavy_01.wav",
+				"res://audio/voices/duro_exert_heavy_02.wav",
+				"res://audio/voices/duro_exert_heavy_03.wav",
+				"res://audio/voices/duro_exert_heavy_04.wav",
+				"res://audio/voices/duro_exert_heavy_05.wav",
+				"res://audio/voices/duro_exert_heavy_06.wav",
+				"res://audio/voices/duro_exert_heavy_07.wav",
+				"res://audio/voices/duro_exert_heavy_08.wav"
 			],
-			"volume_db": -5.5,
-			"pitch_min": 0.90,
-			"pitch_max": 1.12,
-			"max_distance": 16.0
+			"volume_db": -8.0
 		},
-		"pain_heavy": {
+		"duro_exert_light": {
 			"files": [
-				"res://audio/vocals/pain_heavy_01.wav",
-				"res://audio/vocals/pain_heavy_02.wav",
-				"res://audio/vocals/pain_heavy_03.wav",
-				"res://audio/vocals/pain_heavy_04.wav"
+				"res://audio/voices/duro_exert_light_01.wav",
+				"res://audio/voices/duro_exert_light_02.wav",
+				"res://audio/voices/duro_exert_light_03.wav",
+				"res://audio/voices/duro_exert_light_04.wav",
+				"res://audio/voices/duro_exert_light_05.wav",
+				"res://audio/voices/duro_exert_light_06.wav"
 			],
-			"volume_db": -3.0,
-			"pitch_min": 0.86,
-			"pitch_max": 1.08,
-			"max_distance": 18.0
+			"volume_db": -10.0
 		},
-		"pain_ko": {
+		"duro_pain_heavy": {
 			"files": [
-				"res://audio/vocals/pain_ko_01.wav",
-				"res://audio/vocals/pain_ko_02.wav",
-				"res://audio/vocals/pain_ko_03.wav"
+				"res://audio/voices/duro_pain_heavy_01.wav",
+				"res://audio/voices/duro_pain_heavy_02.wav",
+				"res://audio/voices/duro_pain_heavy_03.wav",
+				"res://audio/voices/duro_pain_heavy_04.wav",
+				"res://audio/voices/duro_pain_heavy_05.wav",
+				"res://audio/voices/duro_pain_heavy_06.wav"
 			],
-			"volume_db": -2.5,
-			"pitch_min": 0.84,
-			"pitch_max": 1.04,
-			"max_distance": 20.0
+			"volume_db": -4.0
 		},
-		"aggro_threat": {
+		"duro_pain_ko": {
 			"files": [
-				"res://audio/vocals/aggro_threat_01.wav",
-				"res://audio/vocals/aggro_threat_02.wav"
+				"res://audio/voices/duro_pain_ko_01.wav",
+				"res://audio/voices/duro_pain_ko_02.wav",
+				"res://audio/voices/duro_pain_ko_03.wav"
 			],
-			"volume_db": -10.0,
-			"pitch_min": 0.88,
-			"pitch_max": 1.04,
-			"max_distance": 15.0
+			"volume_db": -3.0
 		},
-		"aggro_shove": {
+		"duro_pain_light": {
 			"files": [
-				"res://audio/vocals/aggro_shove_01.wav",
-				"res://audio/vocals/aggro_shove_02.wav"
+				"res://audio/voices/duro_pain_light_01.wav",
+				"res://audio/voices/duro_pain_light_02.wav",
+				"res://audio/voices/duro_pain_light_03.wav",
+				"res://audio/voices/duro_pain_light_04.wav",
+				"res://audio/voices/duro_pain_light_05.wav",
+				"res://audio/voices/duro_pain_light_06.wav"
 			],
-			"volume_db": -8.5,
-			"pitch_min": 0.90,
-			"pitch_max": 1.04,
-			"max_distance": 15.0
+			"volume_db": -6.0
 		},
-		"aggro_charge": {
+		"joven_exert_heavy": {
 			"files": [
-				"res://audio/vocals/aggro_charge_01.wav",
-				"res://audio/vocals/aggro_charge_02.wav",
-				"res://audio/vocals/aggro_charge_03.wav"
+				"res://audio/voices/joven_exert_heavy_01.wav",
+				"res://audio/voices/joven_exert_heavy_02.wav",
+				"res://audio/voices/joven_exert_heavy_03.wav",
+				"res://audio/voices/joven_exert_heavy_04.wav",
+				"res://audio/voices/joven_exert_heavy_05.wav",
+				"res://audio/voices/joven_exert_heavy_06.wav",
+				"res://audio/voices/joven_exert_heavy_07.wav"
 			],
-			"volume_db": -9.0,
-			"pitch_min": 0.88,
-			"pitch_max": 1.04,
-			"max_distance": 16.0
+			"volume_db": -8.0
+		},
+		"joven_exert_light": {
+			"files": [
+				"res://audio/voices/joven_exert_light_01.wav",
+				"res://audio/voices/joven_exert_light_02.wav",
+				"res://audio/voices/joven_exert_light_03.wav",
+				"res://audio/voices/joven_exert_light_04.wav",
+				"res://audio/voices/joven_exert_light_05.wav"
+			],
+			"volume_db": -10.0
+		},
+		"joven_pain_heavy": {
+			"files": [
+				"res://audio/voices/joven_pain_heavy_01.wav",
+				"res://audio/voices/joven_pain_heavy_02.wav",
+				"res://audio/voices/joven_pain_heavy_03.wav",
+				"res://audio/voices/joven_pain_heavy_04.wav",
+				"res://audio/voices/joven_pain_heavy_05.wav"
+			],
+			"volume_db": -4.0
+		},
+		"joven_pain_ko": {
+			"files": [
+				"res://audio/voices/joven_pain_ko_01.wav",
+				"res://audio/voices/joven_pain_ko_02.wav",
+				"res://audio/voices/joven_pain_ko_03.wav"
+			],
+			"volume_db": -3.0
+		},
+		"joven_pain_light": {
+			"files": [
+				"res://audio/voices/joven_pain_light_01.wav",
+				"res://audio/voices/joven_pain_light_02.wav",
+				"res://audio/voices/joven_pain_light_03.wav",
+				"res://audio/voices/joven_pain_light_04.wav",
+				"res://audio/voices/joven_pain_light_05.wav",
+				"res://audio/voices/joven_pain_light_06.wav",
+				"res://audio/voices/joven_pain_light_07.wav"
+			],
+			"volume_db": -6.0
+		},
+		"line_charge": {
+			"files": [
+				"res://audio/voices/line_charge_01.wav",
+				"res://audio/voices/line_charge_02.wav",
+				"res://audio/voices/line_charge_03.wav",
+				"res://audio/voices/line_charge_04.wav",
+				"res://audio/voices/line_charge_05.wav"
+			],
+			"volume_db": -3.0
+		},
+		"line_hurt": {
+			"files": [
+				"res://audio/voices/line_hurt_01.wav",
+				"res://audio/voices/line_hurt_02.wav",
+				"res://audio/voices/line_hurt_03.wav",
+				"res://audio/voices/line_hurt_04.wav",
+				"res://audio/voices/line_hurt_05.wav"
+			],
+			"volume_db": -4.0
+		},
+		"line_player": {
+			"files": [
+				"res://audio/voices/line_player_01.wav",
+				"res://audio/voices/line_player_02.wav",
+				"res://audio/voices/line_player_03.wav"
+			],
+			"volume_db": -5.0
+		},
+		"line_shove": {
+			"files": [
+				"res://audio/voices/line_shove_01.wav",
+				"res://audio/voices/line_shove_02.wav",
+				"res://audio/voices/line_shove_03.wav",
+				"res://audio/voices/line_shove_04.wav"
+			],
+			"volume_db": -3.0
+		},
+		"line_threat": {
+			"files": [
+				"res://audio/voices/line_threat_01.wav",
+				"res://audio/voices/line_threat_02.wav",
+				"res://audio/voices/line_threat_03.wav",
+				"res://audio/voices/line_threat_04.wav",
+				"res://audio/voices/line_threat_05.wav",
+				"res://audio/voices/line_threat_06.wav",
+				"res://audio/voices/line_threat_07.wav",
+				"res://audio/voices/line_threat_08.wav"
+			],
+			"volume_db": -3.0
+		},
+		"veterano_pain_heavy": {
+			"files": [
+				"res://audio/voices/veterano_pain_heavy_01.wav",
+				"res://audio/voices/veterano_pain_heavy_02.wav",
+				"res://audio/voices/veterano_pain_heavy_03.wav",
+				"res://audio/voices/veterano_pain_heavy_04.wav",
+				"res://audio/voices/veterano_pain_heavy_05.wav",
+				"res://audio/voices/veterano_pain_heavy_06.wav",
+				"res://audio/voices/veterano_pain_heavy_07.wav"
+			],
+			"volume_db": -4.0
+		},
+		"veterano_pain_ko": {
+			"files": [
+				"res://audio/voices/veterano_pain_ko_01.wav",
+				"res://audio/voices/veterano_pain_ko_02.wav",
+				"res://audio/voices/veterano_pain_ko_03.wav",
+				"res://audio/voices/veterano_pain_ko_04.wav",
+				"res://audio/voices/veterano_pain_ko_05.wav"
+			],
+			"volume_db": -3.0
+		},
+		"veterano_pain_light": {
+			"files": [
+				"res://audio/voices/veterano_pain_light_01.wav",
+				"res://audio/voices/veterano_pain_light_02.wav",
+				"res://audio/voices/veterano_pain_light_03.wav",
+				"res://audio/voices/veterano_pain_light_04.wav",
+				"res://audio/voices/veterano_pain_light_05.wav",
+				"res://audio/voices/veterano_pain_light_06.wav",
+				"res://audio/voices/veterano_pain_light_07.wav"
+			],
+			"volume_db": -6.0
+		},
+		"breath_heavy": {
+			"files": [
+				"res://audio/voices/breath_heavy_loop.wav"
+			],
+			"volume_db": -6.0,
+			"loop": true
+		},
+		"breath_exhausted": {
+			"files": [
+				"res://audio/voices/breath_exhausted_loop.wav"
+			],
+			"volume_db": -6.0,
+			"loop": true
 		},
 		"crowd_murmur_loop": {
 			"files": [

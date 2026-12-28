@@ -268,7 +268,7 @@ func _on_world_noise_emitted(
 		_set_alert_state(CombatEnums.NPCAlertState.SUSPICIOUS)
 		if _noise_grunt_cooldown <= 0.0:
 			_noise_grunt_cooldown = 2.6
-			SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.56, 0.0), -4.0, _voice_pitch_mult * 1.04, 380)
+			speak(&"aggro_threat", -4.0)
 	_refresh_debug_label()
 
 
@@ -304,7 +304,7 @@ func begin_boss_duel(was_provoked_early: bool) -> void:
 	if not is_combat_active:
 		activate_combat(was_provoked_early)
 	if was_waiting or was_provoked_early:
-		SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.62, 0.0), 2.5, 0.84, 240)
+		speak(&"aggro_charge", 2.5)
 	boss_duel_started.emit(self, was_provoked_early)
 
 
@@ -365,7 +365,7 @@ func try_break_player_counter(defender: Node3D) -> bool:
 	if randf() > break_chance:
 		return false
 
-	SoundManager.play_sfx_3d(&"aggro_shove", global_position + Vector3(0.0, 1.58, 0.0), 1.5, 0.86, 200)
+	speak(&"aggro_shove", 1.5)
 	combat_component.drain_stamina(8.0)
 	combat_component.cancel_attack_by_counter(0.16)
 	# Tras zafarse de la llave, castiga con patada rápida o gancho
@@ -479,7 +479,7 @@ func activate_combat(propagate_to_allies: bool = false) -> void:
 		stickman_animator.set_confrontation_mode(0)
 	CombatDirector.register_enemy(self)
 	if propagate_to_allies:
-		SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.58, 0.0), 0.5, _voice_pitch_mult, 260)
+		speak(&"aggro_charge", 0.5)
 		_alert_nearby_allies()
 	_refresh_debug_label()
 
@@ -571,7 +571,7 @@ func perform_opening_shove(target: Node3D) -> void:
 	shove.impact_window = 0.42
 	shove.magnet_range = 2.2
 	shove.range_distance = 1.8
-	SoundManager.play_sfx_3d(&"aggro_shove", global_position + Vector3(0.0, 1.58, 0.0), 0.5, _voice_pitch_mult, 220)
+	speak(&"aggro_shove", 0.5)
 	combat_component.request_custom_attack(shove, dir, target)
 
 
@@ -939,7 +939,7 @@ func _begin_confrontation(as_lead: bool) -> void:
 		stickman_animator.set_conversation_mode(false, false, _talk_offset)
 		stickman_animator.set_confrontation_mode(1)
 	if as_lead:
-		SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), 0.5, _voice_pitch_mult, 320)
+		speak(&"aggro_threat", 0.5)
 		confrontation_started.emit(self, _warning_line)
 	_refresh_debug_label()
 
@@ -1486,7 +1486,7 @@ func _process_flank_ambush_role(delta: float, player: FighterBase, dir_to_player
 		# ATAQUE SORPRESA POR LA ESPALDA: entra rápido cuando estás mirando a otro rival al frente
 		rotate_visual_toward(dir_to_player, 1.0)
 		_surprise_ambush_cooldown = randf_range(4.2, 6.2)
-		SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.56, 0.0), -0.5, _voice_pitch_mult * 1.04, 380)
+		speak(&"aggro_charge", -0.5)
 		var surprise_heavy: bool = randf() < 0.38
 		if surprise_heavy:
 			combat_component.request_heavy_attack(dir_to_player, int(CombatEnums.AttackHeight.HIGH), player)
@@ -1539,7 +1539,7 @@ func _process_distract_feint_role(delta: float, player: FighterBase, dir_to_play
 		_distract_action_cooldown = randf_range(2.6, 4.4)
 		var did_env_bang: bool = _try_wall_or_door_distraction_bang()
 		if not did_env_bang:
-			SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), 0.2, _voice_pitch_mult, 950)
+			speak(&"aggro_threat", 0.2)
 		# Micro-amague defensivo / finta de paso para parecer a punto de atacar
 		if randf() < 0.45 and _defense_cooldown <= 0.0:
 			_guard_hold_timer = 0.28
@@ -1616,7 +1616,7 @@ func _process_circle_strafe_role(delta: float, dir_to_player: Vector3) -> void:
 			if _feint_cooldown <= 0.0 and dist_player < 4.6 and dist_player > 2.1:
 				_feint_cooldown = randf_range(3.4, 5.8)
 				if randf() < 0.45:
-					SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), -2.5, _voice_pitch_mult, 1400)
+					speak(&"aggro_threat", -2.5)
 
 	# Si el jugador se le acerca demasiado mientras analiza sin token, cede un paso atrás evitando paredes
 	if dist_player < 2.05 and not is_boss:
@@ -1653,7 +1653,7 @@ func _process_taunt_role(delta: float, dir_to_player: Vector3) -> void:
 	_taunt_timer += delta
 	if _taunt_timer >= 2.8:
 		_taunt_timer = 0.0
-		SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), -1.0, _voice_pitch_mult, 1200)
+		speak(&"aggro_threat", -1.0)
 
 
 func _process_seek_throwable_role(delta: float, player: FighterBase, dir_to_player: Vector3) -> void:
@@ -1681,7 +1681,7 @@ func _process_seek_throwable_role(delta: float, player: FighterBase, dir_to_play
 		velocity.x = 0.0
 		velocity.z = 0.0
 		SoundManager.play_sfx_3d(&"whoosh_heavy", global_position + Vector3(0.0, 1.35, 0.0), 0.0, 1.05, 100)
-		SoundManager.play_sfx_3d(&"aggro_shove", global_position + Vector3(0.0, 1.58, 0.0), -0.5, _voice_pitch_mult, 260)
+		speak(&"aggro_shove", -0.5)
 		target_throwable.launch_toward(player.global_position, self, 0.88)
 		target_throwable = null
 		current_role = CombatEnums.EnemyTacticalRole.CIRCLE_STRAFE
@@ -1790,7 +1790,7 @@ func _execute_archetype_strike(dir_to_player: Vector3, player: FighterBase = nul
 			else:
 				_ko_strike_cooldown = randf_range(3.8, 5.4)
 			if randf() < 0.72:
-				SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.58, 0.0), -0.5, _voice_pitch_mult, 450)
+				speak(&"aggro_charge", -0.5)
 		_attacks_performed_with_token += 1
 		var aggr: float = stats.aggression_level if stats != null else 1.0
 		var blood_pressure_mult: float = lerpf(1.0, 0.76, player_wound)
@@ -1852,7 +1852,7 @@ func _execute_boss_kick(dir_to_player: Vector3, player: Node3D = null) -> bool:
 	kick.impact_window = 0.36
 	kick.range_distance = 1.65
 	kick.magnet_range = 2.6
-	SoundManager.play_sfx_3d(&"exert_heavy", global_position + Vector3(0.0, 1.56, 0.0), 1.0, 0.85, 220)
+	speak(&"exert_heavy", 1.0)
 	return combat_component.request_custom_attack(kick, dir_to_player, player)
 
 
@@ -2099,7 +2099,7 @@ func _try_door_slam_ambush(player: FighterBase) -> bool:
 			continue
 		if door.npc_slam_at_target(self, player):
 			_wall_interact_cooldown = 3.2
-			SoundManager.play_sfx_3d(&"aggro_charge", global_position + Vector3(0.0, 1.56, 0.0), 0.5, _voice_pitch_mult, 260)
+			speak(&"aggro_charge", 0.5)
 			if stickman_animator != null:
 				stickman_animator.set_door_push_pose(1.0, 1.0, 1.0)
 			return true
@@ -2118,12 +2118,12 @@ func _try_wall_or_door_distraction_bang() -> bool:
 				if absf(door.global_position.y - global_position.y) <= 1.5 and door.global_position.distance_to(global_position) <= 1.75:
 					door.npc_open_through(global_position, global_position + (door.global_position - global_position) * 2.0, true)
 					_wall_interact_cooldown = 3.6
-					SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), 0.3, _voice_pitch_mult, 600)
+					speak(&"aggro_threat", 0.3)
 					return true
 	if _env_wall_l > 0.38 or _env_wall_r > 0.38:
 		_wall_interact_cooldown = 3.4
 		SoundManager.play_sfx_3d(&"wall_slam", global_position + Vector3(0.0, 1.20, 0.0), -6.5, randf_range(0.85, 1.05), 350)
-		SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.58, 0.0), 0.2, _voice_pitch_mult, 600)
+		speak(&"aggro_threat", 0.2)
 		return true
 	return false
 

@@ -865,7 +865,7 @@ func trigger_leg_stumble(stumble_dir: Vector3, severe_buckle: bool = false) -> v
 			anim.play_env_interaction(&"pain_leg_stumble", 0.44 if severe_buckle else 0.36)
 
 	SoundManager.play_sfx_3d(&"footstep_wet", owner_body.global_position + Vector3(0.0, 0.15, 0.0), 1.5, 0.76, 80)
-	SoundManager.play_sfx_3d(&"pain_light", owner_body.global_position + Vector3(0.0, 1.50, 0.0), -0.5, 1.0, 220)
+	_voice(&"pain_light", -0.5)
 
 	# Si un NPC normal tiene dolor crítico de piernas y poco equilibrio, se tropieza y cae a la lona
 	if is_npc and not is_self_boss and severe_buckle and current_structure <= max_structure * 0.36:
@@ -1066,6 +1066,13 @@ func can_cancel_into_defense() -> bool:
 	if current_state in [CombatEnums.CombatState.STARTUP, CombatEnums.CombatState.RECOVERY]:
 		return active_attack != null and active_attack.cancellable_to_defense
 	return false
+
+
+## La voz sale siempre de la boca del propio luchador.
+func _voice(kind: StringName, volume_offset_db: float) -> void:
+	var who: FighterBase = owner_body as FighterBase
+	if who != null:
+		who.speak(kind, volume_offset_db)
 
 
 func is_guarding() -> bool:
@@ -1847,7 +1854,7 @@ func try_environmental_grapple_slam(victim: Node3D, surface: Dictionary, from_co
 	if vic_anim != null:
 		vic_anim.play_env_interaction(&"env_victim_dragged", carry_dur)
 
-	SoundManager.play_sfx_3d(&"exert_heavy", owner_body.global_position + Vector3(0.0, 1.45, 0.0), 0.2, 0.96, 120)
+	_voice(&"exert_heavy", 0.2)
 	SoundManager.play_sfx_3d(&"shove_impact", victim.global_position + Vector3(0.0, 1.15, 0.0), -0.5, 1.05, 80)
 
 	# Título descriptivo según el objeto real contra el que lo estampas
@@ -5164,7 +5171,7 @@ func _apply_wall_slam_bonus(
 	# Feedback sonoro, visual y de cámara del impacto + rebote contra la pared
 	var fx_pos: Vector3 = hit_pos if hit_pos.length_squared() > 0.01 else (owner_body.global_position + Vector3(0.0, 1.15, 0.0) if owner_body != null else Vector3.ZERO)
 	SoundManager.play_sfx_3d(&"wall_slam", fx_pos, 1.8 if hard_slam else -1.5, randf_range(0.86, 1.04), 90)
-	SoundManager.play_sfx_3d(&"exert_heavy" if hard_slam else &"exert_light", fx_pos + Vector3(0.0, 0.35, 0.0), 0.0, randf_range(0.88, 1.08), 160)
+	_voice(&"pain_heavy" if hard_slam else &"pain_light", 0.0)
 	if owner_body != null and current_hp < max_hp * 0.65:
 		var tree_b: SceneTree = get_tree()
 		if tree_b != null and tree_b.current_scene != null and owner_body.get_world_3d() != null:
@@ -5234,12 +5241,12 @@ func apply_fall_damage(
 	SoundManager.play_sfx_3d(&"body_fall_wet" if is_heavy_fall else &"parkour_land_dry", impact_pos, clampf(hp_pct * 4.0 - 1.5, -2.0, 3.0), lerpf(0.96, 0.78, ratio), 70)
 	if current_hp <= 0.0:
 		SoundManager.play_sfx_3d(&"wall_slam", impact_pos, 0.5, 0.86, 80)
-		SoundManager.play_sfx_3d(&"pain_ko", impact_pos + Vector3(0.0, 1.2, 0.0), 0.0, 1.0, 120)
+		_voice(&"pain_ko", 0.0)
 		_handle_death()
 		return {"damaged": true, "hp_loss": hp_loss, "hp_pct": hp_pct, "lethal": true}
 
 	if is_heavy_fall:
-		SoundManager.play_sfx_3d(&"pain_heavy", impact_pos + Vector3(0.0, 1.2, 0.0), -1.0, 1.0, 140)
+		_voice(&"pain_heavy", -1.0)
 		if current_state not in [CombatEnums.CombatState.KNOCKED_DOWN, CombatEnums.CombatState.TAKEDOWN_VICTIM]:
 			_cancel_active_attack()
 			_set_state(CombatEnums.CombatState.KNOCKED_DOWN)
@@ -5248,7 +5255,7 @@ func apply_fall_damage(
 			if dodge_component != null:
 				dodge_component.show_counter_feedback_failure("¡CAÍDA DURA! -%d%%" % int(round(hp_pct * 100.0)))
 	else:
-		SoundManager.play_sfx_3d(&"pain_light", impact_pos + Vector3(0.0, 1.3, 0.0), -2.5, 1.0, 140)
+		_voice(&"pain_light", -2.5)
 		if hp_pct >= 0.15:
 			leg_stumble_triggered.emit(clampf(0.45 + hp_pct, 0.45, 0.95))
 			if dodge_component != null:

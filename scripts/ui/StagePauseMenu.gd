@@ -10,22 +10,23 @@ extends CanvasLayer
 @export var main_menu_scene_path: String = "res://scenes/ui/MainMenu.tscn"
 
 var _overlay: Control = null
-var _right_accent_line: ColorRect = null
+var _left_panel: PanelContainer = null
+var _right_accent_line: Panel = null
 var _kicker_label: Label = null
-var _title_label: Label = null
+var _title_label: NeonText = null
 var _subtitle_label: Label = null
 var _stats_label: Label = null
 var _esc_hint_label: Label = null
 
-var _resume_btn: Button = null
-var _next_stage_btn: Button = null
-var _settings_btn: Button = null
-var _retry_btn: Button = null
-var _menu_btn: Button = null
+var _resume_btn: NeonButton = null
+var _next_stage_btn: NeonButton = null
+var _settings_btn: NeonButton = null
+var _retry_btn: NeonButton = null
+var _menu_btn: NeonButton = null
 
 # Panel izquierdo: estado del personaje, silueta, etiquetas clínicas, vitales, partes del cuerpo y stats
 var _silhouette: PlayerSilhouetteDiamond = null
-var _cond_title_lbl: Label = null
+var _cond_title_lbl: NeonText = null
 var _status_chips_flow: HFlowContainer = null
 var _hp_bar: ProgressBar = null
 var _hp_val_lbl: Label = null
@@ -84,10 +85,9 @@ func is_open() -> bool:
 func _open_pause() -> void:
 	_is_open = true
 	_is_end_screen = false
-	_apply_overlay_theme(Color(0.50, 0.84, 0.94, 1.0))
+	_apply_overlay_theme(NeonUI.GREEN)
 	_kicker_label.text = "COMBATE EN PAUSA"
 	_title_label.text = "PAUSA"
-	_title_label.modulate = Color(0.97, 0.98, 1.0, 1.0)
 	_subtitle_label.text = "Revisa tu estado físico y lesiones antes de volver al combate."
 	_refresh_stats_line()
 	_refresh_character_dossier()
@@ -101,6 +101,7 @@ func _open_pause() -> void:
 	_retry_btn.text = "REINICIAR STAGE"
 	_esc_hint_label.visible = true
 	_show_overlay_animated()
+	_resume_btn.grab_focus()
 	get_tree().paused = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -115,6 +116,7 @@ func _close_pause() -> void:
 func _show_overlay_animated() -> void:
 	_overlay.visible = true
 	_overlay.modulate.a = 0.0
+	_title_label.ignite()
 	var tw: Tween = create_tween()
 	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 	tw.tween_property(_overlay, "modulate:a", 1.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -127,11 +129,10 @@ func _on_stage_completed(_stage_id: StringName, next_scene: String) -> void:
 			return
 		_is_open = true
 		_is_end_screen = true
-		var green_accent: Color = Color(0.24, 0.94, 0.54, 1.0)
+		var green_accent: Color = NeonUI.GREEN
 		_apply_overlay_theme(green_accent)
 		_kicker_label.text = "OPERACIÓN COMPLETADA"
 		_title_label.text = "ZONA DESPEJADA"
-		_title_label.modulate = green_accent
 		_subtitle_label.text = "Todos los hostiles neutralizados. Continúa al siguiente escenario o repite este combate."
 		var own: Dictionary = _stage_mgr.get_clear_texts() if _stage_mgr != null else {}
 		if not own.is_empty():
@@ -160,11 +161,10 @@ func _on_player_died(_victim: Node3D) -> void:
 			return
 		_is_open = true
 		_is_end_screen = true
-		var red_accent: Color = Color(1.0, 0.28, 0.24, 1.0)
+		var red_accent: Color = NeonUI.RED
 		_apply_overlay_theme(red_accent)
 		_kicker_label.text = "DERROTA"
 		_title_label.text = "INCAPACITADO"
-		_title_label.modulate = red_accent
 		_subtitle_label.text = "Has caído en combate. Levántate y vuelve a intentarlo."
 		_refresh_stats_line()
 		_refresh_character_dossier()
@@ -183,15 +183,14 @@ func _on_player_died(_victim: Node3D) -> void:
 
 ## Resultado de la prueba de resistencia: tiempo aguantado y rivales incapacitados en grande, con récord.
 func _show_survival_results(report: Dictionary) -> void:
-	var gold: Color = Color(1.0, 0.74, 0.30, 1.0)
+	var gold: Color = NeonUI.AMBER
 	var kos: int = int(report.get("kos", 0))
 	var is_record: bool = bool(report.get("record_time", false)) or bool(report.get("record_kos", false))
 	_kicker_label.text = "NUEVO RÉCORD" if is_record else "HAS CAÍDO"
 	if is_record:
 		_apply_overlay_theme(gold)
 	_title_label.text = "FIN DE LA PELEA"
-	_title_label.add_theme_font_size_override("font_size", 30)
-	_title_label.modulate = Color(0.97, 0.98, 1.0, 1.0)
+	_title_label.cap_height = 26.0
 	_stats_label.visible = false
 	_subtitle_label.text = "Mejor marca: %s aguantados  ·  %d incapacitados" % [
 		SurvivalStageManager.format_time(float(report.get("best_time", 0.0))), int(report.get("best_kos", 0)),
@@ -205,12 +204,9 @@ func _show_survival_results(report: Dictionary) -> void:
 		[str(kos), ("RIVAL INCAPACITADO" if kos == 1 else "RIVALES INCAPACITADOS") + ("  ·  %d %s" % [boss_kos, "JEFE" if boss_kos == 1 else "JEFES"] if boss_kos > 0 else ""), bool(report.get("record_kos", false))],
 	]
 	for row: Array in rows:
-		var num: Label = Label.new()
-		num.text = str(row[0])
-		num.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		num.add_theme_font_size_override("font_size", 64)
-		num.add_theme_constant_override("line_spacing", 0)
-		num.modulate = gold if bool(row[2]) else Color(1.0, 0.95, 0.88, 1.0)
+		var num: NeonText = NeonText.new(str(row[0]), 46.0, gold if bool(row[2]) else NeonUI.WHITE)
+		num.align = HORIZONTAL_ALIGNMENT_RIGHT
+		num.max_width = 330.0
 		var cap: Label = Label.new()
 		cap.text = str(row[1])
 		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -235,10 +231,13 @@ func _refresh_stats_line() -> void:
 
 
 func _apply_overlay_theme(accent: Color) -> void:
-	if _right_accent_line != null:
-		_right_accent_line.color = accent
-	if _kicker_label != null:
-		_kicker_label.modulate = accent.lightened(0.22)
+	_title_label.accent = accent
+	_title_label.cap_height = 40.0
+	_kicker_label.modulate = accent.lightened(0.45)
+	if _left_panel != null:
+		NeonUI.frame_of(_left_panel).accent = accent
+	(_right_accent_line.get_theme_stylebox("panel") as StyleBoxFlat).shadow_size = 9
+	NeonUI.tint_tube(_right_accent_line.get_theme_stylebox("panel") as StyleBoxFlat, accent)
 
 
 ## Lee en tiempo real salud, estamina, equilibrio, lesiones por zona, sangrado, dolor y degradación de stats.
@@ -257,7 +256,7 @@ func _refresh_character_dossier() -> void:
 
 	if _cond_title_lbl != null:
 		_cond_title_lbl.text = CombatEnums.damage_status_to_label(dmg_status)
-		_cond_title_lbl.modulate = CombatEnums.damage_status_to_color(dmg_status)
+		_cond_title_lbl.accent = CombatEnums.damage_status_to_color(dmg_status)
 
 	if _silhouette != null:
 		_silhouette.set_damage_status(dmg_status)
@@ -316,7 +315,7 @@ func _refresh_character_dossier() -> void:
 			var pct_l: Label = row_d["pct"] as Label
 			var st_l: Label = row_d["state"] as Label
 			bar.value = integ_r * 100.0
-			fill.bg_color = part_col
+			NeonUI.tint_tube(fill, part_col)
 			pct_l.text = "%d%%" % int(round(integ_r * 100.0))
 			pct_l.modulate = part_col
 			st_l.text = state_txt
@@ -447,31 +446,10 @@ func _build_overlay() -> void:
 		var mat: ShaderMaterial = ShaderMaterial.new()
 		mat.shader = blur_res as Shader
 		mat.set_shader_parameter(&"blur_lod", 2.2)
-		mat.set_shader_parameter(&"tint_color", Color(0.016, 0.022, 0.032, 0.68))
+		mat.set_shader_parameter(&"tint_color", Color(0.006, 0.014, 0.016, 0.74))
 		dimmer.material = mat
 	dimmer.color = Color(0.018, 0.024, 0.036, 0.72)
 	_overlay.add_child(dimmer)
-
-	# Bandas laterales translúcidas muy limpias (diseño editorial moderno sin recuadro pesado)
-	var left_scrim: ColorRect = ColorRect.new()
-	left_scrim.anchor_left = 0.0
-	left_scrim.anchor_top = 0.0
-	left_scrim.anchor_right = 0.0
-	left_scrim.anchor_bottom = 1.0
-	left_scrim.offset_right = 450.0
-	left_scrim.color = Color(0.015, 0.022, 0.034, 0.64)
-	left_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_overlay.add_child(left_scrim)
-
-	var right_scrim: ColorRect = ColorRect.new()
-	right_scrim.anchor_left = 1.0
-	right_scrim.anchor_top = 0.0
-	right_scrim.anchor_right = 1.0
-	right_scrim.anchor_bottom = 1.0
-	right_scrim.offset_left = -380.0
-	right_scrim.color = Color(0.012, 0.018, 0.028, 0.74)
-	right_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_overlay.add_child(right_scrim)
 
 	# Contenedor principal dividido: IZQUIERDA (Estado y Lesiones) | ESPACIO LIBRE | DERECHA (Pausa minimalista)
 	var margin: MarginContainer = MarginContainer.new()
@@ -498,37 +476,25 @@ func _build_overlay() -> void:
 
 
 func _build_left_character_panel(parent: HBoxContainer) -> void:
-	var left_wrap: HBoxContainer = HBoxContainer.new()
-	left_wrap.custom_minimum_size = Vector2(370, 0)
-	left_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	left_wrap.add_theme_constant_override("separation", 18)
-	parent.add_child(left_wrap)
-
-	var rail: ColorRect = ColorRect.new()
-	rail.custom_minimum_size = Vector2(2, 0)
-	rail.color = Color(0.42, 0.72, 0.82, 0.42)
-	left_wrap.add_child(rail)
+	_left_panel = NeonUI.panel(NeonUI.GREEN, Vector2(24.0, 20.0))
+	_left_panel.custom_minimum_size = Vector2(400, 0)
+	_left_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	parent.add_child(_left_panel)
 
 	var col: VBoxContainer = VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 12)
-	left_wrap.add_child(col)
+	col.add_theme_constant_override("separation", 11)
+	_left_panel.add_child(col)
 
 	# Cabecera de estado físico
 	var head_box: VBoxContainer = VBoxContainer.new()
-	head_box.add_theme_constant_override("separation", 2)
+	head_box.add_theme_constant_override("separation", 6)
 	col.add_child(head_box)
 
-	var kicker: Label = Label.new()
-	kicker.text = "ESTADO FÍSICO Y LESIONES"
-	kicker.add_theme_font_size_override("font_size", 11)
-	kicker.modulate = Color(0.58, 0.76, 0.86, 0.85)
+	var kicker: Label = NeonUI.caption("ESTADO FÍSICO Y LESIONES", 11)
 	head_box.add_child(kicker)
 
-	_cond_title_lbl = Label.new()
-	_cond_title_lbl.text = "COMO NUEVO"
-	_cond_title_lbl.add_theme_font_size_override("font_size", 22)
-	_cond_title_lbl.modulate = Color(0.32, 0.92, 0.62, 1.0)
+	_cond_title_lbl = NeonText.new("COMO NUEVO", 20.0)
+	_cond_title_lbl.max_width = 340.0
 	head_box.add_child(_cond_title_lbl)
 
 	# Fila Silueta anatómica grande + Etiquetas de estado (Sangrando / Herido / Conmoción / Cojeando)
@@ -563,17 +529,17 @@ func _build_left_character_panel(parent: HBoxContainer) -> void:
 	vitals_box.add_theme_constant_override("separation", 6)
 	col.add_child(vitals_box)
 
-	var hp_pack: Dictionary = _make_vital_bar_row("SALUD", Color(0.92, 0.95, 0.98, 0.96))
+	var hp_pack: Dictionary = _make_vital_bar_row("SALUD", NeonUI.WHITE)
 	_hp_bar = hp_pack["bar"] as ProgressBar
 	_hp_val_lbl = hp_pack["val"] as Label
 	vitals_box.add_child(hp_pack["root"] as Control)
 
-	var st_pack: Dictionary = _make_vital_bar_row("ESTAMINA", Color(0.30, 0.88, 0.64, 0.94))
+	var st_pack: Dictionary = _make_vital_bar_row("ESTAMINA", NeonUI.GREEN)
 	_stamina_bar = st_pack["bar"] as ProgressBar
 	_stamina_val_lbl = st_pack["val"] as Label
 	vitals_box.add_child(st_pack["root"] as Control)
 
-	var bal_pack: Dictionary = _make_vital_bar_row("EQUILIBRIO", Color(0.96, 0.78, 0.28, 0.94))
+	var bal_pack: Dictionary = _make_vital_bar_row("EQUILIBRIO", NeonUI.AMBER)
 	_balance_bar = bal_pack["bar"] as ProgressBar
 	_balance_val_lbl = bal_pack["val"] as Label
 	vitals_box.add_child(bal_pack["root"] as Control)
@@ -584,10 +550,7 @@ func _build_left_character_panel(parent: HBoxContainer) -> void:
 	col.add_child(div_parts)
 
 	# Zonas del cuerpo detalladas
-	var parts_title: Label = Label.new()
-	parts_title.text = "ZONAS DEL CUERPO"
-	parts_title.add_theme_font_size_override("font_size", 10)
-	parts_title.modulate = Color(0.58, 0.70, 0.80, 0.80)
+	var parts_title: Label = NeonUI.caption("ZONAS DEL CUERPO", 10)
 	col.add_child(parts_title)
 
 	var parts_box: VBoxContainer = VBoxContainer.new()
@@ -628,27 +591,25 @@ func _build_left_character_panel(parent: HBoxContainer) -> void:
 
 func _build_right_pause_column(parent: HBoxContainer) -> void:
 	var right_col: VBoxContainer = VBoxContainer.new()
-	right_col.custom_minimum_size = Vector2(300, 0)
+	right_col.custom_minimum_size = Vector2(340, 0)
 	right_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	right_col.add_theme_constant_override("separation", 10)
 	parent.add_child(right_col)
 
-	_right_accent_line = ColorRect.new()
-	_right_accent_line.custom_minimum_size = Vector2(56, 3)
+	_right_accent_line = Panel.new()
+	_right_accent_line.custom_minimum_size = Vector2(72, 5)
 	_right_accent_line.size_flags_horizontal = Control.SIZE_SHRINK_END
-	_right_accent_line.color = Color(0.50, 0.84, 0.94, 1.0)
+	_right_accent_line.add_theme_stylebox_override("panel", NeonUI.tube_fill(NeonUI.GREEN))
 	right_col.add_child(_right_accent_line)
 
-	_kicker_label = Label.new()
-	_kicker_label.text = "COMBATE EN PAUSA"
+	_kicker_label = NeonUI.caption("COMBATE EN PAUSA", 12)
 	_kicker_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_kicker_label.add_theme_font_size_override("font_size", 11)
 	right_col.add_child(_kicker_label)
 
-	_title_label = Label.new()
-	_title_label.text = "PAUSA"
-	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_title_label.add_theme_font_size_override("font_size", 42)
+	_title_label = NeonText.new("PAUSA", 40.0)
+	_title_label.align = HORIZONTAL_ALIGNMENT_RIGHT
+	_title_label.max_width = 336.0
+	_title_label.faulty = true
 	right_col.add_child(_title_label)
 
 	_stats_label = Label.new()
@@ -672,30 +633,30 @@ func _build_right_pause_column(parent: HBoxContainer) -> void:
 	right_col.add_child(div)
 
 	var btn_box: VBoxContainer = VBoxContainer.new()
-	btn_box.add_theme_constant_override("separation", 6)
+	btn_box.add_theme_constant_override("separation", 12)
 	right_col.add_child(btn_box)
 
-	_resume_btn = _make_minimal_action_button("CONTINUAR", Color(0.28, 0.94, 0.60, 1.0))
+	_resume_btn = _make_minimal_action_button("CONTINUAR", NeonUI.GREEN)
 	_resume_btn.pressed.connect(_close_pause)
 	btn_box.add_child(_resume_btn)
 
-	_next_stage_btn = _make_minimal_action_button("SIGUIENTE STAGE  ▸", Color(1.0, 0.74, 0.26, 1.0))
+	_next_stage_btn = _make_minimal_action_button("SIGUIENTE STAGE  ▸", NeonUI.AMBER)
 	_next_stage_btn.visible = false
 	_next_stage_btn.pressed.connect(_on_next_stage_pressed)
 	btn_box.add_child(_next_stage_btn)
 
-	_settings_btn = _make_minimal_action_button("CONFIGURACIÓN", Color(0.42, 0.82, 0.96, 1.0))
+	_settings_btn = _make_minimal_action_button("CONFIGURACIÓN", NeonUI.CYAN)
 	_settings_btn.pressed.connect(func() -> void:
 		if SettingsManager != null:
 			SettingsManager.open_settings()
 	)
 	btn_box.add_child(_settings_btn)
 
-	_retry_btn = _make_minimal_action_button("REINICIAR STAGE", Color(0.76, 0.84, 0.92, 0.92))
+	_retry_btn = _make_minimal_action_button("REINICIAR STAGE", NeonUI.WHITE)
 	_retry_btn.pressed.connect(_on_retry_pressed)
 	btn_box.add_child(_retry_btn)
 
-	_menu_btn = _make_minimal_action_button("MENÚ PRINCIPAL", Color(0.92, 0.42, 0.42, 0.95))
+	_menu_btn = _make_minimal_action_button("MENÚ PRINCIPAL", NeonUI.RED)
 	_menu_btn.pressed.connect(_on_main_menu_pressed)
 	btn_box.add_child(_menu_btn)
 
@@ -707,82 +668,24 @@ func _build_right_pause_column(parent: HBoxContainer) -> void:
 	right_col.add_child(_esc_hint_label)
 
 
-func _make_minimal_action_button(label_text: String, accent_col: Color) -> Button:
-	var btn: Button = Button.new()
-	btn.text = label_text
-	btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	btn.custom_minimum_size = Vector2(0, 44)
-	btn.add_theme_font_size_override("font_size", 15)
-	btn.add_theme_color_override("font_color", Color(0.88, 0.92, 0.96, 0.92))
-	btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0, 1.0))
-	btn.add_theme_color_override("font_pressed_color", accent_col.lightened(0.18))
-
-	var normal: StyleBoxFlat = StyleBoxFlat.new()
-	normal.bg_color = Color(1.0, 1.0, 1.0, 0.025)
-	normal.border_color = Color(accent_col.r, accent_col.g, accent_col.b, 0.35)
-	normal.border_width_right = 2
-	normal.content_margin_left = 14
-	normal.content_margin_right = 16
-	normal.corner_radius_top_left = 3
-	normal.corner_radius_bottom_left = 3
-
-	var hover: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color(accent_col.r, accent_col.g, accent_col.b, 0.14)
-	hover.border_color = accent_col
-	hover.border_width_right = 4
-	hover.content_margin_right = 20
-
-	var pressed: StyleBoxFlat = hover.duplicate() as StyleBoxFlat
-	pressed.bg_color = Color(accent_col.r, accent_col.g, accent_col.b, 0.24)
-
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", pressed)
-	btn.add_theme_stylebox_override("focus", hover)
+func _make_minimal_action_button(label_text: String, accent_col: Color) -> NeonButton:
+	var btn: NeonButton = NeonButton.new(label_text, accent_col, 14.0)
+	btn.custom_minimum_size = Vector2(0.0, 48.0)
 	return btn
 
 
 func _make_vital_bar_row(title_txt: String, bar_col: Color) -> Dictionary:
 	var vb: VBoxContainer = VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 3)
-
+	vb.add_theme_constant_override("separation", 4)
 	var top: HBoxContainer = HBoxContainer.new()
 	vb.add_child(top)
-
-	var lbl: Label = Label.new()
-	lbl.text = title_txt
+	var lbl: Label = NeonUI.caption(title_txt, 11)
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lbl.add_theme_font_size_override("font_size", 11)
-	lbl.modulate = Color(0.74, 0.82, 0.88, 0.86)
 	top.add_child(lbl)
-
-	var val_lbl: Label = Label.new()
-	val_lbl.text = "100%"
-	val_lbl.add_theme_font_size_override("font_size", 11)
-	val_lbl.modulate = bar_col
+	var val_lbl: Label = NeonUI.caption("100%", 11, bar_col.lightened(0.35))
 	top.add_child(val_lbl)
-
-	var bar: ProgressBar = ProgressBar.new()
-	bar.custom_minimum_size = Vector2(0, 5)
-	bar.show_percentage = false
-	bar.max_value = 100.0
-	bar.value = 100.0
-	var bg: StyleBoxFlat = StyleBoxFlat.new()
-	bg.bg_color = Color(1.0, 1.0, 1.0, 0.10)
-	bg.corner_radius_top_left = 2
-	bg.corner_radius_top_right = 2
-	bg.corner_radius_bottom_left = 2
-	bg.corner_radius_bottom_right = 2
-	var fill: StyleBoxFlat = StyleBoxFlat.new()
-	fill.bg_color = bar_col
-	fill.corner_radius_top_left = 2
-	fill.corner_radius_top_right = 2
-	fill.corner_radius_bottom_left = 2
-	fill.corner_radius_bottom_right = 2
-	bar.add_theme_stylebox_override("background", bg)
-	bar.add_theme_stylebox_override("fill", fill)
+	var bar: ProgressBar = NeonUI.bar(bar_col, 7.0)
 	vb.add_child(bar)
-
 	return {"root": vb, "bar": bar, "val": val_lbl}
 
 
@@ -790,34 +693,14 @@ func _make_body_part_row(part_name: String) -> Dictionary:
 	var row: HBoxContainer = HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 
-	var name_l: Label = Label.new()
-	name_l.text = part_name
+	var name_l: Label = NeonUI.body(part_name, 11)
+	name_l.autowrap_mode = TextServer.AUTOWRAP_OFF
 	name_l.custom_minimum_size = Vector2(78, 0)
-	name_l.add_theme_font_size_override("font_size", 11)
-	name_l.modulate = Color(0.80, 0.86, 0.92, 0.90)
 	row.add_child(name_l)
 
-	var bar: ProgressBar = ProgressBar.new()
+	var bar: ProgressBar = NeonUI.bar(NeonUI.GREEN, 5.0)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bar.custom_minimum_size = Vector2(0, 4)
-	bar.show_percentage = false
-	bar.max_value = 100.0
-	bar.value = 100.0
-	var bg: StyleBoxFlat = StyleBoxFlat.new()
-	bg.bg_color = Color(1.0, 1.0, 1.0, 0.10)
-	bg.corner_radius_top_left = 2
-	bg.corner_radius_top_right = 2
-	bg.corner_radius_bottom_left = 2
-	bg.corner_radius_bottom_right = 2
-	var fill: StyleBoxFlat = StyleBoxFlat.new()
-	fill.bg_color = Color(0.38, 0.92, 0.66, 1.0)
-	fill.corner_radius_top_left = 2
-	fill.corner_radius_top_right = 2
-	fill.corner_radius_bottom_left = 2
-	fill.corner_radius_bottom_right = 2
-	bar.add_theme_stylebox_override("background", bg)
-	bar.add_theme_stylebox_override("fill", fill)
 	row.add_child(bar)
 
 	var pct_l: Label = Label.new()
@@ -834,7 +717,7 @@ func _make_body_part_row(part_name: String) -> Dictionary:
 	state_l.add_theme_font_size_override("font_size", 10)
 	row.add_child(state_l)
 
-	return {"root": row, "bar": bar, "fill": fill, "pct": pct_l, "state": state_l}
+	return {"root": row, "bar": bar, "fill": bar.get_theme_stylebox("fill"), "pct": pct_l, "state": state_l}
 
 
 func _make_status_chip(txt: String, col: Color) -> PanelContainer:

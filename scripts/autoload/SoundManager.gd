@@ -20,7 +20,11 @@ var _last_play_msec: Dictionary = {}
 var _pool_2d: Array[AudioStreamPlayer] = []
 var _pool_3d: Array[AudioStreamPlayer3D] = []
 var _breath_player: AudioStreamPlayer = null
-var _breath_fade_tween: Tween = null
+var _breath_id: StringName = &""
+var _breath_goal: float = 0.0
+var _breath_level: float = 0.0
+var _breath_mouth_busy: bool = false
+var _breath_fed_msec: int = -10000
 var _heartbeat_player: AudioStreamPlayer = null
 var _audio_3d_root: Node3D = null
 
@@ -47,12 +51,23 @@ var _wounded_duck_weight: float = 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_add_master_limiter()
 	_load_sound_bank()
 	_build_pools()
 	_prewarm_core_streams()
 
 
+## En plena pelea se suman tantos golpes, voces y latidos que la mezcla saturaba y crujía.
+func _add_master_limiter() -> void:
+	var limiter: AudioEffectHardLimiter = AudioEffectHardLimiter.new()
+	limiter.pre_gain_db = -2.0
+	limiter.ceiling_db = -1.0
+	limiter.release = 0.12
+	AudioServer.add_bus_effect(0, limiter)
+
+
 func _process(delta: float) -> void:
+	_update_player_breath(delta)
 	if not _alley_active or get_tree().paused:
 		return
 
@@ -193,43 +208,45 @@ func play_heartbeat(sound_id: StringName, volume_offset_db: float = 0.0, pitch_s
 	_heartbeat_player.play()
 
 
-## Canal monofónico dedicado para la respiración del protagonista:
-## garantiza que JAMÁS se solapen dos audios de respiración encima uno del otro.
-func is_breath_playing() -> bool:
-	return _breath_player != null and _breath_player.playing
+## Respiración del protagonista. Se llama en cada tick con el esfuerzo (0 = no se oye, 1 = sin aliento).
+func set_player_breath(effort: float, mouth_busy: bool) -> void:
+	_breath_goal = clampf(effort, 0.0, 1.0)
+	_breath_mouth_busy = mouth_busy
+	_breath_fed_msec = Time.get_ticks_msec()
 
 
-func play_breath(sound_id: StringName, volume_offset_db: float = 0.0, pitch_scale_mult: float = 1.0) -> bool:
-	if _breath_player == null or _breath_player.playing:
-		return false
-	var stream: AudioStream = _pick_stream(sound_id)
-	if stream == null:
-		return false
-	if _breath_fade_tween != null and _breath_fade_tween.is_valid():
-		_breath_fade_tween.kill()
-	_breath_player.stream = stream
-	_breath_player.volume_db = _get_meta_float(sound_id, "volume_db", -18.5) + volume_offset_db
-	var pmin: float = _get_meta_float(sound_id, "pitch_min", 0.96)
-	var pmax: float = _get_meta_float(sound_id, "pitch_max", 1.06)
-	_breath_player.pitch_scale = clampf(randf_range(pmin, pmax) * pitch_scale_mult, 0.72, 1.35)
-	_breath_player.play()
-	return true
+func stop_breath(_fade_sec: float = 0.25) -> void:
+	_breath_goal = 0.0
+	_breath_level = 0.0
 
 
-func stop_breath(fade_sec: float = 0.25) -> void:
-	if _breath_player == null or not _breath_player.playing:
+func _update_player_breath(delta: float) -> void:
+	if _breath_player == null:
 		return
-	if _breath_fade_tween != null and _breath_fade_tween.is_valid():
-		_breath_fade_tween.kill()
-	if fade_sec <= 0.02:
+	# Si nadie la alimenta (menú, cambio de escena) se apaga sola
+	if Time.get_ticks_msec() - _breath_fed_msec > 400:
+		_breath_goal = 0.0
+	_breath_level = move_toward(_breath_level, _breath_goal, delta * (0.9 if _breath_goal > _breath_level else 0.22))
+	# Jadeo rápido cuando está agotado, respiración honda al recuperarse; solo cambia con la boca en silencio
+	var want: StringName = _breath_id
+	if _breath_level > 0.60:
+		want = &"breath_exhausted"
+	elif _breath_level < 0.46 or _breath_id == &"":
+		want = &"breath_heavy"
+	var target_db: float = -46.0
+	if _breath_level > 0.03 and not _breath_mouth_busy and want == _breath_id:
+		target_db = get_volume_db(_breath_id) + lerpf(-13.0, 2.0, _breath_level)
+	_breath_player.volume_db = move_toward(_breath_player.volume_db, target_db, delta * 320.0)
+	if _breath_player.volume_db > -45.0:
+		_breath_player.pitch_scale = lerpf(0.96, 1.04, _breath_level)
+		return
+	if want != _breath_id or (_breath_level > 0.03 and not _breath_player.playing):
+		_breath_id = want
+		_breath_player.stream = _pick_stream(want)
+		_breath_player.play(randf() * _breath_player.stream.get_length() * 0.8)
+	elif _breath_level <= 0.03 and _breath_player.playing:
 		_breath_player.stop()
-		return
-	_breath_fade_tween = create_tween()
-	_breath_fade_tween.tween_property(_breath_player, "volume_db", -42.0, fade_sec)
-	_breath_fade_tween.tween_callback(func() -> void:
-		if _breath_player != null and _breath_player.playing:
-			_breath_player.stop()
-	)
+
 
 
 ## Reproduce un efecto 2D (impactos globales o latidos del protagonista).
@@ -390,7 +407,7 @@ func _prewarm_core_streams() -> void:
 	for k_var: Variant in _sound_meta.keys():
 		var sid: StringName = StringName(str(k_var))
 		_ensure_variants_loaded(sid)
-	for extra_sid: StringName in [&"heartbeat_lub", &"heartbeat_dub", &"breath_exhausted", &"ear_ring"]:
+	for extra_sid: StringName in [&"heartbeat_lub", &"heartbeat_dub", &"ear_ring"]:
 		_ensure_variants_loaded(extra_sid)
 
 

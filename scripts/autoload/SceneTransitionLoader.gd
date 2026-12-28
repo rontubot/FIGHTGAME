@@ -28,15 +28,13 @@ const COMBAT_TIPS: Array[String] = [
 
 var _is_loading: bool = false
 var _preloaded_cache: Array[Resource] = []
-var _spinner_angle: float = 0.0
 var _display_progress: float = 0.0
 var _target_progress: float = 0.0
 
 var _root: Control = null
-var _accent_bar: ColorRect = null
-var _spinner_lbl: Label = null
+var _backdrop: TextureRect = null
 var _stage_kicker: Label = null
-var _stage_title: Label = null
+var _stage_title: NeonText = null
 var _stage_subtitle: Label = null
 var _progress_bar: ProgressBar = null
 var _progress_fill: StyleBoxFlat = null
@@ -57,10 +55,6 @@ func _process(delta: float) -> void:
 	if not _root.visible:
 		return
 	var dt: float = minf(delta, 0.05)
-	_spinner_angle = fposmod(_spinner_angle + dt * 5.2, TAU)
-	if _spinner_lbl != null:
-		var dots: int = int(floor(_spinner_angle * 1.4)) % 4
-		_spinner_lbl.text = "◈" + ".".repeat(dots)
 	_display_progress = lerpf(_display_progress, _target_progress, clampf(dt * 9.0, 0.0, 1.0))
 	if _progress_bar != null:
 		_progress_bar.value = _display_progress
@@ -95,7 +89,7 @@ func load_scene(
 	if CombatDirector != null:
 		CombatDirector.reset_encounter()
 
-	_apply_theme(accent_color, stage_title, stage_subtitle)
+	_apply_theme(accent_color, stage_title, stage_subtitle, scene_path)
 	_display_progress = 0.0
 	_target_progress = 6.0
 	_set_status("Inicializando transición...", 6.0)
@@ -274,19 +268,16 @@ func _set_status(text_val: String, progress_pct: float) -> void:
 	_target_progress = clampf(progress_pct, 0.0, 100.0)
 
 
-func _apply_theme(accent: Color, title_txt: String, sub_txt: String) -> void:
-	if _accent_bar != null:
-		_accent_bar.color = accent
-	if _progress_fill != null:
-		_progress_fill.bg_color = accent
-	if _stage_kicker != null:
-		_stage_kicker.modulate = accent.lightened(0.25)
-	if _stage_title != null:
-		_stage_title.text = title_txt.to_upper()
-	if _stage_subtitle != null:
-		_stage_subtitle.text = sub_txt
-	if _tip_lbl != null and not COMBAT_TIPS.is_empty():
-		_tip_lbl.text = "CONSEJO: " + COMBAT_TIPS[randi() % COMBAT_TIPS.size()]
+func _apply_theme(accent: Color, title_txt: String, sub_txt: String, scene_path: String) -> void:
+	NeonUI.tint_tube(_progress_fill, accent)
+	_stage_kicker.modulate = accent.lightened(0.45)
+	_stage_title.accent = accent
+	_stage_title.text = title_txt
+	_stage_title.ignite()
+	_stage_subtitle.text = sub_txt
+	_backdrop.texture = NeonUI.stage_picture(scene_path)
+	if not COMBAT_TIPS.is_empty():
+		_tip_lbl.text = COMBAT_TIPS[randi() % COMBAT_TIPS.size()]
 
 
 func _build_ui() -> void:
@@ -298,116 +289,64 @@ func _build_ui() -> void:
 
 	var bg: ColorRect = ColorRect.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.025, 0.032, 0.048, 1.0)
+	bg.color = Color(0.006, 0.010, 0.012, 1.0)
 	_root.add_child(bg)
 
-	_accent_bar = ColorRect.new()
-	_accent_bar.anchor_right = 1.0
-	_accent_bar.offset_bottom = 3.0
-	_accent_bar.color = Color(0.18, 0.94, 0.52, 1.0)
-	_root.add_child(_accent_bar)
+	# Foto del escenario al que vas, oscurecida hacia abajo para leer encima
+	_backdrop = TextureRect.new()
+	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_backdrop.modulate = Color(0.62, 0.66, 0.66)
+	_root.add_child(_backdrop)
+	var shade: TextureRect = TextureRect.new()
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var grad: Gradient = Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.42, 0.78, 1.0])
+	grad.colors = PackedColorArray([Color(0, 0, 0, 0.35), Color(0, 0, 0, 0.25), Color(0.0, 0.006, 0.008, 0.93), Color(0.0, 0.006, 0.008, 0.98)])
+	var gtex: GradientTexture2D = GradientTexture2D.new()
+	gtex.gradient = grad
+	gtex.fill_to = Vector2(0.0, 1.0)
+	shade.texture = gtex
+	_root.add_child(shade)
 
-	var center: CenterContainer = CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_root.add_child(center)
-
-	var card: PanelContainer = PanelContainer.new()
-	card.custom_minimum_size = Vector2(540, 230)
-	var card_sb: StyleBoxFlat = StyleBoxFlat.new()
-	card_sb.bg_color = Color(0.055, 0.072, 0.102, 0.94)
-	card_sb.border_color = Color(0.35, 0.48, 0.58, 0.35)
-	card_sb.border_width_left = 1
-	card_sb.border_width_top = 1
-	card_sb.border_width_right = 1
-	card_sb.border_width_bottom = 1
-	card_sb.corner_radius_top_left = 8
-	card_sb.corner_radius_top_right = 8
-	card_sb.corner_radius_bottom_left = 8
-	card_sb.corner_radius_bottom_right = 8
-	card_sb.content_margin_left = 32
-	card_sb.content_margin_right = 32
-	card_sb.content_margin_top = 26
-	card_sb.content_margin_bottom = 26
-	card.add_theme_stylebox_override("panel", card_sb)
-	center.add_child(card)
-
+	var margin: MarginContainer = MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 72)
+	margin.add_theme_constant_override("margin_right", 72)
+	margin.add_theme_constant_override("margin_bottom", 46)
+	_root.add_child(margin)
 	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.size_flags_vertical = Control.SIZE_SHRINK_END
 	vbox.add_theme_constant_override("separation", 12)
-	card.add_child(vbox)
+	margin.add_child(vbox)
 
-	var top_row: HBoxContainer = HBoxContainer.new()
-	vbox.add_child(top_row)
-
-	_stage_kicker = Label.new()
-	_stage_kicker.text = "PREPARANDO OPERACIÓN"
-	_stage_kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_stage_kicker.add_theme_font_size_override("font_size", 11)
-	top_row.add_child(_stage_kicker)
-
-	_spinner_lbl = Label.new()
-	_spinner_lbl.text = "◈"
-	_spinner_lbl.add_theme_font_size_override("font_size", 13)
-	_spinner_lbl.modulate = Color(0.75, 0.90, 0.96, 0.9)
-	top_row.add_child(_spinner_lbl)
-
-	_stage_title = Label.new()
-	_stage_title.text = "CARGANDO"
-	_stage_title.add_theme_font_size_override("font_size", 28)
-	_stage_title.modulate = Color(0.96, 0.98, 1.0, 1.0)
+	_stage_kicker = NeonUI.caption("CARGANDO", 13)
+	vbox.add_child(_stage_kicker)
+	_stage_title = NeonText.new("CARGANDO", 50.0)
+	_stage_title.max_width = 1120.0
+	_stage_title.faulty = true
 	vbox.add_child(_stage_title)
-
-	_stage_subtitle = Label.new()
-	_stage_subtitle.text = "Cargando mapa, personajes 3D y efectos..."
-	_stage_subtitle.add_theme_font_size_override("font_size", 13)
-	_stage_subtitle.modulate = Color(0.72, 0.80, 0.88, 0.86)
-	_stage_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_stage_subtitle = NeonUI.body("Cargando mapa, personajes 3D y efectos...", 16, NeonUI.WHITE)
 	vbox.add_child(_stage_subtitle)
 
-	_progress_bar = ProgressBar.new()
-	_progress_bar.min_value = 0.0
-	_progress_bar.max_value = 100.0
+	var gap: Control = Control.new()
+	gap.custom_minimum_size = Vector2(0.0, 10.0)
+	vbox.add_child(gap)
+	_progress_bar = NeonUI.bar(NeonUI.GREEN, 9.0)
 	_progress_bar.value = 0.0
-	_progress_bar.show_percentage = false
-	_progress_bar.custom_minimum_size = Vector2(0, 8)
-	var bg_bar: StyleBoxFlat = StyleBoxFlat.new()
-	bg_bar.bg_color = Color(1.0, 1.0, 1.0, 0.10)
-	bg_bar.corner_radius_top_left = 4
-	bg_bar.corner_radius_top_right = 4
-	bg_bar.corner_radius_bottom_left = 4
-	bg_bar.corner_radius_bottom_right = 4
-	_progress_fill = StyleBoxFlat.new()
-	_progress_fill.bg_color = Color(0.18, 0.94, 0.52, 1.0)
-	_progress_fill.corner_radius_top_left = 4
-	_progress_fill.corner_radius_top_right = 4
-	_progress_fill.corner_radius_bottom_left = 4
-	_progress_fill.corner_radius_bottom_right = 4
-	_progress_bar.add_theme_stylebox_override("background", bg_bar)
+	_progress_fill = NeonUI.tube_fill(NeonUI.GREEN, 12)
 	_progress_bar.add_theme_stylebox_override("fill", _progress_fill)
 	vbox.add_child(_progress_bar)
 
 	var stat_row: HBoxContainer = HBoxContainer.new()
 	vbox.add_child(stat_row)
-
-	_status_lbl = Label.new()
-	_status_lbl.text = "Inicializando..."
+	_status_lbl = NeonUI.body("Inicializando...", 13, NeonUI.INK_SOFT)
 	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_status_lbl.add_theme_font_size_override("font_size", 12)
-	_status_lbl.modulate = Color(0.78, 0.86, 0.94, 0.92)
 	stat_row.add_child(_status_lbl)
-
-	_pct_lbl = Label.new()
-	_pct_lbl.text = "0%"
-	_pct_lbl.add_theme_font_size_override("font_size", 12)
-	_pct_lbl.modulate = Color(0.92, 0.96, 1.0, 0.96)
+	_pct_lbl = NeonUI.caption("0%", 13, NeonUI.WHITE)
 	stat_row.add_child(_pct_lbl)
 
-	var sep: HSeparator = HSeparator.new()
-	sep.modulate = Color(1.0, 1.0, 1.0, 0.15)
-	vbox.add_child(sep)
-
-	_tip_lbl = Label.new()
-	_tip_lbl.text = COMBAT_TIPS[0]
-	_tip_lbl.add_theme_font_size_override("font_size", 12)
-	_tip_lbl.modulate = Color(0.66, 0.76, 0.84, 0.84)
-	_tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tip_lbl = NeonUI.body(COMBAT_TIPS[0], 14, NeonUI.INK)
 	vbox.add_child(_tip_lbl)

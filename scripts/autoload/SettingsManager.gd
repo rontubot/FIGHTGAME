@@ -28,7 +28,8 @@ var _vol_slider: HSlider = null
 var _vol_pct_lbl: Label = null
 var _bright_slider: HSlider = null
 var _bright_pct_lbl: Label = null
-var _quality_buttons: Array[Button] = []
+var _title: NeonText = null
+var _quality_buttons: Array[NeonButton] = []
 var _quality_hint_lbl: Label = null
 var _dim_fallback: ColorRect = null
 
@@ -147,6 +148,7 @@ func open_settings() -> void:
 	_is_open = true
 	_sync_controls()
 	_overlay.visible = true
+	_title.ignite()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
@@ -390,13 +392,7 @@ func _sync_controls() -> void:
 	if _bright_pct_lbl != null:
 		_bright_pct_lbl.text = "%d%%" % int(round(brightness * 100.0))
 	for i: int in range(_quality_buttons.size()):
-		var btn: Button = _quality_buttons[i]
-		var selected: bool = (i == graphics_quality)
-		btn.modulate = Color(1.0, 1.0, 1.0, 1.0) if selected else Color(0.68, 0.74, 0.80, 0.78)
-		var sb: StyleBoxFlat = btn.get_theme_stylebox("normal") as StyleBoxFlat
-		if sb != null:
-			sb.bg_color = Color(0.12, 0.36, 0.44, 0.96) if selected else Color(0.08, 0.11, 0.16, 0.88)
-			sb.border_color = Color(0.32, 0.90, 0.96, 0.95) if selected else Color(0.36, 0.46, 0.56, 0.38)
+		_quality_buttons[i].selected = i == graphics_quality
 	if _quality_hint_lbl != null:
 		match graphics_quality:
 			QUALITY_PERFORMANCE:
@@ -423,61 +419,25 @@ func _build_ui() -> void:
 
 	var backdrop: ColorRect = ColorRect.new()
 	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	backdrop.color = Color(0.015, 0.022, 0.034, 0.78)
+	backdrop.color = Color(0.004, 0.010, 0.012, 0.80)
 	_overlay.add_child(backdrop)
 
 	var center: CenterContainer = CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_overlay.add_child(center)
 
-	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(460, 0)
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color(0.032, 0.044, 0.062, 0.96)
-	sb.border_color = Color(0.45, 0.78, 0.90, 0.55)
-	sb.border_width_left = 1
-	sb.border_width_top = 1
-	sb.border_width_right = 1
-	sb.border_width_bottom = 1
-	sb.corner_radius_top_left = 7
-	sb.corner_radius_top_right = 7
-	sb.corner_radius_bottom_left = 7
-	sb.corner_radius_bottom_right = 7
-	sb.content_margin_left = 28
-	sb.content_margin_right = 28
-	sb.content_margin_top = 22
-	sb.content_margin_bottom = 24
-	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.62)
-	sb.shadow_size = 20
-	panel.add_theme_stylebox_override("panel", sb)
+	var panel: PanelContainer = NeonUI.panel(NeonUI.GREEN, Vector2(36.0, 30.0), Color(0.008, 0.018, 0.018, 0.96))
+	panel.custom_minimum_size = Vector2(560, 0)
 	center.add_child(panel)
 
 	var vbox: VBoxContainer = VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 16)
 	panel.add_child(vbox)
 
-	var top_bar: ColorRect = ColorRect.new()
-	top_bar.custom_minimum_size = Vector2(0, 3)
-	top_bar.color = Color(0.32, 0.86, 0.96, 1.0)
-	vbox.add_child(top_bar)
-
-	var title_box: VBoxContainer = VBoxContainer.new()
-	title_box.add_theme_constant_override("separation", 2)
-	vbox.add_child(title_box)
-
-	var kicker: Label = Label.new()
-	kicker.text = "AJUSTES RÁPIDOS"
-	kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	kicker.add_theme_font_size_override("font_size", 11)
-	kicker.modulate = Color(0.48, 0.86, 0.96, 0.90)
-	title_box.add_child(kicker)
-
-	var title: Label = Label.new()
-	title.text = "CONFIGURACIÓN"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 26)
-	title.modulate = Color(0.96, 0.98, 1.0, 1.0)
-	title_box.add_child(title)
+	_title = NeonText.new("OPCIONES", 28.0)
+	_title.align = HORIZONTAL_ALIGNMENT_CENTER
+	_title.faulty = true
+	vbox.add_child(_title)
 
 	var div1: ColorRect = ColorRect.new()
 	div1.custom_minimum_size = Vector2(0, 1)
@@ -492,17 +452,14 @@ func _build_ui() -> void:
 	var vol_head: HBoxContainer = HBoxContainer.new()
 	vol_group.add_child(vol_head)
 
-	var vol_lbl: Label = Label.new()
-	vol_lbl.text = "VOLUMEN GENERAL"
+	var vol_lbl: Label = NeonUI.caption("VOLUMEN GENERAL", 13, NeonUI.INK)
 	vol_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vol_lbl.add_theme_font_size_override("font_size", 13)
-	vol_lbl.modulate = Color(0.86, 0.92, 0.96, 0.95)
 	vol_head.add_child(vol_lbl)
 
 	_vol_pct_lbl = Label.new()
 	_vol_pct_lbl.text = "100%"
 	_vol_pct_lbl.add_theme_font_size_override("font_size", 13)
-	_vol_pct_lbl.modulate = Color(0.38, 0.94, 0.72, 1.0)
+	_vol_pct_lbl.modulate = NeonUI.GREEN.lightened(0.3)
 	vol_head.add_child(_vol_pct_lbl)
 
 	_vol_slider = HSlider.new()
@@ -516,6 +473,7 @@ func _build_ui() -> void:
 		if _vol_pct_lbl != null:
 			_vol_pct_lbl.text = "%d%%" % int(round(v))
 	)
+	NeonUI.style_slider(_vol_slider, NeonUI.GREEN)
 	vol_group.add_child(_vol_slider)
 
 	# 2. BRILLO
@@ -526,17 +484,14 @@ func _build_ui() -> void:
 	var bright_head: HBoxContainer = HBoxContainer.new()
 	bright_group.add_child(bright_head)
 
-	var bright_lbl: Label = Label.new()
-	bright_lbl.text = "BRILLO"
+	var bright_lbl: Label = NeonUI.caption("BRILLO", 13, NeonUI.INK)
 	bright_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bright_lbl.add_theme_font_size_override("font_size", 13)
-	bright_lbl.modulate = Color(0.86, 0.92, 0.96, 0.95)
 	bright_head.add_child(bright_lbl)
 
 	_bright_pct_lbl = Label.new()
 	_bright_pct_lbl.text = "100%"
 	_bright_pct_lbl.add_theme_font_size_override("font_size", 13)
-	_bright_pct_lbl.modulate = Color(1.0, 0.84, 0.36, 1.0)
+	_bright_pct_lbl.modulate = NeonUI.AMBER.lightened(0.3)
 	bright_head.add_child(_bright_pct_lbl)
 
 	_bright_slider = HSlider.new()
@@ -550,6 +505,7 @@ func _build_ui() -> void:
 		if _bright_pct_lbl != null:
 			_bright_pct_lbl.text = "%d%%" % int(round(v))
 	)
+	NeonUI.style_slider(_bright_slider, NeonUI.AMBER)
 	bright_group.add_child(_bright_slider)
 
 	# 3. CALIDAD GRÁFICA (RENDIMIENTO / EQUILIBRADO / ALTO)
@@ -557,22 +513,17 @@ func _build_ui() -> void:
 	qual_group.add_theme_constant_override("separation", 6)
 	vbox.add_child(qual_group)
 
-	var qual_lbl: Label = Label.new()
-	qual_lbl.text = "CALIDAD GRÁFICA"
-	qual_lbl.add_theme_font_size_override("font_size", 13)
-	qual_lbl.modulate = Color(0.86, 0.92, 0.96, 0.95)
+	var qual_lbl: Label = NeonUI.caption("CALIDAD GRÁFICA", 13, NeonUI.INK)
 	qual_group.add_child(qual_lbl)
 
 	var qual_row: HBoxContainer = HBoxContainer.new()
-	qual_row.add_theme_constant_override("separation", 8)
+	qual_row.add_theme_constant_override("separation", 12)
 	qual_group.add_child(qual_row)
 
 	_quality_buttons.clear()
 	var labels: Array[String] = ["RENDIMIENTO", "EQUILIBRADO", "ALTO"]
 	for idx: int in range(labels.size()):
-		var q_btn: Button = _make_btn(labels[idx], Color(0.08, 0.11, 0.16, 0.88), Color(0.36, 0.46, 0.56, 0.38))
-		q_btn.custom_minimum_size = Vector2(0, 36)
-		q_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var q_btn: NeonButton = _make_btn(labels[idx], NeonUI.CYAN)
 		var target_q: int = idx
 		q_btn.pressed.connect(func() -> void:
 			set_graphics_quality(target_q)
@@ -593,11 +544,10 @@ func _build_ui() -> void:
 
 	# Botones Restablecer y Cerrar
 	var btn_row: HBoxContainer = HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 12)
+	btn_row.add_theme_constant_override("separation", 16)
 	vbox.add_child(btn_row)
 
-	var reset_btn: Button = _make_btn("RESTABLECER", Color(0.11, 0.15, 0.21, 0.92), Color(0.48, 0.62, 0.74, 0.55))
-	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var reset_btn: NeonButton = _make_btn("RESTABLECER", NeonUI.WHITE)
 	reset_btn.pressed.connect(func() -> void:
 		set_master_volume(1.0)
 		set_brightness(1.0)
@@ -605,36 +555,17 @@ func _build_ui() -> void:
 	)
 	btn_row.add_child(reset_btn)
 
-	var close_btn: Button = _make_btn("GUARDAR Y CERRAR", Color(0.12, 0.42, 0.30, 0.94), Color(0.28, 0.92, 0.60, 0.85))
-	close_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var close_btn: NeonButton = _make_btn("GUARDAR Y CERRAR", NeonUI.GREEN)
+	close_btn.selected = true
 	close_btn.pressed.connect(close_settings)
 	btn_row.add_child(close_btn)
 
 	_sync_controls()
 
 
-func _make_btn(label_text: String, bg_col: Color, border_col: Color) -> Button:
-	var btn: Button = Button.new()
-	btn.text = label_text
-	btn.custom_minimum_size = Vector2(0, 44)
-	btn.add_theme_font_size_override("font_size", 13)
-	var normal: StyleBoxFlat = StyleBoxFlat.new()
-	normal.bg_color = bg_col
-	normal.border_color = border_col
-	normal.border_width_left = 3
-	normal.border_width_top = 1
-	normal.border_width_right = 1
-	normal.border_width_bottom = 1
-	normal.corner_radius_top_left = 5
-	normal.corner_radius_top_right = 5
-	normal.corner_radius_bottom_left = 5
-	normal.corner_radius_bottom_right = 5
-	var hover: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
-	hover.bg_color = bg_col.lightened(0.14)
-	hover.border_color = border_col.lightened(0.22)
-	var pressed: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = bg_col.darkened(0.16)
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", pressed)
+func _make_btn(label_text: String, accent: Color) -> NeonButton:
+	var btn: NeonButton = NeonButton.new(label_text, accent, 12.0)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.text_margin = Vector2(12.0, 12.0)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return btn

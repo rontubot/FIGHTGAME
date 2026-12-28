@@ -2,49 +2,10 @@ class_name MainMenu
 extends Control
 ## Menú Principal Cinematográfico 3D ("THE LAST MAN STANDING"):
 ## - Escena 3D viva del callejón nocturno lluvioso con el protagonista de espaldas y el cartel de neón tubular 3D fallando.
-## - Lista de menú minimalista inferior izquierda con corchetes de esquina verde neón animados (`⌜ JUGAR ⌝`).
+## - Menú, selector de escenarios y pregunta del tutorial hechos con tubos de neón (`scripts/ui/neon`).
 ## - Panel deslizable de Selección de Escenarios (100% Data-Driven desde `stages_catalog.json`), Controles y Opciones.
 
 @export_file("*.json") var stages_catalog_path: String = "res://data/stages/stages_catalog.json"
-
-## Corchetes de esquina luminosos en verde neón (`⌜ ⌝ ⌞ ⌟`) que siguen suavemente el botón seleccionado.
-class NeonCornerBrackets:
-	extends Control
-
-	var glow_color: Color = Color(0.24, 1.0, 0.56, 1.0)
-	var flicker_mult: float = 1.0
-
-	func _draw() -> void:
-		var w: float = size.x
-		var h: float = size.y
-		if w < 12.0 or h < 12.0:
-			return
-		var arm: float = minf(15.0, minf(w * 0.22, h * 0.36))
-		var r: float = 5.0
-		var col_outer: Color = Color(glow_color.r, glow_color.g, glow_color.b, 0.24 * flicker_mult)
-		var col_mid: Color = Color(glow_color.r, glow_color.g, glow_color.b, 0.62 * flicker_mult)
-		var col_core: Color = Color(0.86, 1.0, 0.92, 0.96 * flicker_mult)
-
-		for pass_i: int in range(3):
-			var col: Color = col_outer if pass_i == 0 else (col_mid if pass_i == 1 else col_core)
-			var lw: float = 7.0 if pass_i == 0 else (3.6 if pass_i == 1 else 1.8)
-			# Esquina superior izquierda
-			draw_polyline(PackedVector2Array([
-				Vector2(0.0, arm), Vector2(0.0, r), Vector2(r, 0.0), Vector2(arm, 0.0)
-			]), col, lw, true)
-			# Esquina superior derecha
-			draw_polyline(PackedVector2Array([
-				Vector2(w - arm, 0.0), Vector2(w - r, 0.0), Vector2(w, r), Vector2(w, arm)
-			]), col, lw, true)
-			# Esquina inferior izquierda
-			draw_polyline(PackedVector2Array([
-				Vector2(0.0, h - arm), Vector2(0.0, h - r), Vector2(r, h), Vector2(arm, h)
-			]), col, lw, true)
-			# Esquina inferior derecha
-			draw_polyline(PackedVector2Array([
-				Vector2(w - arm, h), Vector2(w - r, h), Vector2(w, h - r), Vector2(w, h - arm)
-			]), col, lw, true)
-
 
 var _stages: Array[Dictionary] = []
 var _custom_creations: Array[Dictionary] = []
@@ -55,38 +16,39 @@ var _showing_creations_tab: bool = false
 var _delete_confirm_path: String = ""
 
 var _alley_backdrop: MainMenuAlleyBackdrop3D = null
-var _menu_buttons: Array[Button] = []
-var _brackets: NeonCornerBrackets = null
-var _bracket_cur_pos: Vector2 = Vector2.ZERO
-var _bracket_cur_size: Vector2 = Vector2(180.0, 48.0)
-var _bracket_ready: bool = false
+var _menu_buttons: Array[NeonButton] = []
+var _menu_column: Control = null
+var _menu_hint: Label = null
+var _pointer: NeonText = null
+var _pointer_ready: bool = false
 
 ## Pregunta de JUGAR: tutorial o directo a la pelea
 var _choice_root: Control = null
-var _choice_buttons: Array[Button] = []
+var _choice_title: NeonText = null
+var _choice_buttons: Array[NeonButton] = []
 var _choice_index: int = 0
 
 var _stage_drawer_root: Control = null
 var _stage_list_vbox: VBoxContainer = null
-var _stage_buttons: Array[Button] = []
-var _tab_official_btn: Button = null
-var _tab_creations_btn: Button = null
-var _list_heading_lbl: Label = null
-var _right_panel_style: StyleBoxFlat = null
-var _banner_strip: ColorRect = null
+var _stage_scroll: ScrollContainer = null
+var _stage_buttons: Array[NeonButton] = []
+var _drawer_title: NeonText = null
+var _tab_official_btn: NeonButton = null
+var _tab_creations_btn: NeonButton = null
+var _right_panel: PanelContainer = null
+var _photo: TextureRect = null
 var _detail_kicker: Label = null
-var _detail_title: Label = null
+var _detail_title: NeonText = null
 var _detail_subtitle: Label = null
 var _detail_desc: Label = null
-var _detail_diff_pill: Label = null
+var _detail_diff_pill: NeonText = null
 var _creation_actions_row: HBoxContainer = null
-var _edit_creation_button: Button = null
-var _delete_creation_button: Button = null
-var _play_stage_button: Button = null
+var _edit_creation_button: NeonButton = null
+var _delete_creation_button: NeonButton = null
+var _play_stage_button: NeonButton = null
 var _status_label: Label = null
 
-var _current_accent: Color = Color(0.18, 0.96, 0.50, 1.0)
-var _target_accent: Color = Color(0.18, 0.96, 0.50, 1.0)
+var _target_accent: Color = NeonUI.GREEN
 
 
 func _ready() -> void:
@@ -113,10 +75,9 @@ func _check_lobby_capture_arg() -> void:
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--capture-lobby="):
 			var out_path: String = arg.substr("--capture-lobby=".length())
-			# Ocultar UI del menú y corchetes para capturar solo la escena 3D limpia del callejón + personaje + neón
-			if _brackets != null:
-				_brackets.queue_free()
-				_brackets = null
+			# Ocultar UI del menú y flecha para capturar solo la escena 3D limpia del callejón + personaje + neón
+			_pointer.queue_free()
+			_pointer = null
 			for ch: Node in get_children():
 				if ch is Control:
 					(ch as Control).visible = false
@@ -133,39 +94,17 @@ func _check_lobby_capture_arg() -> void:
 
 
 func _process(delta: float) -> void:
-	_current_accent = _current_accent.lerp(_target_accent, clampf(delta * 5.0, 0.0, 1.0))
-	if _banner_strip != null:
-		_banner_strip.color = Color(_current_accent.r, _current_accent.g, _current_accent.b, 0.88)
-	if _right_panel_style != null:
-		_right_panel_style.border_color = Color(_current_accent.r, _current_accent.g, _current_accent.b, 0.52)
-
-	# Sincronizar el brillo de los corchetes verde neón con el botón activo y el parpadeo real del cartel 3D
-	if _brackets != null and not _menu_buttons.is_empty():
-		var show_brackets: bool = not _stage_drawer_open and not _is_choice_open()
-		_brackets.visible = show_brackets
-		if show_brackets:
-			var target_btn: Button = _menu_buttons[clampi(_selected_menu_index, 0, _menu_buttons.size() - 1)]
-			var text_w: float = _measure_button_text_width(target_btn)
-			var pad_x: float = 18.0
-			var pad_y: float = 5.0
-			var des_pos: Vector2 = target_btn.global_position - Vector2(pad_x * 0.55, pad_y)
-			var des_sz: Vector2 = Vector2(maxf(124.0, text_w + pad_x * 1.45), target_btn.size.y + pad_y * 2.0)
-			if not _bracket_ready or target_btn.size.y <= 1.0:
-				if target_btn.size.y > 1.0:
-					_bracket_cur_pos = des_pos
-					_bracket_cur_size = des_sz
-					_bracket_ready = true
-			else:
-				var alpha: float = 1.0 - exp(-18.0 * delta)
-				_bracket_cur_pos = _bracket_cur_pos.lerp(des_pos, alpha)
-				_bracket_cur_size = _bracket_cur_size.lerp(des_sz, alpha)
-			_brackets.global_position = _bracket_cur_pos
-			_brackets.size = _bracket_cur_size
-			var neon_p: float = 1.0
-			if _alley_backdrop != null:
-				neon_p = clampf(0.74 + _alley_backdrop.get_neon_power() * 0.26, 0.55, 1.12)
-			_brackets.flicker_mult = neon_p
-			_brackets.queue_redraw()
+	if _pointer == null or _menu_buttons.is_empty():
+		return
+	_pointer.visible = not _stage_drawer_open and not _is_choice_open()
+	if not _pointer.visible:
+		return
+	# La flecha de neón se desliza hasta la opción elegida
+	var target: NeonButton = _menu_buttons[clampi(_selected_menu_index, 0, _menu_buttons.size() - 1)]
+	var want: Vector2 = target.global_position + Vector2(-34.0, (target.size.y - _pointer.size.y) * 0.5)
+	if target.size.y > 1.0:
+		_pointer.global_position = want if not _pointer_ready else _pointer.global_position.lerp(want, 1.0 - exp(-18.0 * delta))
+		_pointer_ready = true
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -272,7 +211,7 @@ func _build_3d_backdrop() -> void:
 func _build_main_overlay_ui() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 
-	# Sutil gradiente de contraste solo en la franja inferior izquierda para legibilidad perfecta sin tapar la escena 3D
+	# Sombra suave solo en la esquina del menú: el letrero y la calle quedan limpios
 	var scrim: TextureRect = TextureRect.new()
 	scrim.name = "LowerLeftContrastScrim"
 	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -280,130 +219,84 @@ func _build_main_overlay_ui() -> void:
 	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	scrim.stretch_mode = TextureRect.STRETCH_SCALE
 	var grad: Gradient = Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.36, 0.70, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.40, 0.75, 1.0])
 	grad.colors = PackedColorArray([
-		Color(0.01, 0.02, 0.02, 0.62),
-		Color(0.01, 0.02, 0.02, 0.24),
-		Color(0.01, 0.02, 0.02, 0.00),
-		Color(0.01, 0.02, 0.02, 0.00),
+		Color(0.004, 0.010, 0.010, 0.84), Color(0.004, 0.010, 0.010, 0.50),
+		Color(0.004, 0.010, 0.010, 0.0), Color(0.004, 0.010, 0.010, 0.0),
 	])
 	var gtex: GradientTexture2D = GradientTexture2D.new()
 	gtex.gradient = grad
 	gtex.fill = GradientTexture2D.FILL_RADIAL
-	gtex.fill_from = Vector2(0.14, 0.78)
-	gtex.fill_to = Vector2(0.68, 0.26)
+	gtex.fill_from = Vector2(0.10, 0.80)
+	gtex.fill_to = Vector2(0.58, 0.40)
 	gtex.width = 256
 	gtex.height = 144
 	scrim.texture = gtex
 	add_child(scrim)
 
-	# Contenedor inferior izquierdo fiel a la composición de referencia (debajo del cartel neón 3D)
 	var menu_anchor: MarginContainer = MarginContainer.new()
 	menu_anchor.name = "MainMenuLeftColumn"
-	menu_anchor.anchor_left = 0.0
 	menu_anchor.anchor_top = 0.50
 	menu_anchor.anchor_right = 0.46
-	menu_anchor.anchor_bottom = 0.94
-	menu_anchor.add_theme_constant_override("margin_left", 74)
-	menu_anchor.add_theme_constant_override("margin_bottom", 32)
+	menu_anchor.anchor_bottom = 0.96
+	menu_anchor.add_theme_constant_override("margin_left", 84)
 	add_child(menu_anchor)
+	_menu_column = menu_anchor
 
 	var menu_vbox: VBoxContainer = VBoxContainer.new()
-	menu_vbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	menu_vbox.add_theme_constant_override("separation", 10)
+	menu_vbox.size_flags_vertical = Control.SIZE_SHRINK_END
+	menu_vbox.add_theme_constant_override("separation", 3)
 	menu_anchor.add_child(menu_vbox)
 
 	var entries: Array[Dictionary] = [
-		{"label": "JUGAR", "action": Callable(self, "_on_quick_play_pressed")},
-		{"label": "ESCENARIOS", "action": Callable(self, "_on_open_stage_drawer")},
-		{"label": "MODO PRÁCTICA", "action": Callable(self, "_on_open_practice_mode")},
-		{"label": "OPCIONES", "action": Callable(self, "_on_open_settings")},
+		{"label": "JUGAR", "hint": "Tutorial o directo a la pelea", "action": _on_quick_play_pressed},
+		{"label": "ESCENARIOS", "hint": "Elige dónde pelear", "action": _on_open_stage_drawer},
+		{"label": "MODO PRÁCTICA", "hint": "Entrena o crea tu propia arena", "action": _on_open_practice_mode},
+		{"label": "OPCIONES", "hint": "Volumen, brillo y calidad gráfica", "action": _on_open_settings},
 	]
 	if not OS.has_feature("web"):
-		entries.append({"label": "SALIR", "action": Callable(self, "_on_quit_pressed")})
+		entries.append({"label": "SALIR", "hint": "Volver al escritorio", "accent": NeonUI.RED, "action": _on_quit_pressed})
 
 	_menu_buttons.clear()
 	for i: int in range(entries.size()):
 		var item: Dictionary = entries[i]
-		var btn: Button = _create_reference_menu_button(str(item["label"]), i)
+		var btn: NeonButton = NeonButton.new(str(item["label"]), item.get("accent", NeonUI.GREEN) as Color, 25.0, false)
+		btn.label.align = HORIZONTAL_ALIGNMENT_LEFT
+		btn.text_margin = Vector2.ZERO
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.lights_on_hover = false
+		btn.custom_minimum_size = Vector2(380.0, 48.0)
+		btn.set_meta(&"hint", str(item["hint"]))
 		btn.pressed.connect(item["action"] as Callable)
+		btn.mouse_entered.connect(_select_menu_item.bind(i))
 		menu_vbox.add_child(btn)
 		_menu_buttons.append(btn)
 
-	# Pie de pista sutil abajo a la izquierda
-	var hint: Label = Label.new()
-	hint.text = "↑ / ↓  NAVEGAR    •    ENTER  SELECCIONAR"
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(0.66, 0.78, 0.72, 0.52))
-	hint.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
-	hint.add_theme_constant_override("shadow_offset_x", 1)
-	hint.add_theme_constant_override("shadow_offset_y", 1)
-	var hint_spacer: Control = Control.new()
-	hint_spacer.custom_minimum_size = Vector2(0, 10)
-	menu_vbox.add_child(hint_spacer)
-	menu_vbox.add_child(hint)
+	var gap: Control = Control.new()
+	gap.custom_minimum_size = Vector2(0.0, 8.0)
+	menu_vbox.add_child(gap)
+	_menu_hint = NeonUI.body("", 14, NeonUI.INK)
+	menu_vbox.add_child(_menu_hint)
+	menu_vbox.add_child(NeonUI.caption("↑ ↓  NAVEGAR     ENTER  ELEGIR", 11, Color(NeonUI.INK_SOFT, 0.75)))
 
-	# Corchetes de esquina luminosos en verde neón (`⌜ ⌝ ⌞ ⌟`) superpuestos sobre el botón activo
-	_brackets = NeonCornerBrackets.new()
-	_brackets.name = "NeonSelectionBrackets"
-	_brackets.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_brackets.top_level = true
-	add_child(_brackets)
-
-
-func _create_reference_menu_button(label_text: String, idx: int) -> Button:
-	var btn: Button = Button.new()
-	btn.text = label_text
-	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn.flat = true
-	btn.focus_mode = Control.FOCUS_NONE
-	btn.custom_minimum_size = Vector2(360, 46)
-	btn.add_theme_font_size_override("font_size", 32)
-	btn.add_theme_color_override("font_color", Color(0.92, 0.96, 0.94, 0.92))
-	btn.add_theme_color_override("font_hover_color", Color(0.92, 1.0, 0.95, 1.0))
-	btn.add_theme_color_override("font_pressed_color", Color(0.45, 1.0, 0.68, 1.0))
-	btn.add_theme_color_override("font_outline_color", Color(0.08, 0.52, 0.26, 0.45))
-	btn.add_theme_constant_override("outline_size", 2)
-
-	var empty_sb: StyleBoxEmpty = StyleBoxEmpty.new()
-	empty_sb.content_margin_left = 10
-	empty_sb.content_margin_right = 10
-	empty_sb.content_margin_top = 2
-	empty_sb.content_margin_bottom = 2
-	btn.add_theme_stylebox_override("normal", empty_sb)
-	btn.add_theme_stylebox_override("hover", empty_sb)
-	btn.add_theme_stylebox_override("pressed", empty_sb)
-	btn.add_theme_stylebox_override("focus", empty_sb)
-
-	var my_idx: int = idx
-	btn.mouse_entered.connect(func() -> void: _select_menu_item(my_idx))
-	return btn
+	_pointer = NeonText.new("▸", 20.0)
+	_pointer.top_level = true
+	add_child(_pointer)
 
 
 func _select_menu_item(index: int) -> void:
 	if _menu_buttons.is_empty():
 		return
+	var before: int = _selected_menu_index
 	_selected_menu_index = clampi(index, 0, _menu_buttons.size() - 1)
 	for i: int in range(_menu_buttons.size()):
-		var b: Button = _menu_buttons[i]
-		var is_sel: bool = (i == _selected_menu_index)
-		b.add_theme_color_override(
-			"font_color",
-			Color(0.92, 1.0, 0.94, 1.0) if is_sel else Color(0.86, 0.90, 0.88, 0.82)
-		)
-		b.add_theme_color_override(
-			"font_outline_color",
-			Color(0.16, 0.96, 0.48, 0.65) if is_sel else Color(0.02, 0.06, 0.04, 0.55)
-		)
-		b.add_theme_constant_override("outline_size", 4 if is_sel else 2)
-
-
-func _measure_button_text_width(btn: Button) -> float:
-	var fnt: Font = btn.get_theme_font("font")
-	var fsz: int = btn.get_theme_font_size("font_size")
-	if fnt != null:
-		return fnt.get_string_size(btn.text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fsz).x
-	return float(btn.text.length()) * 19.0
+		_menu_buttons[i].selected = i == _selected_menu_index
+	var btn: NeonButton = _menu_buttons[_selected_menu_index]
+	_menu_hint.text = str(btn.get_meta(&"hint"))
+	_pointer.accent = btn.accent
+	if before != _selected_menu_index:
+		_pointer.ignite()
+		NeonUI.click_sound(-5.0, randf_range(1.0, 1.15))
 
 
 func _build_stage_selector_drawer() -> void:
@@ -413,162 +306,128 @@ func _build_stage_selector_drawer() -> void:
 	_stage_drawer_root.visible = false
 	add_child(_stage_drawer_root)
 
-	# Fondo semitransparente oscuro dejando entrever la lluvia y el neón detrás
 	var dim: ColorRect = ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.015, 0.022, 0.030, 0.72)
+	dim.color = Color(0.004, 0.010, 0.012, 0.92)
 	_stage_drawer_root.add_child(dim)
 
 	var margin: MarginContainer = MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 56)
-	margin.add_theme_constant_override("margin_right", 56)
-	margin.add_theme_constant_override("margin_top", 44)
-	margin.add_theme_constant_override("margin_bottom", 40)
+	margin.add_theme_constant_override("margin_left", 48)
+	margin.add_theme_constant_override("margin_right", 48)
+	margin.add_theme_constant_override("margin_top", 32)
+	margin.add_theme_constant_override("margin_bottom", 36)
 	_stage_drawer_root.add_child(margin)
 
 	var root_vbox: VBoxContainer = VBoxContainer.new()
-	root_vbox.add_theme_constant_override("separation", 18)
+	root_vbox.add_theme_constant_override("separation", 22)
 	margin.add_child(root_vbox)
 
-	# Cabecera del selector
 	var head_row: HBoxContainer = HBoxContainer.new()
-	head_row.add_theme_constant_override("separation", 14)
+	head_row.add_theme_constant_override("separation", 26)
 	root_vbox.add_child(head_row)
-
-	var back_btn: Button = Button.new()
-	back_btn.text = "← VOLVER"
-	back_btn.custom_minimum_size = Vector2(124, 42)
-	back_btn.add_theme_font_size_override("font_size", 14)
-	_style_sleek_button(back_btn, Color(0.08, 0.12, 0.15, 0.92), Color(0.32, 0.76, 0.52, 0.65))
+	var back_btn: NeonButton = NeonButton.new("◂ VOLVER", NeonUI.GREEN, 12.0)
+	back_btn.focus_mode = Control.FOCUS_NONE
+	back_btn.custom_minimum_size = Vector2(136.0, 40.0)
 	back_btn.pressed.connect(func() -> void: _set_stage_drawer_open(false))
 	head_row.add_child(back_btn)
+	_drawer_title = NeonText.new("ELIGE ESCENARIO", 24.0)
+	_drawer_title.faulty = true
+	_drawer_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head_row.add_child(_drawer_title)
 
-	var drawer_title: Label = Label.new()
-	drawer_title.text = "THE LAST MAN STANDING   //   SELECCIÓN DE ESCENARIO"
-	drawer_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	drawer_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	drawer_title.add_theme_font_size_override("font_size", 20)
-	drawer_title.modulate = Color(0.92, 0.98, 0.95, 1.0)
-	head_row.add_child(drawer_title)
-
-	# Split de 2 columnas (Lista de Stages + Dossier y Controles)
 	var split: HBoxContainer = HBoxContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	split.add_theme_constant_override("separation", 22)
+	split.add_theme_constant_override("separation", 30)
 	root_vbox.add_child(split)
 
-	var left_panel: PanelContainer = _make_glass_panel(Color(0.032, 0.044, 0.056, 0.86), Color(0.24, 0.44, 0.36, 0.48))
-	left_panel.custom_minimum_size = Vector2(380, 0)
-	left_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	split.add_child(left_panel)
-
 	var left_vbox: VBoxContainer = VBoxContainer.new()
-	left_vbox.add_theme_constant_override("separation", 10)
-	left_panel.add_child(left_vbox)
+	left_vbox.custom_minimum_size = Vector2(408.0, 0.0)
+	left_vbox.add_theme_constant_override("separation", 14)
+	split.add_child(left_vbox)
 
 	var tab_row: HBoxContainer = HBoxContainer.new()
-	tab_row.add_theme_constant_override("separation", 8)
+	tab_row.add_theme_constant_override("separation", 12)
 	left_vbox.add_child(tab_row)
+	_tab_official_btn = _make_tab(tab_row, NeonUI.GREEN, false)
+	_tab_creations_btn = _make_tab(tab_row, NeonUI.CYAN, true)
 
-	_tab_official_btn = Button.new()
-	_tab_official_btn.text = "ESCENARIOS"
-	_tab_official_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tab_official_btn.custom_minimum_size = Vector2(0, 36)
-	_tab_official_btn.add_theme_font_size_override("font_size", 12)
-	_tab_official_btn.pressed.connect(func() -> void: _set_drawer_category(false))
-	tab_row.add_child(_tab_official_btn)
-
-	_tab_creations_btn = Button.new()
-	_tab_creations_btn.text = "MIS CREACIONES"
-	_tab_creations_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tab_creations_btn.custom_minimum_size = Vector2(0, 36)
-	_tab_creations_btn.add_theme_font_size_override("font_size", 12)
-	_tab_creations_btn.pressed.connect(func() -> void: _set_drawer_category(true))
-	tab_row.add_child(_tab_creations_btn)
-
-	_list_heading_lbl = Label.new()
-	_list_heading_lbl.text = "ESCENARIOS (%d)" % _stages.size()
-	_list_heading_lbl.add_theme_font_size_override("font_size", 12)
-	_list_heading_lbl.modulate = Color(0.72, 0.88, 0.80, 0.92)
-	left_vbox.add_child(_list_heading_lbl)
-
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left_vbox.add_child(scroll)
-
+	_stage_scroll = ScrollContainer.new()
+	_stage_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_stage_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_vbox.add_child(_stage_scroll)
 	_stage_list_vbox = VBoxContainer.new()
 	_stage_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_stage_list_vbox.add_theme_constant_override("separation", 10)
-	scroll.add_child(_stage_list_vbox)
+	_stage_list_vbox.add_theme_constant_override("separation", 8)
+	_stage_scroll.add_child(_stage_list_vbox)
+	# El resplandor de las tarjetas se sale de la lista: solo se recorta si hay que desplazarse
+	_stage_list_vbox.resized.connect(_update_list_clip)
+	_stage_scroll.resized.connect(_update_list_clip)
 
-	var right_panel: PanelContainer = _make_glass_panel(Color(0.028, 0.040, 0.052, 0.88), Color(0.18, 0.94, 0.50, 0.52))
-	right_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_right_panel_style = right_panel.get_theme_stylebox("panel") as StyleBoxFlat
-	split.add_child(right_panel)
-
+	_right_panel = NeonUI.panel(NeonUI.GREEN, Vector2(22.0, 20.0))
+	_right_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_right_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.add_child(_right_panel)
 	var right_vbox: VBoxContainer = VBoxContainer.new()
-	right_vbox.add_theme_constant_override("separation", 14)
-	right_panel.add_child(right_vbox)
+	right_vbox.add_theme_constant_override("separation", 11)
+	_right_panel.add_child(right_vbox)
 
-	var dossier_head: HBoxContainer = HBoxContainer.new()
-	dossier_head.add_theme_constant_override("separation", 12)
-	right_vbox.add_child(dossier_head)
+	# Foto del escenario con su nombre en neón encima
+	var photo_box: Control = Control.new()
+	photo_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	photo_box.custom_minimum_size = Vector2(0.0, 190.0)
+	photo_box.clip_contents = true
+	right_vbox.add_child(photo_box)
+	_photo = _make_photo(photo_box)
+	var shade: TextureRect = TextureRect.new()
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var grad: Gradient = Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.30, 1.0])
+	grad.colors = PackedColorArray([Color(0, 0, 0, 0.45), Color(0, 0, 0, 0.10), Color(0.0, 0.008, 0.010, 0.95)])
+	var gtex: GradientTexture2D = GradientTexture2D.new()
+	gtex.gradient = grad
+	gtex.fill_from = Vector2(0.0, 0.0)
+	gtex.fill_to = Vector2(0.0, 1.0)
+	shade.texture = gtex
+	photo_box.add_child(shade)
 
-	_banner_strip = ColorRect.new()
-	_banner_strip.custom_minimum_size = Vector2(5, 62)
-	_banner_strip.color = _current_accent
-	dossier_head.add_child(_banner_strip)
+	var over: MarginContainer = MarginContainer.new()
+	over.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side: String in ["margin_left", "margin_right", "margin_top"]:
+		over.add_theme_constant_override(side, 16)
+	over.add_theme_constant_override("margin_bottom", 10)
+	photo_box.add_child(over)
+	var over_col: VBoxContainer = VBoxContainer.new()
+	over.add_child(over_col)
+	var top_row: HBoxContainer = HBoxContainer.new()
+	over_col.add_child(top_row)
+	_detail_kicker = NeonUI.caption("", 12)
+	_detail_kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_detail_kicker.add_theme_constant_override("outline_size", 5)
+	_detail_kicker.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.7))
+	top_row.add_child(_detail_kicker)
+	_detail_diff_pill = NeonText.new("", 12.0)
+	top_row.add_child(_detail_diff_pill)
+	var push: Control = Control.new()
+	push.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	over_col.add_child(push)
+	_detail_title = NeonText.new("", 34.0)
+	_detail_title.max_width = 640.0
+	_detail_title.faulty = true
+	over_col.add_child(_detail_title)
 
-	var dossier_titles: VBoxContainer = VBoxContainer.new()
-	dossier_titles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dossier_titles.add_theme_constant_override("separation", 2)
-	dossier_head.add_child(dossier_titles)
-
-	_detail_kicker = Label.new()
-	_detail_kicker.add_theme_font_size_override("font_size", 12)
-	dossier_titles.add_child(_detail_kicker)
-
-	_detail_title = Label.new()
-	_detail_title.add_theme_font_size_override("font_size", 30)
-	_detail_title.modulate = Color(0.98, 0.99, 1.0, 1.0)
-	dossier_titles.add_child(_detail_title)
-
-	_detail_diff_pill = Label.new()
-	_detail_diff_pill.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	_detail_diff_pill.add_theme_font_size_override("font_size", 12)
-	dossier_head.add_child(_detail_diff_pill)
-
-	_detail_subtitle = Label.new()
-	_detail_subtitle.add_theme_font_size_override("font_size", 15)
-	_detail_subtitle.modulate = Color(0.76, 0.90, 0.88, 0.96)
-	_detail_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_detail_subtitle = NeonUI.body("", 16, NeonUI.WHITE)
 	right_vbox.add_child(_detail_subtitle)
-
-	_detail_desc = Label.new()
-	_detail_desc.add_theme_font_size_override("font_size", 13)
-	_detail_desc.modulate = Color(0.78, 0.84, 0.86, 0.88)
-	_detail_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_detail_desc = NeonUI.body("", 13, Color(NeonUI.INK, 0.86))
 	right_vbox.add_child(_detail_desc)
-
-	var mid_div: ColorRect = ColorRect.new()
-	mid_div.custom_minimum_size = Vector2(0, 1)
-	mid_div.color = Color(1.0, 1.0, 1.0, 0.12)
-	right_vbox.add_child(mid_div)
-
-	var ctrl_heading: Label = Label.new()
-	ctrl_heading.text = "CONTROLES DE COMBATE"
-	ctrl_heading.add_theme_font_size_override("font_size", 12)
-	ctrl_heading.modulate = Color(0.68, 0.80, 0.78, 0.88)
-	right_vbox.add_child(ctrl_heading)
 
 	var controls_grid: GridContainer = GridContainer.new()
 	controls_grid.columns = 2
 	controls_grid.add_theme_constant_override("h_separation", 18)
-	controls_grid.add_theme_constant_override("v_separation", 8)
+	controls_grid.add_theme_constant_override("v_separation", 5)
 	right_vbox.add_child(controls_grid)
-
 	_add_control_chip(controls_grid, "WASD + SHIFT", "Juego de pies / Sprint / Parkour")
 	_add_control_chip(controls_grid, "ESPACIO + WASD", "Cubrirse + Slip / Duck")
 	_add_control_chip(controls_grid, "CLIC IZQ / DER", "Boxeo ligero y pesado")
@@ -576,53 +435,69 @@ func _build_stage_selector_drawer() -> void:
 	_add_control_chip(controls_grid, "RUEDITA MOUSE", "Lanzar arma u objeto apuntado")
 	_add_control_chip(controls_grid, "C  •  F  •  ESC", "Sigilo  •  Remate KO  •  Pausa")
 
-	var spacer: Control = Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_vbox.add_child(spacer)
-
-	_status_label = Label.new()
-	_status_label.text = ""
-	_status_label.add_theme_font_size_override("font_size", 12)
-	_status_label.modulate = Color(1.0, 0.48, 0.36, 0.95)
+	_status_label = NeonUI.body("", 13, NeonUI.RED.lightened(0.25))
+	_status_label.visible = false
 	right_vbox.add_child(_status_label)
 
 	_creation_actions_row = HBoxContainer.new()
-	_creation_actions_row.add_theme_constant_override("separation", 10)
+	_creation_actions_row.add_theme_constant_override("separation", 14)
 	_creation_actions_row.visible = false
 	right_vbox.add_child(_creation_actions_row)
-
-	_edit_creation_button = Button.new()
-	_edit_creation_button.text = "EDITAR EN EDITOR 3D"
-	_edit_creation_button.custom_minimum_size = Vector2(0, 40)
+	_edit_creation_button = NeonButton.new("EDITAR EN EDITOR 3D", NeonUI.CYAN, 12.0)
 	_edit_creation_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_edit_creation_button.add_theme_font_size_override("font_size", 13)
-	_style_sleek_button(_edit_creation_button, Color(0.08, 0.16, 0.24, 0.92), Color(0.32, 0.78, 1.0, 0.78))
 	_edit_creation_button.pressed.connect(_on_edit_selected_creation)
-	_creation_actions_row.add_child(_edit_creation_button)
-
-	_delete_creation_button = Button.new()
-	_delete_creation_button.text = "ELIMINAR"
-	_delete_creation_button.custom_minimum_size = Vector2(140, 40)
-	_delete_creation_button.add_theme_font_size_override("font_size", 13)
-	_style_sleek_button(_delete_creation_button, Color(0.24, 0.08, 0.10, 0.92), Color(0.95, 0.36, 0.36, 0.78))
+	_delete_creation_button = NeonButton.new("ELIMINAR", NeonUI.RED, 12.0)
+	_delete_creation_button.custom_minimum_size.x = 170.0
 	_delete_creation_button.pressed.connect(_on_delete_selected_creation)
-	_creation_actions_row.add_child(_delete_creation_button)
+	for b: NeonButton in [_edit_creation_button, _delete_creation_button]:
+		b.focus_mode = Control.FOCUS_NONE
+		_creation_actions_row.add_child(b)
 
-	_play_stage_button = Button.new()
-	_play_stage_button.text = "INICIAR STAGE"
-	_play_stage_button.custom_minimum_size = Vector2(240, 52)
-	_play_stage_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_play_stage_button.add_theme_font_size_override("font_size", 17)
+	_play_stage_button = NeonButton.new("", NeonUI.GREEN, 17.0)
+	_play_stage_button.focus_mode = Control.FOCUS_NONE
+	_play_stage_button.selected = true
+	_play_stage_button.custom_minimum_size.y = 54.0
 	_play_stage_button.pressed.connect(_on_play_selected_stage)
 	right_vbox.add_child(_play_stage_button)
+
+
+func _update_list_clip() -> void:
+	_stage_scroll.clip_contents = _stage_list_vbox.size.y > _stage_scroll.size.y + 1.0
+
+
+func _make_tab(row: HBoxContainer, accent: Color, creations: bool) -> NeonButton:
+	var tab: NeonButton = NeonButton.new("", accent, 11.0)
+	tab.focus_mode = Control.FOCUS_NONE
+	tab.text_margin = Vector2(10.0, 10.0)
+	tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tab.custom_minimum_size.y = 38.0
+	tab.pressed.connect(_set_drawer_category.bind(creations))
+	row.add_child(tab)
+	return tab
+
+
+func _make_photo(parent: Control) -> TextureRect:
+	var photo: TextureRect = TextureRect.new()
+	photo.set_anchors_preset(Control.PRESET_FULL_RECT)
+	photo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	photo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	photo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(photo)
+	return photo
+
+
+func _set_status(message: String) -> void:
+	_status_label.text = message
+	_status_label.visible = not message.is_empty()
 
 
 func _set_stage_drawer_open(open_state: bool) -> void:
 	_stage_drawer_open = open_state
 	if _stage_drawer_root != null:
 		_stage_drawer_root.visible = open_state
-	if _brackets != null:
-		_brackets.visible = not open_state
+	_menu_column.visible = not open_state
+	if open_state:
+		_drawer_title.ignite()
 
 
 func _on_open_stage_drawer() -> void:
@@ -637,7 +512,7 @@ func _on_open_practice_mode() -> void:
 		CustomStageStorage.PRACTICE_SCENE_PATH,
 		"Modo Práctica / Editor",
 		"Cuarto blanco cuadriculado infinito y editor de escenarios 3D...",
-		Color(0.28, 0.86, 1.0, 1.0)
+		NeonUI.CYAN
 	)
 
 
@@ -649,6 +524,7 @@ func _on_quick_play_pressed() -> void:
 		_build_choice_dialog()
 	_select_choice(0)
 	_choice_root.visible = true
+	_choice_title.ignite()
 
 
 func _is_choice_open() -> bool:
@@ -671,7 +547,7 @@ func _launch_stage(stage: Dictionary) -> void:
 		str(stage.get("scene_path", "")),
 		str(stage.get("title", "Escenario")),
 		str(stage.get("subtitle", "Cargando mapa y combatientes...")),
-		Color(0.18, 0.96, 0.50, 1.0)
+		_accent_for(stage)
 	)
 
 
@@ -681,40 +557,35 @@ func _build_choice_dialog() -> void:
 	_choice_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_choice_root)
 	var dim: ColorRect = ColorRect.new()
-	dim.color = Color(0.0, 0.008, 0.012, 0.66)
+	dim.color = Color(0.0, 0.008, 0.010, 0.76)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_choice_root.add_child(dim)
 	var center: CenterContainer = CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_choice_root.add_child(center)
-	var panel: PanelContainer = _make_glass_panel(Color(0.03, 0.045, 0.055, 0.96), Color(0.18, 0.96, 0.50, 0.45))
+	var panel: PanelContainer = NeonUI.panel(NeonUI.GREEN, Vector2(44.0, 34.0), Color(0.008, 0.018, 0.018, 0.95))
 	center.add_child(panel)
 	var col: VBoxContainer = VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
+	col.add_theme_constant_override("separation", 18)
 	panel.add_child(col)
 
-	var title: Label = Label.new()
-	title.text = "¿Quieres jugar el tutorial?"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 28)
-	col.add_child(title)
-	var body: Label = Label.new()
-	body.text = "Un par de minutos en una plaza de noche para aprender a esquivar,\nrematar, contraatacar y curarte."
+	_choice_title = NeonText.new("¿JUGAMOS EL TUTORIAL?", 25.0)
+	_choice_title.align = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_choice_title)
+	var body: Label = NeonUI.body("Un par de minutos en una plaza de noche para aprender a esquivar,\nrematar, contraatacar y curarte.", 15)
+	body.autowrap_mode = TextServer.AUTOWRAP_OFF
 	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	body.add_theme_font_size_override("font_size", 15)
-	body.modulate = Color(0.82, 0.88, 0.88, 0.92)
 	col.add_child(body)
 	var row: HBoxContainer = HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 16)
+	row.add_theme_constant_override("separation", 22)
 	col.add_child(row)
 
 	for item: Array in [["JUGAR TUTORIAL", "tutorial"], ["SALTARLO", "alley"]]:
-		var btn: Button = Button.new()
-		btn.text = item[0]
-		btn.custom_minimum_size = Vector2(230.0, 52.0)
+		var btn: NeonButton = NeonButton.new(item[0], NeonUI.GREEN, 15.0)
+		btn.custom_minimum_size = Vector2(250.0, 56.0)
 		btn.focus_mode = Control.FOCUS_NONE
-		btn.add_theme_font_size_override("font_size", 17)
+		btn.lights_on_hover = false
 		var idx: int = _choice_buttons.size()
 		btn.mouse_entered.connect(func() -> void: _select_choice(idx))
 		btn.pressed.connect(func() -> void:
@@ -724,23 +595,17 @@ func _build_choice_dialog() -> void:
 		row.add_child(btn)
 		_choice_buttons.append(btn)
 
-	var hint: Label = Label.new()
-	hint.text = "También está en ESCENARIOS por si quieres repetirlo.   ESC  volver"
+	var hint: Label = NeonUI.caption("También está en ESCENARIOS por si quieres repetirlo   •   ESC volver", 11)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_size_override("font_size", 12)
-	hint.modulate = Color(0.66, 0.78, 0.72, 0.75)
 	col.add_child(hint)
 
 
 func _select_choice(index: int) -> void:
+	if index != _choice_index and _is_choice_open():
+		NeonUI.click_sound(-5.0, randf_range(1.0, 1.15))
 	_choice_index = index
 	for i: int in range(_choice_buttons.size()):
-		var on: bool = i == index
-		_style_sleek_button(
-			_choice_buttons[i],
-			Color(0.07, 0.28, 0.17, 0.98) if on else Color(0.05, 0.07, 0.09, 0.85),
-			Color(0.18, 0.96, 0.50, 1.0) if on else Color(0.30, 0.38, 0.40, 0.50)
-		)
+		_choice_buttons[i].selected = i == index
 
 
 func _on_open_settings() -> void:
@@ -766,27 +631,10 @@ func _set_drawer_category(show_creations: bool) -> void:
 
 
 func _update_drawer_tab_styles() -> void:
-	if _tab_official_btn != null:
-		_tab_official_btn.text = "ESCENARIOS (%d)" % _stages.size()
-		var off_active: bool = not _showing_creations_tab
-		_style_sleek_button(
-			_tab_official_btn,
-			Color(0.08, 0.22, 0.16, 0.95) if off_active else Color(0.05, 0.07, 0.09, 0.78),
-			Color(0.18, 0.96, 0.50, 0.90) if off_active else Color(0.24, 0.34, 0.38, 0.40)
-		)
-	if _tab_creations_btn != null:
-		_tab_creations_btn.text = "MIS CREACIONES (%d)" % _custom_creations.size()
-		var cre_active: bool = _showing_creations_tab
-		_style_sleek_button(
-			_tab_creations_btn,
-			Color(0.08, 0.18, 0.26, 0.95) if cre_active else Color(0.05, 0.07, 0.09, 0.78),
-			Color(0.28, 0.86, 1.0, 0.92) if cre_active else Color(0.24, 0.34, 0.38, 0.40)
-		)
-	if _list_heading_lbl != null:
-		if _showing_creations_tab:
-			_list_heading_lbl.text = "MIS CREACIONES GUARDADAS (%d)" % _custom_creations.size()
-		else:
-			_list_heading_lbl.text = "ESCENARIOS OFICIALES (%d)" % _stages.size()
+	_tab_official_btn.text = "ESCENARIOS (%d)" % _stages.size()
+	_tab_official_btn.selected = not _showing_creations_tab
+	_tab_creations_btn.text = "MIS CREACIONES (%d)" % _custom_creations.size()
+	_tab_creations_btn.selected = _showing_creations_tab
 
 
 func _populate_stage_cards() -> void:
@@ -798,146 +646,129 @@ func _populate_stage_cards() -> void:
 
 	var active_list: Array[Dictionary] = _get_active_stage_list()
 	if active_list.is_empty():
-		var empty_lbl: Label = Label.new()
-		empty_lbl.text = "Aún no tienes escenarios guardados.\n\nEntra a MODO PRÁCTICA, construye o prueba tu arena en el Editor 3D ([TAB]) y guárdala para verla aquí."
-		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		empty_lbl.add_theme_font_size_override("font_size", 13)
-		empty_lbl.modulate = Color(0.72, 0.84, 0.90, 0.85)
-		_stage_list_vbox.add_child(empty_lbl)
+		_stage_list_vbox.add_child(NeonUI.body("Aún no tienes escenarios guardados.\n\nEntra a MODO PRÁCTICA, construye o prueba tu arena en el Editor 3D ([TAB]) y guárdala para verla aquí."))
 		return
 
 	for i: int in range(active_list.size()):
 		var stage: Dictionary = active_list[i]
 		var is_custom: bool = bool(stage.get("is_custom_creation", false))
 		var num: int = int(stage.get("stage_number", i + 1))
-		var title: String = str(stage.get("title", "Stage %d" % num))
 		var diff: String = str(stage.get("difficulty", "NORMAL"))
-		var unlocked: bool = bool(stage.get("unlocked", false))
 		var scene_path: String = str(stage.get("scene_path", ""))
-		var playable: bool = unlocked and not scene_path.is_empty() and ResourceLoader.exists(scene_path)
+		var playable: bool = bool(stage.get("unlocked", false)) and not scene_path.is_empty() and ResourceLoader.exists(scene_path)
 
-		var btn: Button = Button.new()
-		btn.custom_minimum_size = Vector2(0, 74)
+		var btn: NeonButton = NeonButton.new(str(stage.get("title", "Stage %d" % num)), _accent_for(stage), 14.0)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.lights_on_hover = false
+		btn.custom_minimum_size = Vector2(0.0, 62.0)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.add_theme_font_size_override("font_size", 14)
+		btn.label.align = HORIZONTAL_ALIGNMENT_LEFT
+		btn.text_margin = Vector2(116.0, 14.0)
+		btn.text_lift = 9.0
+		btn.pressed.connect(_select_stage.bind(i))
+		var thumb_box: Control = Control.new()
+		thumb_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		thumb_box.clip_contents = true
+		thumb_box.position = Vector2(8.0, 7.0)
+		thumb_box.size = Vector2(94.0, 48.0)
+		btn.add_child(thumb_box)
+		var thumb: TextureRect = _make_photo(thumb_box)
+		thumb.texture = NeonUI.stage_picture(scene_path)
+		btn.set_meta(&"thumb", thumb)
+
+		var info: String = "%s  •  %s" % ["%02d" % num, diff if playable else "PRÓXIMAMENTE"]
 		if is_custom:
-			var obj_cnt: int = int(stage.get("object_count", 0))
-			var ene_cnt: int = int(stage.get("enemy_count", 0))
-			btn.text = "  ★  |  %s\n  %d OBJETOS  •  %d ENEMIGOS  •  %s" % [title.to_upper(), obj_cnt, ene_cnt, diff]
-		else:
-			var state_tag: String = "● LISTO" if playable else "○ PRÓXIMAMENTE"
-			btn.text = "  0%d  |  %s\n  %s   •   %s" % [num, title.to_upper(), state_tag, diff]
-		var idx: int = i
-		btn.pressed.connect(func() -> void: _select_stage(idx))
+			info = "%d OBJETOS  •  %d ENEMIGOS" % [int(stage.get("object_count", 0)), int(stage.get("enemy_count", 0))]
+		var info_lbl: Label = NeonUI.caption(info, 11)
+		info_lbl.position = Vector2(115.0, 36.0)
+		btn.add_child(info_lbl)
 		_stage_list_vbox.add_child(btn)
 		_stage_buttons.append(btn)
 
 
 func _show_empty_creations_dossier() -> void:
-	_target_accent = Color(0.28, 0.86, 1.0, 1.0)
-	if _detail_kicker != null:
-		_detail_kicker.text = "MIS CREACIONES  //  SIN NIVELES GUARDADOS"
-		_detail_kicker.modulate = _target_accent.lightened(0.25)
-	if _detail_title != null:
-		_detail_title.text = "CREA TU PRIMER ESCENARIO"
-	if _detail_subtitle != null:
-		_detail_subtitle.text = "Cuarto blanco cuadriculado infinito + Editor de Escenarios 3D"
-	if _detail_desc != null:
-		_detail_desc.text = "Entra al Modo Práctica, coloca muros, plataformas, puertas, objetos arrojadizos y enemigos, y guárdalo en la pestaña GUARDAR. Todas tus creaciones aparecerán aquí listas para jugar o volver a editar."
-	if _detail_diff_pill != null:
-		_detail_diff_pill.text = "[ SANDBOX ]"
-		_detail_diff_pill.modulate = _target_accent
-	if _creation_actions_row != null:
-		_creation_actions_row.visible = false
-	if _play_stage_button != null:
-		_play_stage_button.disabled = false
-		_play_stage_button.text = "ABRIR MODO PRÁCTICA / EDITOR"
-		_style_sleek_button(_play_stage_button, _target_accent.darkened(0.32), _target_accent)
-	if _status_label != null:
-		_status_label.text = ""
+	_apply_accent(NeonUI.CYAN)
+	_photo.texture = NeonUI.stage_picture(CustomStageStorage.PRACTICE_SCENE_PATH)
+	_detail_kicker.text = "SIN NIVELES GUARDADOS"
+	_detail_title.text = "CREA TU ESCENARIO"
+	_detail_title.ignite()
+	_detail_subtitle.text = "Cuarto cuadriculado infinito + Editor de Escenarios 3D"
+	_detail_desc.text = "Entra al Modo Práctica, coloca muros, plataformas, puertas, objetos arrojadizos y enemigos, y guárdalo en la pestaña GUARDAR. Todas tus creaciones aparecerán aquí listas para jugar o volver a editar."
+	_detail_diff_pill.text = "EDITOR"
+	_creation_actions_row.visible = false
+	_play_stage_button.disabled = false
+	_play_stage_button.text = "ABRIR MODO PRÁCTICA"
+	_set_status("")
+
+
+## Cada escenario tiene su color de tubo.
+func _accent_for(stage: Dictionary) -> Color:
+	var stage_id: String = str(stage.get("stage_id", ""))
+	if bool(stage.get("is_custom_creation", false)):
+		match str(stage.get("theme", "white_grid")):
+			"night_studio":
+				return NeonUI.GREEN
+			"warm_hall":
+				return NeonUI.AMBER
+		return NeonUI.CYAN
+	for pair: Array in [
+		["practice", NeonUI.CYAN], ["tutorial", NeonUI.AMBER], ["cage", Color(1.0, 0.42, 0.16)], ["stairwell", NeonUI.RED],
+		["daredevil", Color(1.0, 0.84, 0.30)], ["alley", NeonUI.GREEN], ["docks", Color(0.36, 0.62, 1.0)],
+	]:
+		if stage_id.contains(pair[0]):
+			return pair[1]
+	return NeonUI.CYAN
+
+
+func _apply_accent(accent: Color) -> void:
+	_target_accent = accent
+	NeonUI.frame_of(_right_panel).accent = accent
+	_detail_title.accent = accent
+	_detail_diff_pill.accent = accent
+	_detail_kicker.modulate = accent.lightened(0.45)
+	_play_stage_button.accent = accent
 
 
 func _select_stage(index: int) -> void:
 	var active_list: Array[Dictionary] = _get_active_stage_list()
 	if index < 0 or index >= active_list.size():
 		return
+	var changed: bool = index != _selected_stage_index
 	_selected_stage_index = index
 	_delete_confirm_path = ""
-	if _delete_creation_button != null:
-		_delete_creation_button.text = "ELIMINAR"
+	_delete_creation_button.text = "ELIMINAR"
 
 	var stage: Dictionary = active_list[index]
 	var is_custom: bool = bool(stage.get("is_custom_creation", false))
-	var stage_id: String = str(stage.get("stage_id", ""))
 	var num: int = int(stage.get("stage_number", index + 1))
-	var title: String = str(stage.get("title", "Stage"))
-	var subtitle: String = str(stage.get("subtitle", ""))
-	var desc: String = str(stage.get("description", ""))
-	var diff: String = str(stage.get("difficulty", "NORMAL"))
-	var unlocked: bool = bool(stage.get("unlocked", false))
 	var scene_path: String = str(stage.get("scene_path", ""))
-	var playable: bool = unlocked and not scene_path.is_empty() and ResourceLoader.exists(scene_path)
+	var playable: bool = bool(stage.get("unlocked", false)) and not scene_path.is_empty() and ResourceLoader.exists(scene_path)
 
+	_apply_accent(_accent_for(stage))
+	_photo.texture = NeonUI.stage_picture(scene_path)
 	if is_custom:
-		var theme_id: String = str(stage.get("theme", "white_grid"))
-		if theme_id == "night_studio":
-			_target_accent = Color(0.22, 0.96, 0.62, 1.0)
-		elif theme_id == "warm_hall":
-			_target_accent = Color(1.0, 0.68, 0.24, 1.0)
-		else:
-			_target_accent = Color(0.28, 0.86, 1.0, 1.0)
-	elif stage_id.contains("practice"):
-		_target_accent = Color(0.28, 0.86, 1.0, 1.0)
-	elif stage_id.contains("tutorial"):
-		_target_accent = Color(1.0, 0.78, 0.36, 1.0)
-	elif stage_id.contains("cage"):
-		_target_accent = Color(1.0, 0.44, 0.20, 1.0)
-	elif stage_id.contains("stairwell"):
-		_target_accent = Color(0.96, 0.24, 0.18, 1.0)
-	elif stage_id.contains("daredevil"):
-		_target_accent = Color(1.0, 0.66, 0.22, 1.0)
-	elif stage_id.contains("alley"):
-		_target_accent = Color(0.18, 0.96, 0.50, 1.0)
+		_detail_kicker.text = "NIVEL PERSONALIZADO"
+	elif str(stage.get("stage_id", "")).contains("tutorial"):
+		_detail_kicker.text = "PRIMEROS PASOS"
 	else:
-		_target_accent = Color(0.32, 0.72, 0.96, 1.0)
-
-	if _detail_kicker != null:
-		if is_custom:
-			_detail_kicker.text = "MIS CREACIONES  //  NIVEL PERSONALIZADO"
-		elif stage_id.contains("tutorial"):
-			_detail_kicker.text = "PRIMEROS PASOS"
-		else:
-			_detail_kicker.text = "OPERACIÓN 0%d  //  %s" % [num, "DISPONIBLE" if playable else "BLOQUEADO"]
-		_detail_kicker.modulate = _target_accent.lightened(0.25)
-	if _detail_title != null:
-		_detail_title.text = title.to_upper()
-	if _detail_subtitle != null:
-		_detail_subtitle.text = subtitle
-	if _detail_desc != null:
-		_detail_desc.text = desc
-	if _detail_diff_pill != null:
-		_detail_diff_pill.text = "[ %s ]" % diff
-		_detail_diff_pill.modulate = _target_accent
-	if _creation_actions_row != null:
-		_creation_actions_row.visible = is_custom
-	if _play_stage_button != null:
-		_play_stage_button.disabled = not playable
-		if is_custom:
-			_play_stage_button.text = "JUGAR CREACIÓN  —  %s" % title.to_upper()
-		else:
-			_play_stage_button.text = "INICIAR  —  %s" % title.to_upper() if playable else "ESCENARIO EN DESARROLLO"
-		_style_sleek_button(_play_stage_button, _target_accent.darkened(0.28) if playable else Color(0.12, 0.14, 0.18, 0.7), _target_accent)
-	if _status_label != null:
-		_status_label.text = "" if playable else "Añade la escena en stages_catalog.json para desbloquear este stage."
+		_detail_kicker.text = "ESCENARIO %02d%s" % [num, "" if playable else "  •  BLOQUEADO"]
+	_detail_title.text = str(stage.get("title", "Stage"))
+	_detail_title.ignite()
+	_detail_subtitle.text = str(stage.get("subtitle", ""))
+	_detail_desc.text = str(stage.get("description", ""))
+	_detail_diff_pill.text = str(stage.get("difficulty", "NORMAL"))
+	_creation_actions_row.visible = is_custom
+	_play_stage_button.disabled = not playable
+	_play_stage_button.text = ("ENTRAR" if scene_path == CustomStageStorage.PRACTICE_SCENE_PATH and not is_custom else "PELEAR") if playable else "PRÓXIMAMENTE"
+	_set_status("" if playable else "Este escenario todavía no está disponible.")
 
 	for i: int in range(_stage_buttons.size()):
-		var b: Button = _stage_buttons[i]
-		var is_sel: bool = (i == _selected_stage_index)
-		var st_unlocked: bool = bool(active_list[i].get("unlocked", false))
-		var bg_c: Color = Color(0.08, 0.13, 0.15, 0.94) if is_sel else (Color(0.045, 0.065, 0.08, 0.78) if st_unlocked else Color(0.035, 0.045, 0.06, 0.55))
-		var brd_c: Color = _target_accent if is_sel else Color(0.26, 0.36, 0.40, 0.38)
-		_style_stage_card_button(b, bg_c, brd_c, is_sel)
+		var is_sel: bool = i == _selected_stage_index
+		_stage_buttons[i].selected = is_sel
+		(_stage_buttons[i].get_meta(&"thumb") as TextureRect).modulate = Color.WHITE if is_sel else Color(0.50, 0.54, 0.54)
+	if changed and _stage_drawer_open:
+		NeonUI.click_sound(-5.0, randf_range(1.0, 1.15))
+		_stage_scroll.ensure_control_visible(_stage_buttons[index])
 
 
 func _on_play_selected_stage() -> void:
@@ -949,7 +780,7 @@ func _on_play_selected_stage() -> void:
 			CustomStageStorage.PRACTICE_SCENE_PATH,
 			"Modo Práctica / Editor",
 			"Abriendo cuarto blanco cuadriculado infinito y editor 3D...",
-			Color(0.28, 0.86, 1.0, 1.0)
+			NeonUI.CYAN
 		)
 		return
 	if _selected_stage_index < 0 or _selected_stage_index >= active_list.size():
@@ -957,8 +788,7 @@ func _on_play_selected_stage() -> void:
 	var stage: Dictionary = active_list[_selected_stage_index]
 	var scene_path: String = str(stage.get("scene_path", ""))
 	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
-		if _status_label != null:
-			_status_label.text = "No se encontró la escena del stage: %s" % scene_path
+		_set_status("No se encontró la escena del stage: %s" % scene_path)
 		return
 	if bool(stage.get("is_custom_creation", false)):
 		CustomStageStorage.pending_stage_path = str(stage.get("file_path", ""))
@@ -997,17 +827,14 @@ func _on_delete_selected_creation() -> void:
 		return
 	if _delete_confirm_path != fpath:
 		_delete_confirm_path = fpath
-		if _delete_creation_button != null:
-			_delete_creation_button.text = "¿CONFIRMAR?"
-		if _status_label != null:
-			_status_label.text = "Pulsa nuevamente ELIMINAR para borrar '%s'." % str(stage.get("title", ""))
+		_delete_creation_button.text = "¿CONFIRMAR?"
+		_set_status("Pulsa nuevamente ELIMINAR para borrar '%s'." % str(stage.get("title", "")))
 		return
 	if CustomStageStorage.delete_creation(fpath):
 		_delete_confirm_path = ""
 		_load_custom_creations()
 		_set_drawer_category(true)
-		if _status_label != null:
-			_status_label.text = "Creación eliminada."
+		_set_status("Creación eliminada.")
 
 
 func _launch_scene(scene_path: String, title_txt: String, sub_txt: String, accent: Color) -> void:
@@ -1027,7 +854,7 @@ func _add_control_chip(grid: GridContainer, key_txt: String, desc_txt: String) -
 	row.add_theme_constant_override("separation", 8)
 	grid.add_child(row)
 
-	var key_pill: PanelContainer = _make_pill_badge(key_txt, Color(0.08, 0.12, 0.15, 0.92), Color(0.45, 0.74, 0.62, 0.45))
+	var key_pill: PanelContainer = _make_pill_badge(key_txt)
 	key_pill.custom_minimum_size = Vector2(118, 26)
 	row.add_child(key_pill)
 
@@ -1040,101 +867,16 @@ func _add_control_chip(grid: GridContainer, key_txt: String, desc_txt: String) -
 	row.add_child(desc)
 
 
-func _make_pill_badge(text_val: String, bg_col: Color, border_col: Color) -> PanelContainer:
+func _make_pill_badge(text_val: String) -> PanelContainer:
 	var p: PanelContainer = PanelContainer.new()
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = bg_col
-	sb.border_color = border_col
-	sb.border_width_left = 1
-	sb.border_width_top = 1
-	sb.border_width_right = 1
-	sb.border_width_bottom = 1
-	sb.corner_radius_top_left = 4
-	sb.corner_radius_top_right = 4
-	sb.corner_radius_bottom_left = 4
-	sb.corner_radius_bottom_right = 4
+	var sb: StyleBoxFlat = NeonUI.tube_track()
 	sb.content_margin_left = 8
 	sb.content_margin_right = 8
-	sb.content_margin_top = 3
-	sb.content_margin_bottom = 3
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
 	p.add_theme_stylebox_override("panel", sb)
-
-	var lbl: Label = Label.new()
-	lbl.text = text_val
+	var lbl: Label = NeonUI.body(text_val, 11, NeonUI.WHITE)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 11)
-	lbl.modulate = Color(0.90, 0.96, 0.94, 0.96)
 	p.add_child(lbl)
 	return p
-
-
-func _make_glass_panel(bg_color: Color, border_color: Color) -> PanelContainer:
-	var p: PanelContainer = PanelContainer.new()
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = bg_color
-	sb.border_color = border_color
-	sb.border_width_left = 1
-	sb.border_width_top = 1
-	sb.border_width_right = 1
-	sb.border_width_bottom = 1
-	sb.corner_radius_top_left = 6
-	sb.corner_radius_top_right = 6
-	sb.corner_radius_bottom_left = 6
-	sb.corner_radius_bottom_right = 6
-	sb.content_margin_left = 22
-	sb.content_margin_right = 22
-	sb.content_margin_top = 18
-	sb.content_margin_bottom = 18
-	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
-	sb.shadow_size = 14
-	p.add_theme_stylebox_override("panel", sb)
-	return p
-
-
-func _style_sleek_button(btn: Button, bg_color: Color, border_color: Color) -> void:
-	var normal: StyleBoxFlat = StyleBoxFlat.new()
-	normal.bg_color = bg_color
-	normal.border_color = Color(border_color.r, border_color.g, border_color.b, 0.85)
-	normal.border_width_left = 2
-	normal.border_width_top = 1
-	normal.border_width_right = 2
-	normal.border_width_bottom = 2
-	normal.corner_radius_top_left = 5
-	normal.corner_radius_top_right = 5
-	normal.corner_radius_bottom_left = 5
-	normal.corner_radius_bottom_right = 5
-	var hover: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
-	hover.bg_color = bg_color.lightened(0.16)
-	hover.border_color = border_color.lightened(0.22)
-	var pressed: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = bg_color.darkened(0.18)
-	var disabled: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
-	disabled.bg_color = Color(0.08, 0.10, 0.13, 0.72)
-	disabled.border_color = Color(0.24, 0.28, 0.34, 0.35)
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", pressed)
-	btn.add_theme_stylebox_override("disabled", disabled)
-
-
-func _style_stage_card_button(btn: Button, bg_color: Color, border_color: Color, selected: bool) -> void:
-	var normal: StyleBoxFlat = StyleBoxFlat.new()
-	normal.bg_color = bg_color
-	normal.border_color = border_color
-	normal.border_width_left = 4 if selected else 2
-	normal.border_width_top = 1
-	normal.border_width_right = 1
-	normal.border_width_bottom = 1
-	normal.corner_radius_top_left = 5
-	normal.corner_radius_top_right = 5
-	normal.corner_radius_bottom_left = 5
-	normal.corner_radius_bottom_right = 5
-	normal.content_margin_left = 10
-	normal.content_margin_right = 12
-	var hover: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
-	hover.bg_color = bg_color.lightened(0.08)
-	hover.border_color = border_color.lightened(0.18)
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", hover)

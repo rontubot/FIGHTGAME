@@ -39,6 +39,8 @@ var _base_tint: Color = Color(0.7, 0.7, 0.7, 1.0)
 var _gravity: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
 var _prev_visual_yaw: float = 0.0
 var _voice_pitch_mult: float = 1.0
+var voice: FighterVoice = null
+var _winded_timer: float = 2.0
 var _prev_planted_lean_mag: float = 0.0
 var _was_on_floor_prev: bool = true
 var _air_peak_fall_speed: float = 0.0
@@ -111,6 +113,42 @@ func _ready() -> void:
 	_initialize_components()
 
 
+## El protagonista tiene su voz; los rivales se reparten dos, y los líderes usan siempre la del veterano.
+func _setup_voice() -> void:
+	var voice_cast: StringName = &"joven"
+	if actor_group != &"player":
+		var is_leader: bool = stats.archetype == CombatEnums.EnemyArchetype.HEAVY_LEADER
+		voice_cast = &"veterano" if is_leader or get_instance_id() % 3 == 0 else &"duro"
+	voice = FighterVoice.new()
+	voice.name = "Voice"
+	add_child(voice)
+	voice.setup(voice_cast, _voice_pitch_mult)
+
+
+## Toda la voz del personaje pasa por aquí: quejidos, esfuerzos y frases.
+func speak(kind: StringName, volume_offset_db: float = 0.0) -> bool:
+	if voice == null:
+		return false
+	if kind != &"pain_ko" and combat_component != null and not combat_component.is_alive():
+		return false
+	return voice.speak(kind, volume_offset_db)
+
+
+## Rival agotado o malherido: se le oye recuperar el aire entre golpe y golpe.
+func _update_winded_breath(delta: float) -> void:
+	_winded_timer -= delta
+	if _winded_timer > 0.0 or combat_component == null or not combat_component.is_alive():
+		return
+	_winded_timer = randf_range(2.4, 4.2)
+	var hurt: float = 1.0 - combat_component.current_hp / maxf(1.0, combat_component.max_hp)
+	if hurt > 0.45 or combat_component.get_stamina_fatigue_factor() > 0.45:
+		speak(&"breath_rival", lerpf(-5.0, 0.0, clampf(hurt, 0.0, 1.0)))
+
+
+func _is_alive_and_standing() -> bool:
+	return combat_component != null and combat_component.is_alive() and combat_component.current_state != CombatEnums.CombatState.KNOCKED_DOWN
+
+
 func _initialize_components() -> void:
 	if stats == null:
 		stats = CharacterStatsResource.new()
@@ -119,11 +157,12 @@ func _initialize_components() -> void:
 	if actor_group == &"player":
 		_voice_pitch_mult = 1.0
 	elif stats.archetype == CombatEnums.EnemyArchetype.RUSHER:
-		_voice_pitch_mult = randf_range(1.06, 1.15)
+		_voice_pitch_mult = randf_range(1.03, 1.08)
 	elif stats.archetype == CombatEnums.EnemyArchetype.HEAVY_LEADER:
-		_voice_pitch_mult = randf_range(0.76, 0.84)
+		_voice_pitch_mult = randf_range(0.90, 0.94)
 	else:
-		_voice_pitch_mult = randf_range(0.90, 1.03)
+		_voice_pitch_mult = randf_range(0.95, 1.03)
+	_setup_voice()
 	if stickman_animator != null:
 		var preset: CombatEnums.CharacterVisualPreset = CombatEnums.CharacterVisualPreset.NPC_BRAWLER
 		if actor_group == &"player":
@@ -389,6 +428,8 @@ func update_locomotion_animation(world_velocity: Vector3) -> void:
 	var dt: float = maxf(0.008, get_physics_process_delta_time())
 	var yaw_rate: float = angle_difference(_prev_visual_yaw, visual_root.rotation.y) / dt
 	_prev_visual_yaw = visual_root.rotation.y
+	if actor_group != &"player":
+		_update_winded_breath(dt)
 
 	if stickman_animator != null:
 		stickman_animator.set_locomotion(local_vel, max_spd)
@@ -403,7 +444,7 @@ func update_locomotion_animation(world_velocity: Vector3) -> void:
 			# Audios físicos sutiles al apoyar manos/rodillas para incorporarse y al plantar el pie para ponerse de pie
 			if kd_rem <= 1.28 and _knockdown_cue_stage < 1:
 				_knockdown_cue_stage = 1
-				SoundManager.play_sfx_3d(&"exert_light", global_position + Vector3(0.0, 0.72, 0.0), -3.5, _voice_pitch_mult * 0.88, 220)
+				speak(&"exert_light", -3.5)
 				SoundManager.play_sfx_3d(&"footstep_wet", global_position + Vector3(0.0, 0.08, 0.0), -6.5, 0.76, 120)
 			elif kd_rem <= 0.56 and _knockdown_cue_stage < 2:
 				_knockdown_cue_stage = 2
@@ -1173,22 +1214,22 @@ func _on_attack_phase_changed(attack_data: AttackData, phase: CombatEnums.Combat
 	var fat_pitch_drop: float = lerpf(1.0, 0.84, stam_fat)
 	if phase == CombatEnums.CombatState.STARTUP and is_raw_ko:
 		# Aviso sutil de carga de aire antes de soltar el golpe de nocaut pesado
-		SoundManager.play_sfx_3d(&"exert_light", chest_pos + Vector3(0.0, 0.25, 0.0), -4.5, _voice_pitch_mult * 0.88, 260)
+		speak(&"exert_light", -4.5)
 	elif phase == CombatEnums.CombatState.ACTIVE:
 		_apply_strike_impulse_to_nearby_corpses(attack_data)
 		var is_heavy: bool = attack_data.attack_type == CombatEnums.AttackType.HEAVY or attack_data.is_ko_finisher
 		if is_raw_ko:
 			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.5 + fat_db_drop * 0.65, 0.84 * fat_pitch_drop, 65)
-			SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 0.5, _voice_pitch_mult * 0.92, 180)
+			speak(&"exert_heavy", 0.5)
 		elif is_combo_ko:
 			SoundManager.play_sfx_3d(&"whoosh_heavy", chest_pos, 1.5 + fat_db_drop * 0.75, 1.15 * fat_pitch_drop, 65)
-			SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), 0.0, _voice_pitch_mult * 1.05, 160)
+			speak(&"exert_heavy", 0.0)
 		else:
 			SoundManager.play_sfx_3d(&"whoosh_heavy" if is_heavy else &"whoosh_light", chest_pos, fat_db_drop, fat_pitch_drop, 65)
 			if is_heavy or stam_fat >= 0.62:
-				SoundManager.play_sfx_3d(&"exert_heavy", chest_pos + Vector3(0.0, 0.25, 0.0), -1.2 if not is_heavy else 0.0, _voice_pitch_mult * lerpf(1.0, 0.90, stam_fat), 180)
+				speak(&"exert_heavy", -1.2 if not is_heavy else 0.0)
 			elif randf() < 0.78:
-				SoundManager.play_sfx_3d(&"exert_light", chest_pos + Vector3(0.0, 0.25, 0.0), 0.0, _voice_pitch_mult, 140)
+				speak(&"exert_light", 0.0)
 
 
 func _on_body_part_damaged_visual(part: CombatEnums.BodyPart, integrity: float, max_integrity: float, impact_pos: Vector3) -> void:
@@ -1290,7 +1331,7 @@ func _on_hit_received(_attacker: Node3D, attack_data: AttackData, hp_dmg: float,
 		_flash_color(Color(0.45, 0.85, 1.0, 1.0), 0.12)
 		SoundManager.play_sfx_3d(&"hit_block", hit_pos, 0.0, 1.0, 55)
 		if randf() < 0.45:
-			SoundManager.play_sfx_3d(&"exert_light", voice_pos, -2.5, _voice_pitch_mult, 220)
+			speak(&"exert_light", -2.5)
 	else:
 		_flash_color(Color(1.0, 0.15, 0.15, 1.0), 0.16)
 		var is_shove: bool = attack_data != null and attack_data.attack_id == &"npc_chest_shove"
@@ -1298,18 +1339,20 @@ func _on_hit_received(_attacker: Node3D, attack_data: AttackData, hp_dmg: float,
 		var is_heavy: bool = (attack_data != null and attack_data.attack_type == CombatEnums.AttackType.HEAVY) or hp_dmg >= 18.0
 		if is_shove:
 			SoundManager.play_sfx_3d(&"shove_impact", hit_pos, 0.0, 1.0, 70)
-			SoundManager.play_sfx_3d(&"pain_light", voice_pos, -1.5, _voice_pitch_mult, 180)
+			speak(&"pain_light", -1.5)
 		elif is_ko:
 			SoundManager.play_sfx_3d(&"hit_ko_finisher", hit_pos, 0.0, 1.0, 90)
-			SoundManager.play_sfx_3d(&"pain_ko", voice_pos, 0.0, _voice_pitch_mult, 240)
+			speak(&"pain_ko", 0.0)
 		elif is_heavy:
 			SoundManager.play_sfx_3d(&"hit_heavy", hit_pos, 0.0, 1.0, 60)
-			SoundManager.play_sfx_3d(&"pain_heavy", voice_pos, 0.0, _voice_pitch_mult, 200)
+			speak(&"pain_heavy", 0.0)
 			trigger_physical_hit_reaction([&"Spine", &"Chest"], 0.22)
 		else:
 			SoundManager.play_sfx_3d(&"hit_light", hit_pos, 0.0, 1.0, 55)
 			if randf() < 0.82:
-				SoundManager.play_sfx_3d(&"pain_light", voice_pos, 0.0, _voice_pitch_mult, 170)
+				speak(&"pain_light", 0.0)
+		if actor_group != &"player" and combat_component != null and combat_component.current_hp < combat_component.max_hp * 0.45 and randf() < 0.30:
+			voice.speak_later(&"line_hurt", randf_range(0.7, 1.1), _is_alive_and_standing)
 
 
 func _on_physical_impact_applied(
@@ -1332,17 +1375,17 @@ func _on_counter_choreography_phase(style: CombatEnums.CounterStyle, phase: int)
 	var pos: Vector3 = global_position + Vector3(0.0, 1.35, 0.0)
 	if phase == 1:
 		SoundManager.play_sfx_3d(&"hit_counter_lock", pos, 0.5, 1.0, 80)
-		SoundManager.play_sfx_3d(&"exert_heavy", pos + Vector3(0.0, 0.2, 0.0), 0.0, _voice_pitch_mult, 140)
+		speak(&"exert_heavy", 0.0)
 	elif phase == 2:
 		SoundManager.play_sfx_3d(&"whoosh_heavy", pos, 0.5, 1.06, 70)
-		SoundManager.play_sfx_3d(&"aggro_shove", pos + Vector3(0.0, 0.2, 0.0), -1.0, _voice_pitch_mult, 180)
+		speak(&"aggro_shove", -1.0)
 
 
 func _on_grapple_victim_phase_changed(phase: int) -> void:
 	if stickman_animator != null:
 		stickman_animator.set_grapple_victim_phase(phase)
 	if phase == 1:
-		SoundManager.play_sfx_3d(&"pain_light", global_position + Vector3(0.0, 1.55, 0.0), 0.0, _voice_pitch_mult, 180)
+		speak(&"pain_light", 0.0)
 
 
 func _on_planted_stance_changed(active: bool, lean_vec: Vector2) -> void:
@@ -1352,7 +1395,7 @@ func _on_planted_stance_changed(active: bool, lean_vec: Vector2) -> void:
 	if active and lean_mag >= 0.45 and _prev_planted_lean_mag < 0.35:
 		var pos: Vector3 = global_position + Vector3(0.0, 1.32, 0.0)
 		SoundManager.play_sfx_3d(&"dodge_slip", pos, -1.0, 1.05, 180)
-		SoundManager.play_sfx_3d(&"exert_light", pos + Vector3(0.0, 0.22, 0.0), -2.5, _voice_pitch_mult, 240)
+		speak(&"exert_light", -2.5)
 	_prev_planted_lean_mag = lean_mag
 
 
@@ -1410,20 +1453,20 @@ func _on_combat_state_changed(old_state: CombatEnums.CombatState, new_state: Com
 		if old_state == CombatEnums.CombatState.KNOCKED_DOWN and new_state in [CombatEnums.CombatState.IDLE, CombatEnums.CombatState.MOVING]:
 			var recompose_dur: float = 0.62 if actor_group == &"player" else 1.22
 			stickman_animator.notify_standup_recompose(recompose_dur)
-			SoundManager.play_sfx_3d(&"exert_light", global_position + Vector3(0.0, 1.52, 0.0), -3.2, _voice_pitch_mult * 0.90, 220)
+			speak(&"exert_light", -3.2)
 
 	match new_state:
 		CombatEnums.CombatState.KNOCKED_DOWN:
 			SoundManager.play_sfx_3d(&"wall_slam", global_position + Vector3(0.0, 0.25, 0.0), -5.5, 0.76, 140)
-			SoundManager.play_sfx_3d(&"pain_heavy", global_position + Vector3(0.0, 0.85, 0.0), -1.5, _voice_pitch_mult * 0.94, 240)
+			speak(&"pain_heavy", -1.5)
 		CombatEnums.CombatState.STRUCTURE_BROKEN:
 			_apply_body_tint(Color(1.0, 0.85, 0.15, 1.0))
-			SoundManager.play_sfx_3d(&"pain_heavy", global_position + Vector3(0.0, 1.55, 0.0), 0.5, _voice_pitch_mult, 220)
+			speak(&"pain_heavy", 0.5)
 		CombatEnums.CombatState.WALL_SLAMMED:
 			_flash_color(Color(1.0, 0.3, 0.9, 1.0), 0.35)
 			trigger_physical_hit_reaction([&"Spine", &"Head"], 0.35)
 			SoundManager.play_sfx_3d(&"wall_slam", global_position + Vector3(0.0, 1.2, 0.0), 0.0, 1.0, 100)
-			SoundManager.play_sfx_3d(&"pain_heavy", global_position + Vector3(0.0, 1.55, 0.0), 0.5, _voice_pitch_mult, 220)
+			speak(&"pain_heavy", 0.5)
 			if get_tree() != null and get_tree().current_scene != null and get_world_3d() != null:
 				CombatComponent.spawn_blood_splatter_on_surface(get_tree().current_scene, get_world_3d(), global_position + Vector3(0.0, 1.25, 0.0), _last_hit_world_dir, true, false)
 		CombatEnums.CombatState.COUNTER_WHIFF:
@@ -1443,7 +1486,7 @@ func _on_dodge_started(maneuver: CombatEnums.DodgeManeuver, is_perfect: bool, _a
 	var pos: Vector3 = global_position + Vector3(0.0, 1.25, 0.0)
 	SoundManager.play_sfx_3d(&"dodge_slip", pos, 1.8 if is_perfect else 0.0, 1.08 if is_perfect else 1.0, 120)
 	if randf() < 0.65:
-		SoundManager.play_sfx_3d(&"exert_light", pos + Vector3(0.0, 0.25, 0.0), -2.0, _voice_pitch_mult, 220)
+		speak(&"exert_light", -2.0)
 
 
 func _on_dodge_finished(_maneuver: CombatEnums.DodgeManeuver) -> void:
@@ -1475,7 +1518,11 @@ func _on_weapon_broken(_weapon_name: String) -> void:
 
 
 func _on_fighter_died(_victim: Node3D) -> void:
-	SoundManager.play_sfx_3d(&"pain_ko", global_position + Vector3(0.0, 1.35, 0.0), 0.0, _voice_pitch_mult, 300)
+	speak(&"pain_ko", 0.0)
+	if actor_group != &"player":
+		var winner: FighterBase = get_tree().get_first_node_in_group("player") as FighterBase
+		if winner != null and winner.voice != null and randf() < 0.25 and winner.global_position.distance_to(global_position) < 4.0:
+			winner.voice.speak_later(&"line_player", 0.7, winner._is_alive_and_standing)
 	trigger_physical_hit_reaction([], 0.0)
 	collision_layer = 0
 	collision_mask = 1

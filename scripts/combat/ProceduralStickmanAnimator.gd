@@ -1331,7 +1331,9 @@ func _process(delta: float) -> void:
 	# Suavizar velocidad local, aceleración física real y velocidad angular de giro del cuerpo
 	_prev_local_vel = _smoothed_local_vel
 	_smoothed_local_vel = _smoothed_local_vel.lerp(_local_velocity, clampf(dt * 10.0, 0.0, 1.0))
-	var raw_accel: Vector3 = (_smoothed_local_vel - _prev_local_vel) / maxf(0.008, dt)
+	# Al girar, la misma velocidad cambia de dirección vista desde el cuerpo: eso no es un empujón lateral
+	var prev_seen: Vector3 = _prev_local_vel.rotated(Vector3.UP, -_smoothed_angular_vel * dt)
+	var raw_accel: Vector3 = (_smoothed_local_vel - prev_seen) / maxf(0.008, dt)
 	_local_accel = _local_accel.lerp(raw_accel.limit_length(14.0), clampf(dt * 8.5, 0.0, 1.0))
 	_smoothed_angular_vel = lerpf(_smoothed_angular_vel, _angular_vel_y, clampf(dt * 11.0, 0.0, 1.0))
 
@@ -2178,9 +2180,9 @@ func _apply_expressive_kinetic_overlay(p: Dictionary, move_ratio: float) -> void
 	# 5. Anticipación orgánica de cabeza y mirada al girar en el sitio
 	if _turn_step_weight > 0.05 and move_ratio < 0.12:
 		var tw: float = _turn_step_weight * _turn_step_dir
-		p["chest"] = (p["chest"] as Vector3) + Vector3(0.0, tw * 10.0, 0.0)
-		p["neck"] = (p["neck"] as Vector3) + Vector3(0.0, tw * 12.0, 0.0)
-		p["head"] = (p["head"] as Vector3) + Vector3(0.0, tw * 14.0, tw * 3.0)
+		p["chest"] = (p["chest"] as Vector3) + Vector3(0.0, tw * 3.0, 0.0)
+		p["neck"] = (p["neck"] as Vector3) + Vector3(0.0, tw * 3.0, 0.0)
+		p["head"] = (p["head"] as Vector3) + Vector3(0.0, tw * 4.0, 0.0)
 
 
 ## Capa procedural estilo GTA 6 / RAGE 9:
@@ -2209,16 +2211,12 @@ func _apply_gta6_environment_motion_overlay(p: Dictionary, move_ratio: float) ->
 			p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(-soft_r * 13.0, 0.0, 0.0)
 			p["ankle_r"] = (p["ankle_r"] as Vector3) + Vector3(soft_r * 5.5, 0.0, 0.0)
 
-	# 2. INCLINACIÓN CENTRÍPETA REAL EN CURVAS + MIRADA ANTICIPATORIA (el cuerpo pesa al girar caminando/corriendo)
-	if is_moving:
-		var spd_w: float = clampf(move_ratio, 0.0, 1.0)
-		var bank: float = clampf(_smoothed_angular_vel * (3.8 if _is_sprinting else 2.6) * spd_w, -13.0, 13.0)
-		p["pelvis_pos"] = (p["pelvis_pos"] as Vector3) + Vector3(-bank * 0.0042, -absf(bank) * 0.0018, 0.0)
-		p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(0.0, 0.0, -bank * 0.36)
-		p["waist"] = (p["waist"] as Vector3) + Vector3(0.0, bank * 0.32, -bank * 0.55)
-		p["chest"] = (p["chest"] as Vector3) + Vector3(0.0, bank * 0.45, -bank * 0.42)
-		p["neck"] = (p["neck"] as Vector3) + Vector3(0.0, bank * 0.55, bank * 0.25)
-		p["head"] = (p["head"] as Vector3) + Vector3(0.0, bank * 0.72, bank * 0.28)
+	# 2. CURVA A LA CARRERA: solo corriendo se carga un poco el cuerpo hacia dentro. Andando, en guardia o en el sitio se
+	# gira erguido sobre el propio eje: el ratón mueve el cuerpo muy rápido y cualquier peralte ahí parece una caída
+	if is_moving and _gait_sprint_w > 0.01:
+		var curve: float = clampf(_smoothed_angular_vel * 1.1, -3.5, 3.5) * _gait_sprint_w * clampf(move_ratio, 0.0, 1.0)
+		p["pelvis"] = (p["pelvis"] as Vector3) + Vector3(0.0, 0.0, -curve * 0.6)
+		p["waist"] = (p["waist"] as Vector3) + Vector3(0.0, 0.0, -curve * 0.4)
 
 	# 3. ADAPTACIÓN BIOMECÁNICA A ESCALERAS Y PENDIENTES REALES (`_env_slope_pitch`, `_env_slope_roll`)
 	var sp: float = _env_slope_pitch
@@ -2372,6 +2370,17 @@ func _apply_stair_foot_step_ik(p: Dictionary, move_ratio: float) -> void:
 
 ## Simulación de inercia física real (resorte de 2º orden) para los brazos:
 ## adelanta y atrasa cada brazo de forma natural según la dirección de movimiento, zancada, frenada y giro.
+## 1 si se desplaza sin girar, 0 en pleno giro: mientras el cuerpo rota, la velocidad queda de lado unos instantes y
+## no debe confundirse con un paso lateral que incline el tronco.
+func _get_straight_travel_weight() -> float:
+	return 1.0 - clampf((absf(_smoothed_angular_vel) - 0.4) / 1.4, 0.0, 1.0)
+
+
+## Cuánto se adelanta la mirada al giro del cuerpo (grados, repartidos entre cuello y cabeza).
+func _get_turn_lead_deg() -> float:
+	return clampf(_smoothed_angular_vel * 3.0, -12.0, 12.0)
+
+
 func _update_arm_inertia_physics(dt: float, move_ratio: float) -> void:
 	var fwd_norm: float = clampf(-_smoothed_local_vel.z / _max_move_speed, -1.0, 1.0)
 	var lat_norm: float = clampf(_smoothed_local_vel.x / _max_move_speed, -1.0, 1.0)
@@ -2416,8 +2425,8 @@ func _update_idle_and_feint_timers(dt: float, move_ratio: float) -> void:
 		and _current_stance == CombatEnums.Stance.STANDING
 	)
 
-	# 1. Gestos de reposo cuando está tranquilo (6 movimientos distintos)
-	if is_quiet_idle and _combat_readiness < 0.35:
+	# 1. Gestos de reposo cuando está tranquilo (6 movimientos distintos); al girar se dejan para no torcer el cuello
+	if is_quiet_idle and _combat_readiness < 0.35 and absf(_smoothed_angular_vel) < 0.8:
 		if _idle_gesture_id >= 0:
 			_idle_gesture_elapsed += dt
 			if _idle_gesture_elapsed >= _idle_gesture_duration:
@@ -2443,7 +2452,7 @@ func _update_idle_and_feint_timers(dt: float, move_ratio: float) -> void:
 		_idle_gesture_id = -1
 
 	# 2. Micro-amagues orgánicos de boxeador real cuando está en guardia de combate
-	if is_quiet_idle and _combat_readiness >= 0.65:
+	if is_quiet_idle and _combat_readiness >= 0.65 and absf(_smoothed_angular_vel) < 0.8:
 		if _boxer_feint_id >= 0:
 			_boxer_feint_elapsed += dt
 			if _boxer_feint_elapsed >= _boxer_feint_duration:
@@ -3398,7 +3407,8 @@ func _pose_athletic_sprint(move_ratio: float) -> Dictionary:
 	var hip_roll: float = sin(_step_phase) * run_presence
 	var bounce_y: float = (absf(sin(_step_phase)) - 0.46) * 0.084 * run_presence * lerpf(1.0, 0.62, w_loco)
 	var lat_norm: float = clampf(_smoothed_local_vel.x / maxf(1.0, _max_move_speed), -1.0, 1.0)
-	var yaw_bank: float = clampf(_smoothed_angular_vel * 6.0, -22.0, 22.0)
+	var lat_lean: float = lat_norm * _get_straight_travel_weight()
+	var turn_lead: float = _get_turn_lead_deg()
 	var acc_lean: float = clampf(-_local_accel.z * 1.15 + _start_push_weight * 8.5, -7.5, 13.0)
 
 	var l_fwd_drive: float = clampf(-run_c, 0.0, 1.0)
@@ -3407,11 +3417,11 @@ func _pose_athletic_sprint(move_ratio: float) -> Dictionary:
 	# Carrera explosiva con peso real: torso inclinado al frente, bombeo frontal de brazos (mejilla-cadera) y pisadas rectas
 	var p: Dictionary = {
 		"pelvis_pos": Vector3(-hip_roll * 0.022, 0.850 + bounce_y * (1.0 - get_gait_blend()) - _brake_recoil * 0.068, -0.095),
-		"pelvis": Vector3(-9.5 - _start_push_weight * 5.0, -run_c * 14.0, hip_roll * 4.8 - lat_norm * 5.5 - yaw_bank * 0.55),
-		"waist": Vector3(-23.5 - acc_lean * 0.62 + _brake_recoil * 18.0, waist_lag * 12.5, -hip_roll * 4.2 - lat_norm * 4.6 - yaw_bank * 0.46),
-		"chest": Vector3(-19.5 - acc_lean * 0.48 + bounce_y * 32.0 + _brake_recoil * 14.0, chest_lag * 17.0, -hip_roll * 2.6 - lat_norm * 3.0 - yaw_bank * 0.32),
-		"neck": Vector3(21.0 + acc_lean * 0.42 - _brake_recoil * 12.0, -chest_lag * 9.5 + yaw_bank * 0.78, yaw_bank * 0.34),
-		"head": Vector3(17.5 + acc_lean * 0.30 - _brake_recoil * 10.0, -chest_lag * 8.5 + yaw_bank * 1.05, yaw_bank * 0.38),
+		"pelvis": Vector3(-9.5 - _start_push_weight * 5.0, -run_c * 14.0, hip_roll * 4.8 - lat_lean * 5.5),
+		"waist": Vector3(-23.5 - acc_lean * 0.62 + _brake_recoil * 18.0, waist_lag * 12.5, -hip_roll * 4.2 - lat_lean * 4.6),
+		"chest": Vector3(-19.5 - acc_lean * 0.48 + bounce_y * 32.0 + _brake_recoil * 14.0, chest_lag * 17.0, -hip_roll * 2.6 - lat_lean * 3.0),
+		"neck": Vector3(21.0 + acc_lean * 0.42 - _brake_recoil * 12.0, -chest_lag * 9.5 + turn_lead * 0.4, 0.0),
+		"head": Vector3(17.5 + acc_lean * 0.30 - _brake_recoil * 10.0, -chest_lag * 8.5 + turn_lead * 0.6, 0.0),
 		"clavicle_l": Vector3(3.0, chest_lag * 9.5, -2.0 - hip_roll * 2.2),
 		"shoulder_l": Vector3(44.0 - run_c * 74.0, -5.0 - l_fwd_drive * 10.0, -5.2 - r_fwd_drive * 2.8),
 		"elbow_l": Vector3(92.0 + maxf(0.0, -elbow_lag) * 26.0 - maxf(0.0, elbow_lag) * 18.0, 0.0, 0.0),
@@ -3744,7 +3754,8 @@ func _pose_relaxed_street(move_ratio: float) -> Dictionary:
 	var elbow_lag_c: float = cos(arm_phase - 0.35) * walk_presence * dir_sign
 	var wrist_lag_c: float = cos(arm_phase - 0.55) * walk_presence * dir_sign
 	var pelvic_drop: float = sin(_step_phase) * 4.4 * walk_presence
-	var yaw_bank: float = clampf(_smoothed_angular_vel * 4.8, -16.0, 16.0)
+	var lat_lean: float = lat_comp * _get_straight_travel_weight()
+	var turn_lead: float = _get_turn_lead_deg()
 	var acc_lean: float = clampf(-_local_accel.z * 0.90 + _start_push_weight * 6.0, -6.5, 9.5)
 
 	var l_fwd_swing: float = clampf(-walk_c, 0.0, 1.0)
@@ -3754,11 +3765,11 @@ func _pose_relaxed_street(move_ratio: float) -> Dictionary:
 	# Caminata humana natural en plano sagital: brazos y pies oscilan limpiamente hacia delante y atrás, pegados al cuerpo
 	var p: Dictionary = {
 		"pelvis_pos": Vector3(0.0, 0.920 - 0.010 * walk_presence + breath * 0.004, -fwd_comp * 0.020 * walk_presence),
-		"pelvis": Vector3(-1.5 * walk_presence, -walk_c * 8.0, pelvic_drop - lat_comp * 4.0 - yaw_bank * 0.36),
-		"waist": Vector3(-3.2 - acc_lean * 0.52 - walk_presence * 0.6 + _brake_recoil * 7.0, waist_lag_c * 7.5, -pelvic_drop * 0.95 - lat_comp * 3.8 - yaw_bank * 0.34),
-		"chest": Vector3(-1.8 - acc_lean * 0.38 + breath * 1.8 + _brake_recoil * 5.0, chest_lag_c * 11.5 - yaw_bank * 0.26, -pelvic_drop * 0.42 - yaw_bank * 0.24),
-		"neck": Vector3(2.4 - breath * 0.6, -chest_lag_c * 6.0 + yaw_bank * 0.78 + lat_comp * 4.2 * walk_presence, pelvic_drop * 0.18 + yaw_bank * 0.22),
-		"head": Vector3(-1.0 - breath * 0.8, -chest_lag_c * 5.0 + yaw_bank * 1.00 + lat_comp * 5.0 * walk_presence, -pelvic_drop * 0.14 + yaw_bank * 0.26),
+		"pelvis": Vector3(-1.5 * walk_presence, -walk_c * 8.0, pelvic_drop - lat_lean * 4.0),
+		"waist": Vector3(-3.2 - acc_lean * 0.52 - walk_presence * 0.6 + _brake_recoil * 7.0, waist_lag_c * 7.5, -pelvic_drop * 0.95 - lat_lean * 3.8),
+		"chest": Vector3(-1.8 - acc_lean * 0.38 + breath * 1.8 + _brake_recoil * 5.0, chest_lag_c * 11.5, -pelvic_drop * 0.42),
+		"neck": Vector3(2.4 - breath * 0.6, -chest_lag_c * 6.0 + turn_lead * 0.4 + lat_lean * 4.2 * walk_presence, pelvic_drop * 0.18),
+		"head": Vector3(-1.0 - breath * 0.8, -chest_lag_c * 5.0 + turn_lead * 0.6 + lat_lean * 5.0 * walk_presence, -pelvic_drop * 0.14),
 		"clavicle_l": Vector3(0.5, chest_lag_c * 4.0, 0.6 - breath * 0.7 + pelvic_drop * 0.22),
 		"shoulder_l": Vector3(2.0 + walk_presence * 4.0 - walk_c * 23.0 + _brake_recoil * 3.0, -1.5 - l_fwd_swing * 3.0 - lat_comp * 2.0, -5.0 - walk_presence * 3.0 - l_fwd_swing * 4.0),
 		"elbow_l": Vector3(17.0 + maxf(0.0, -elbow_lag_c) * 15.0 - maxf(0.0, elbow_lag_c) * 6.0 + _brake_recoil * 14.0, 0.0, 0.0),
@@ -3991,15 +4002,16 @@ func _pose_real_boxer_stance(move_ratio: float) -> Dictionary:
 
 	var fwd_norm: float = clampf(-_smoothed_local_vel.z / _max_move_speed, -1.0, 1.0)
 	var lat_norm: float = clampf(_smoothed_local_vel.x / _max_move_speed, -1.0, 1.0)
-	var yaw_bank: float = clampf(_smoothed_angular_vel * 2.6, -9.0, 9.0)
+	var lat_lean: float = lat_norm * _get_straight_travel_weight()
+	var turn_lead: float = _get_turn_lead_deg()
 
 	var p: Dictionary = {
 		"pelvis_pos": Vector3(weave_x + lat_norm * 0.042, 0.878 - aggr * 0.024 + bounce - move_ratio * 0.008, -fwd_norm * 0.032 + weight_shift * 0.025),
-		"pelvis": Vector3(-2.0, -22.0 - aggr * 4.0 + weight_shift * 3.5, -lat_norm * 3.8 - yaw_bank * 0.30),
-		"waist": Vector3(-7.0 - aggr * 3.5 - fwd_norm * 4.5 + breath * 1.5, -7.0 - weight_shift * 2.0, -weave_roll * 0.52 - lat_norm * 6.0 - yaw_bank * 0.30),
-		"chest": Vector3(-7.5 - aggr * 4.5 + breath * 1.6, -9.0 - weight_shift * 2.5, -weave_roll * 0.64 - lat_norm * 4.2 - yaw_bank * 0.22),
-		"neck": Vector3(6.5 + aggr * 2.5 - breath * 1.2, 18.0 + yaw_bank * 0.60 - weight_shift * 2.0, weave_roll * 0.45),
-		"head": Vector3(5.5 - aggr * 3.0 - breath * 1.2, 22.0 + yaw_bank * 0.85 + weight_shift * 2.5, -weave_roll * 0.30 + yaw_bank * 0.22),
+		"pelvis": Vector3(-2.0, -22.0 - aggr * 4.0 + weight_shift * 3.5, -lat_lean * 3.8),
+		"waist": Vector3(-7.0 - aggr * 3.5 - fwd_norm * 4.5 + breath * 1.5, -7.0 - weight_shift * 2.0, -weave_roll * 0.52 - lat_lean * 6.0),
+		"chest": Vector3(-7.5 - aggr * 4.5 + breath * 1.6, -9.0 - weight_shift * 2.5, -weave_roll * 0.64 - lat_lean * 4.2),
+		"neck": Vector3(6.5 + aggr * 2.5 - breath * 1.2, 18.0 + turn_lead * 0.4 - weight_shift * 2.0, weave_roll * 0.45),
+		"head": Vector3(5.5 - aggr * 3.0 - breath * 1.2, 22.0 + turn_lead * 0.6 + weight_shift * 2.5, -weave_roll * 0.30),
 		"clavicle_l": Vector3(2.0, -4.0 - aggr * 3.0 + wave_b * 2.4, -5.0 - aggr * 2.0 - breath * 1.4),
 		"shoulder_l": Vector3(60.0 + aggr * 8.0 + wave_a * 3.6 + wave_b * 2.0, -6.0 + wave_b * 2.2, -6.0),
 		"elbow_l": Vector3(96.0 + aggr * 8.0 - wave_a * 4.0, 0.0, 0.0),
@@ -4079,7 +4091,7 @@ func _apply_wounded_combat_guard(p: Dictionary, w: float) -> void:
 ## Acopla la física inercial real de brazos y clavículas (adelanto/atraso/arrastre de giro) a la pose actual.
 func _apply_fluid_inertial_arms(p: Dictionary, scale_factor: float = 1.0) -> void:
 	var sf: float = clampf(scale_factor, 0.0, 1.3)
-	var yaw_lag: float = clampf(_smoothed_angular_vel * 3.8, -16.0, 16.0) * sf
+	var yaw_lag: float = clampf(_smoothed_angular_vel * 1.6, -6.0, 6.0) * sf
 	var acc_lean_x: float = clampf(-_local_accel.z * 0.9, -7.0, 7.0) * sf
 	var acc_lean_z: float = clampf(-_local_accel.x * 1.1, -9.0, 9.0) * sf
 

@@ -19,3 +19,9 @@ All real combat, foley, vocal, and ambience audio files in `res://audio/` were s
 - **Falling Body** (OpenGameArt) — `audio/combat/body_fall_01.wav`
 - **Punch, Slap 'n' Kick** (CC-BY 3.0) — `audio/combat/punch_light_*.ogg`, `audio/combat/punch_heavy_01..06.ogg`, `audio/combat/guard_block_*.ogg`, `audio/combat/shove_*.ogg`
 - **Electric Sound Effects Library** (CC-BY 3.0) — `audio/ambience/neon_hum_loop.mp3`, `audio/ambience/neon_flicker_*.mp3`, `audio/ambience/hallway_hum_loop.mp3`
+- **Voces y respiraciones de los luchadores** — `audio/voices/*.wav`: cortes (`models/_originales_mixamo/hornear_voces.gd`) de grabaciones reales de Freesound, todas **CC0**:
+  - milnersouza — "Fight Reaction Person 1", "1-b", "2" y "3" (327837, 327838, 327839, 327840): quejidos
+  - BaggoNotes — "ShoutingPunches_Male" (718967) y ale-batec — "Male Fight Grunts" (511023): esfuerzos
+  - riippumattog — frases en inglés (822676, 826398, 844206, 844208, 844725, 844727, 844732, 844733, 844740, 844741, 848383, 848611, 849235, 856155, 856158, 863405, 863410, 866516, 866629, 867188, 873713)
+  - Kodack — "Male 'Fuck you' - Angry" (256635)
+  - AdrianoAnjos — "Heavy breath male" (538870), ThabzMalik — "Young male's heavy breathing" (767046) y nicktermer — "Rough Breathing" (320258): respiración

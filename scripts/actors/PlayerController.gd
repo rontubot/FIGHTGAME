@@ -56,7 +56,6 @@ var _exploration_camera_offset: Vector3 = Vector3(0.32, 1.52, 0.0)
 var _combat_camera_offset: Vector3 = Vector3(0.38, 1.48, 0.0)
 var _aim_selected_target: Node3D = null
 var _aim_selected_height: CombatEnums.AttackHeight = CombatEnums.AttackHeight.HIGH
-var _breath_timer: float = 1.6
 var _injury_intensity: float = 0.0
 var _lucidity_weight: float = 0.0
 var _cardiac_phase: float = 0.0
@@ -1160,7 +1159,7 @@ func _on_counter_slowmo_triggered(duration_sec: float) -> void:
 
 func _on_lucidity_focus_triggered(real_duration: float, _inspiration_duration: float) -> void:
 	# Inhalación firme de adrenalina + enfoque táctico suave de cámara (sin mareo) para ver claro qué hacer
-	SoundManager.play_breath(&"breath_heavy", 0.5, _voice_pitch_mult * 1.06)
+	SoundManager.play_sfx(&"breath_in", 0.0, 1.0, 400)
 	SoundManager.play_sfx(&"whoosh_light", -2.5, 0.86, 120)
 	if camera_3d == null:
 		return
@@ -1264,41 +1263,16 @@ func _update_wounded_cardiac_state(delta: float) -> void:
 		_heartbeat_pulse = move_toward(_heartbeat_pulse, 0.0, 6.0 * real_dt)
 
 
-func _update_protagonist_breathing(delta: float) -> void:
+## Respiración continua: sube en cuanto se cansa y tarda en calmarse. La boca no puede quejarse y jadear a la vez.
+func _update_protagonist_breathing(_delta: float) -> void:
 	if combat_component == null or not combat_component.is_alive():
 		SoundManager.stop_breath(0.18)
 		return
-
-	var stam_fat: float = combat_component.get_stamina_fatigue_factor()
-	var sev: float = _injury_intensity
-	var effort: float = maxf(sev, stam_fat)
-
-	# Si está sano y con buena estamina (>60%), mantener silencio limpio (no jadear al primer segundo de correr!)
-	if effort < 0.22 and (not is_sprinting or stam_fat < 0.38):
-		if SoundManager.is_breath_playing() and effort < 0.14:
-			SoundManager.stop_breath(0.35)
-		_breath_timer = minf(_breath_timer, 0.45)
-		return
-
-	# Jamás encimar dos grabaciones de respiración: esperar a que termine la toma humana actual antes de contar la pausa
-	if SoundManager.is_breath_playing():
-		return
-
-	_breath_timer -= delta
-	if _breath_timer > 0.0:
-		return
-
-	var rest_calm_slow: float = 1.25 if combat_component.is_resting_recovery_active() else 1.0
-	if sev >= 0.16 or stam_fat >= 0.45:
-		# Jadeo / respiración agitada humana claramente audible y sincronizada con la gravedad de las heridas
-		var exhaust_vol: float = lerpf(-1.5, 4.2, effort)
-		var pitch_m: float = _voice_pitch_mult * randf_range(0.95, 1.05)
-		SoundManager.play_breath(&"breath_exhausted", exhaust_vol, pitch_m)
-		_breath_timer = lerpf(0.88, 0.22, effort) * rest_calm_slow
-	else:
-		var heavy_vol: float = lerpf(-2.5, 2.2, maxf(effort, 0.28 if is_sprinting else 0.0))
-		SoundManager.play_breath(&"breath_heavy", heavy_vol, _voice_pitch_mult * randf_range(0.95, 1.03))
-		_breath_timer = lerpf(1.45, 0.65, effort) * rest_calm_slow
+	var effort: float = maxf(_injury_intensity, combat_component.get_stamina_fatigue_factor())
+	# Descansado y sano no se le oye respirar
+	if is_sprinting:
+		effort = maxf(effort, 0.30)
+	SoundManager.set_player_breath(effort if effort >= 0.22 else 0.0, voice != null and voice.is_speaking())
 
 
 func _update_camera_shake(delta: float) -> void:
@@ -1362,7 +1336,7 @@ func _update_camera_shake(delta: float) -> void:
 		_prev_visual_yaw_cam = visual_root.rotation.y
 		var yaw_rate_cam: float = clampf(yaw_delta / maxf(0.004, delta), -8.0, 8.0)
 		var speed_bank_w: float = smoothstep(1.8, 4.4, planar_spd_cam)
-		var des_bank: float = clampf(yaw_rate_cam * 0.95 * speed_bank_w, -3.6, 3.6)
+		var des_bank: float = clampf(yaw_rate_cam * 0.25 * speed_bank_w, -0.8, 0.8)
 		_turn_cam_bank_deg = lerpf(_turn_cam_bank_deg, des_bank, clampf(10.0 * delta, 0.0, 1.0))
 		run_cam_roll_deg = _turn_cam_bank_deg
 	if is_sprinting and planar_spd_cam > 2.4 and (env_component == null or not env_component.is_vaulting):

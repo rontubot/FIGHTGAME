@@ -82,8 +82,7 @@ func spawn_enemy(
 				world_waypoints.append(breach_door.global_position + Vector3(0.0, 0.05, 0.0))
 				world_waypoints.append(breach_door.global_position + door_n * (out_sign * 1.35) + Vector3(0.0, 0.05, 0.0))
 		elif entry_mode == EntryMode.STAIR_ASCENT or entry_mode == EntryMode.CORNER_EMERGE:
-			if SoundManager != null:
-				SoundManager.play_sfx_3d(&"aggro_threat", global_position + Vector3(0.0, 1.55, 0.0), -1.0, randf_range(0.86, 1.06), 450)
+			enemy.speak(&"aggro_threat", -1.0)
 
 	if not world_waypoints.is_empty():
 		var face_dir: Vector3 = world_waypoints[0] - enemy.global_position
