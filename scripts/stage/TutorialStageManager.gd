@@ -39,6 +39,10 @@ var _wanted_pressed: bool = false
 var _camera_target: Node3D = null
 var _dodges: int = 0
 var _dashes: int = 0
+var _last_tap_dodge_msec: int = -9999
+## Lección de mantener ESPACIO: direcciones ya probadas (W, A, S, D) y si ya ha esquivado un golpe así
+var _leaned: Array[bool] = [false, false, false, false]
+var _lean_evaded: bool = false
 var _combo_step: int = 0
 var _combo_idle: float = 0.0
 ## Rivales de camino a la plaza (o que se han salido por una bocacalle): rival -> {speed, fight}
@@ -62,6 +66,7 @@ func _ready() -> void:
 	_pc.hit_received.connect(_on_player_hit)
 	_pc.attack_started.connect(_on_player_attack_started)
 	_player.dodge_component.dodge_started.connect(_on_player_dodge_started)
+	_player.dodge_component.planted_evade_succeeded.connect(_on_player_planted_evade)
 	_player.input_gate = _gate_input
 	_pc.takedown_locked = true
 	_player.dodge_component.floating_prompt.muted = true
@@ -160,6 +165,10 @@ func _run() -> void:
 	while _player.dodge_component.counter_ready or not first.combat_component.can_move():
 		await _tick
 
+	# Mantener ESPACIO e inclinarse, con el mismo rival
+	lesson = &"lean"
+	await _teach_lean(first)
+
 	# 2. Combo: izquierdo, izquierdo, derecho
 	lesson = &"combo"
 	await _teach_combo(first)
@@ -247,6 +256,40 @@ func _run() -> void:
 	_enter_phase_stage_clear()
 
 
+func _teach_lean(enemy: EnemyAIController) -> void:
+	_camera_target = enemy
+	_overlay.guide(["ESPACIO", "W", "A", "S", "D"], "MANTÉN ESPACIO", "Sin soltarlo, prueba W, A, S y D: te agachas, te vas a los lados o te echas atrás sin mover los pies.")
+	var held: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	while _leaned.has(false):
+		var d: float = await _tick
+		var planted: bool = _player.dodge_component.is_planted_stance
+		if planted and not get_tree().paused:
+			var v: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_backward")
+			var pushed: Array[bool] = [v.y < -0.5, v.x < -0.5, v.y > 0.5, v.x > 0.5]
+			for i: int in range(4):
+				held[i] += d if pushed[i] else 0.0
+				_leaned[i] = _leaned[i] or held[i] > 0.18
+		_overlay.set_guide_done([planted, _leaned[0], _leaned[1], _leaned[2], _leaned[3]])
+	await _wait(0.5)
+	_overlay.guide(["ESPACIO"], "AHORA CON UN GOLPE", "Va a pegarte. Mantén ESPACIO e inclínate hacia cualquier lado antes de que llegue.")
+	await _wait(1.6)
+	while not _lean_evaded:
+		await _begin_strike(enemy, true)
+		var left: float = 1.4
+		while left > 0.0 and not _lean_evaded:
+			left -= await _tick
+		if not _lean_evaded:
+			_pc.raise_vitals(0.9, 1.0)
+			_overlay.toast("INCLÍNATE ANTES", "Con ESPACIO mantenido, deja pulsada W, A, S o D hasta que pase el golpe.")
+			await _wait(1.2)
+	_overlay.clear()
+	_overlay.toast("BIEN ESQUIVADO", "Un toque de ESPACIO esquiva solo; mantenerlo te deja elegir hacia dónde.")
+	await _wait(2.4)
+	_pc.raise_vitals(1.0, 1.0)
+	while _player.dodge_component.counter_ready or not enemy.combat_component.can_move():
+		await _tick
+
+
 func _teach_combo(enemy: EnemyAIController) -> void:
 	var ec: CombatComponent = enemy.combat_component
 	_combo_step = 0
@@ -315,7 +358,7 @@ func _practice(first: EnemyAIController) -> void:
 	CombatDirector.set_max_tokens(1)
 	if first.combat_component.is_alive():
 		first.release_scripted()
-	_overlay.guide(["ESPACIO", "SHIFT"], "", "Esquiva dos golpes con ESPACIO y aléjate dos veces con SHIFT.\nMueve el ratón para tener siempre a tu rival delante.")
+	_overlay.guide(["ESPACIO", "SHIFT"], "", "Esquiva dos golpes con ESPACIO (un toque, o mantenido e inclinándote) y aléjate dos veces con SHIFT.\nMueve el ratón para tener siempre a tu rival delante.")
 	while _dodges < 2 or _dashes < 2:
 		_pc.raise_vitals(0.5, 1.0)
 		_overlay.set_guide_counts([mini(_dodges, 2), mini(_dashes, 2)], 2)
@@ -379,13 +422,17 @@ func _strike_until_impact(enemy: EnemyAIController) -> void:
 		await _strike_until_impact(enemy)
 
 
-func _begin_strike(enemy: EnemyAIController) -> void:
+## `any_side`: recto al centro de la cara, que se esquiva inclinándose hacia cualquier lado.
+func _begin_strike(enemy: EnemyAIController, any_side: bool = false) -> void:
 	await _wait_ready(enemy)
 	var ec: CombatComponent = enemy.combat_component
 	var cross: AttackData = ec.current_moveset.get_light_attack(1).duplicate() as AttackData
 	cross.startup_time = 0.55
 	cross.hp_damage = 10.0
 	cross.structure_damage = 14.0
+	if any_side:
+		cross.attack_height = CombatEnums.AttackHeight.HIGH
+		cross.attack_direction = CombatEnums.AttackDirection.CENTER
 	var dir: Vector3 = -_flat_dir(enemy)
 	enemy.rotate_visual_toward(dir, 1.0)
 	while not ec.request_custom_attack(cross, dir, _player):
@@ -532,6 +579,16 @@ func _on_player_attack_started(attack: AttackData, _target: Node3D) -> void:
 		_combo_step += 1
 
 
+## Esquive con ESPACIO mantenido.
+func _on_player_planted_evade(_maneuver: CombatEnums.DodgeManeuver, _attacker: Node3D) -> void:
+	if not _player.dodge_component.is_planted_stance:
+		return
+	if lesson == &"lean":
+		_lean_evaded = true
+	elif lesson == &"practice" and Time.get_ticks_msec() - _last_tap_dodge_msec > 1200:
+		_dodges += 1
+
+
 func _on_player_dodge_started(_maneuver: CombatEnums.DodgeManeuver, had_threat: bool, _threat: Node3D) -> void:
 	if lesson != &"practice":
 		return
@@ -540,4 +597,5 @@ func _on_player_dodge_started(_maneuver: CombatEnums.DodgeManeuver, had_threat: 
 	if _player.is_combat_dashing():
 		_dashes += 1
 	elif had_threat:
+		_last_tap_dodge_msec = Time.get_ticks_msec()
 		_dodges += 1

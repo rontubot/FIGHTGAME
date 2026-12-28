@@ -110,6 +110,12 @@ func set_guide_progress(step: int) -> void:
 		_caps[i].set_state(i < step, i == step)
 
 
+## Marca teclas sueltas, sin orden.
+func set_guide_done(done: Array[bool]) -> void:
+	for i: int in range(mini(_caps.size(), done.size())):
+		_caps[i].set_state(done[i], not done[i])
+
+
 ## Contador bajo cada tecla ("1 / 2").
 func set_guide_counts(counts: Array[int], goal: int) -> void:
 	for i: int in range(mini(_caps.size(), counts.size())):
