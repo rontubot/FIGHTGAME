@@ -65,6 +65,7 @@ res://
     │   ├── ArenaCrowd.gd             # Público: cuerpos (MultiMesh) y sonido movidos por una emoción compartida
     │   └── StageTriggerZone.gd       # Area3D detonante de fases / encuentros
     └── ui/
+        ├── BootLoadingScreen.gd      # Arranque: neón 3D con fallos y chispas mientras carga el menú. `assets/ui/boot_splash.png` es su captura apagada
         └── CombatHUD.gd              # HUD de juego y telemetría de combate (HP, Postura, Tokens, Esquive)
 ```
 

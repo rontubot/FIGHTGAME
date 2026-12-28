@@ -4,11 +4,16 @@ extends Node3D
 ## cables eléctricos colgantes en catenaria, halo volumétrico, luz 3D dinámica y fallos de balasto realistas.
 ## Por defecto construye el emblema oficial `THE LAST / MAN / STANDING` fiel a la referencia visual.
 
+## Un tubo acaba de cebarse de golpe (encendido inicial o fallo de balasto).
+signal tube_sparked(world_pos: Vector3)
+
 @export var enable_audio_buzz: bool = true
 @export var cast_real_light: bool = true
 @export var light_energy_base: float = 5.6
 @export var light_range: float = 9.5
 @export var play_startup_ignition: bool = true
+## Segundos entre fallos de tubos sueltos (mínimo, máximo)
+@export var fault_interval: Vector2 = Vector2(1.65, 3.95)
 
 const TUBE_SHADER_PATH: String = "res://shaders/neon_glass_tube.gdshader"
 const HALO_SHADER_PATH: String = "res://shaders/neon_wall_halo.gdshader"
@@ -62,6 +67,19 @@ func _ready() -> void:
 		_apply_visual_powers(1.0)
 
 
+## Sin más fallos ni caídas de tensión; los que estén en marcha terminan.
+func hold_steady() -> void:
+	_next_letter_fault = INF
+	_next_global_dip = INF
+
+
+func is_steady() -> bool:
+	for entry: Dictionary in _letters:
+		if not bool(entry["startup_done"]) or float(entry["fault_dur"]) > 0.0:
+			return false
+	return _global_dip_duration <= 0.0
+
+
 func get_current_power() -> float:
 	return _current_total_power
 
@@ -90,7 +108,7 @@ func _process(delta: float) -> void:
 
 	# 2. Disparar fallos realistas en tubos individuales (letras que titilan, se apagan y vuelven a encender chisporroteando)
 	if _time > 1.8 and _time >= _next_letter_fault and not _letters.is_empty():
-		_next_letter_fault = _time + randf_range(1.65, 3.95)
+		_next_letter_fault = _time + randf_range(fault_interval.x, fault_interval.y)
 		_trigger_random_tube_fault()
 
 	var weighted_sum: float = 0.0
@@ -166,6 +184,8 @@ func _process(delta: float) -> void:
 				power = 1.0 + hum
 
 		power = clampf(power * global_mult, 0.0, 1.35)
+		if plasma > 0.0 and power > 0.6 and float(entry["power"]) < 0.25:
+			tube_sparked.emit((entry["mesh"] as Node3D).to_global(entry["center"]))
 		entry["power"] = power
 		var smat: ShaderMaterial = entry["mat"] as ShaderMaterial
 		if smat != null:
@@ -359,6 +379,7 @@ func _build_the_last_man_standing_sign() -> void:
 				_letters.append({
 					"mesh": mi,
 					"mat": tube_mat,
+					"center": anchor_pt,
 					"is_hero": is_hero,
 					"light_weight": 2.4 if is_hero else 0.75,
 					"startup_delay": base_delay + float(ci) * (0.09 if is_hero else 0.045) + randf_range(0.0, 0.06),

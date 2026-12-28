@@ -43,6 +43,7 @@ var _last_tap_dodge_msec: int = -9999
 ## Lección de mantener ESPACIO: direcciones ya probadas (W, A, S, D) y si ya ha esquivado un golpe así
 var _leaned: Array[bool] = [false, false, false, false]
 var _lean_evaded: bool = false
+var _hold_blocked: bool = false
 var _combo_step: int = 0
 var _combo_idle: float = 0.0
 ## Rivales de camino a la plaza (o que se han salido por una bocacalle): rival -> {speed, fight}
@@ -165,6 +166,10 @@ func _run() -> void:
 	while _player.dodge_component.counter_ready or not first.combat_component.can_move():
 		await _tick
 
+	# Mantener ESPACIO quieto: bloquear, con el mismo rival
+	lesson = &"block"
+	await _teach_block(first)
+
 	# Mantener ESPACIO e inclinarse, con el mismo rival
 	lesson = &"lean"
 	await _teach_lean(first)
@@ -256,9 +261,28 @@ func _run() -> void:
 	_enter_phase_stage_clear()
 
 
+func _teach_block(enemy: EnemyAIController) -> void:
+	_camera_target = enemy
+	_overlay.guide(["ESPACIO"], "CÚBRETE", "Deja ESPACIO pulsado sin moverte: subes la guardia y bloqueas el golpe.")
+	await _wait(1.8)
+	while not _hold_blocked:
+		await _begin_strike(enemy)
+		var left: float = 1.4
+		while left > 0.0 and not _hold_blocked:
+			left -= await _tick
+		if not _hold_blocked:
+			_pc.raise_vitals(0.9, 1.0)
+			_overlay.toast("MANTÉN LA GUARDIA", "Deja ESPACIO pulsado, sin tocar W, A, S ni D, hasta que llegue el golpe.")
+			await _wait(1.4)
+	_overlay.clear()
+	_overlay.toast("BLOQUEADO", "Bloquear te ahorra la mayor parte del daño, pero gasta estamina y equilibrio.")
+	await _wait(2.6)
+	_pc.raise_vitals(1.0, 1.0)
+
+
 func _teach_lean(enemy: EnemyAIController) -> void:
 	_camera_target = enemy
-	_overlay.guide(["ESPACIO", "W", "A", "S", "D"], "MANTÉN ESPACIO", "Sin soltarlo, prueba W, A, S y D: te agachas, te vas a los lados o te echas atrás sin mover los pies.")
+	_overlay.guide(["ESPACIO", "W", "A", "S", "D"], "ESPACIO + MOVERTE", "Sin soltar ESPACIO, prueba W, A, S y D: te agachas, te vas a los lados o te echas atrás sin mover los pies.")
 	var held: Array[float] = [0.0, 0.0, 0.0, 0.0]
 	while _leaned.has(false):
 		var d: float = await _tick
@@ -283,7 +307,7 @@ func _teach_lean(enemy: EnemyAIController) -> void:
 			_overlay.toast("INCLÍNATE ANTES", "Con ESPACIO mantenido, deja pulsada W, A, S o D hasta que pase el golpe.")
 			await _wait(1.2)
 	_overlay.clear()
-	_overlay.toast("BIEN ESQUIVADO", "Un toque de ESPACIO esquiva solo; mantenerlo te deja elegir hacia dónde.")
+	_overlay.toast("BIEN ESQUIVADO", "Un toque de ESPACIO esquiva solo. Mantenerlo te cubre, y si te mueves eliges hacia dónde esquivar.")
 	await _wait(2.4)
 	_pc.raise_vitals(1.0, 1.0)
 	while _player.dodge_component.counter_ready or not enemy.combat_component.can_move():
@@ -561,7 +585,9 @@ func _flat_distance(node: Node3D) -> float:
 
 
 ## Quien está aprendiendo no puede quedar encadenado: tras cada golpe recibido, los rivales aflojan un momento.
-func _on_player_hit(_attacker: Node3D, _attack: AttackData, _hp: float, _st: float, _blocked: bool) -> void:
+func _on_player_hit(_attacker: Node3D, _attack: AttackData, _hp: float, _st: float, blocked: bool) -> void:
+	if lesson == &"block" and blocked:
+		_hold_blocked = true
 	if lesson not in [&"practice", &"final"]:
 		return
 	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
