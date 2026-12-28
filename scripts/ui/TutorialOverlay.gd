@@ -12,10 +12,12 @@ const DONE: Color = Color(0.42, 0.90, 0.58)
 
 ## Calla los avisos de teclas del HUD aunque no haya panel (lecciones que aún no han explicado esas teclas)
 var mute_hud_keys: bool = true
+## Explicando las barras: se apaga todo menos ellas, el texto y la tecla
+var bars_spotlight: bool = false
 
 var _hud: CombatHUD = null
 var _menu: StagePauseMenu = null
-var _dim: ColorRect = null
+var _dim: DimMask = null
 var _card: VBoxContainer = null
 var _title: Label = null
 var _body: Label = null
@@ -36,8 +38,7 @@ func _ready() -> void:
 	_hud = get_node_or_null(hud_path) as CombatHUD
 	_menu = get_node_or_null(pause_menu_path) as StagePauseMenu
 
-	_dim = ColorRect.new()
-	_dim.color = Color(0.0, 0.004, 0.012, 1.0)
+	_dim = DimMask.new()
 	_dim.modulate.a = 0.0
 	_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -68,7 +69,13 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_t += delta
 	visible = not is_menu_open()
-	_dim.modulate.a = move_toward(_dim.modulate.a, 0.16 if _is_frozen else 0.0, delta * 3.5)
+	var dim_goal: float = 0.86 if bars_spotlight else (0.16 if _is_frozen else 0.0)
+	_dim.modulate.a = move_toward(_dim.modulate.a, dim_goal, delta * 3.5)
+	if bars_spotlight and _hud != null:
+		var bars: Array[Rect2] = _hud.get_vital_bar_rects()
+		_dim.set_hole(bars[0].merge(bars[1]).merge(bars[2]).grow(7.0))
+	elif _dim.modulate.a <= 0.16:
+		_dim.set_hole(Rect2())
 	if not get_tree().paused:
 		_toast_left -= delta
 	_toast_box.modulate.a = move_toward(_toast_box.modulate.a, 1.0 if _toast_left > 0.0 and not _is_frozen else 0.0, delta * 5.0)
@@ -227,6 +234,26 @@ class KeyCap extends Control:
 		if not count_text.is_empty():
 			draw_string_outline(font, Vector2(-20.0, h + 20.0), count_text, HORIZONTAL_ALIGNMENT_CENTER, size.x + 40.0, 16, 6, Color(0, 0, 0, 0.8))
 			draw_string(font, Vector2(-20.0, h + 20.0), count_text, HORIZONTAL_ALIGNMENT_CENTER, size.x + 40.0, 16, col)
+
+
+## Velo oscuro de pantalla completa con un hueco rectangular.
+class DimMask extends Control:
+	const COLOR: Color = Color(0.0, 0.004, 0.012, 1.0)
+	var _hole: Rect2 = Rect2()
+
+	func set_hole(r: Rect2) -> void:
+		if r != _hole:
+			_hole = r
+			queue_redraw()
+
+	func _draw() -> void:
+		if not _hole.has_area():
+			draw_rect(Rect2(Vector2.ZERO, size), COLOR)
+			return
+		draw_rect(Rect2(0.0, 0.0, size.x, _hole.position.y), COLOR)
+		draw_rect(Rect2(0.0, _hole.end.y, size.x, size.y - _hole.end.y), COLOR)
+		draw_rect(Rect2(0.0, _hole.position.y, _hole.position.x, _hole.size.y), COLOR)
+		draw_rect(Rect2(_hole.end.x, _hole.position.y, size.x - _hole.end.x, _hole.size.y), COLOR)
 
 
 ## Recuadro que late alrededor de una barra del HUD.

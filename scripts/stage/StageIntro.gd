@@ -1,17 +1,20 @@
 class_name StageIntro
 extends Node
-## Entrada de escenario: cámara quieta en un punto, el protagonista entra andando desde un lado (o desde detrás de la
-## cámara si el sitio es estrecho) y, al llegar a su marca, la cámara se acomoda a su espalda.
+## Entrada de escenario: cámara quieta, el protagonista aparece por la derecha, desde la espalda del espectador, y camina
+## hacia el frente; al llegar a su marca, la cámara se acomoda detrás de él.
 ## Busca sola un camino despejado alrededor del punto de aparición; si no lo hay, no hace nada.
-## Cualquier tecla o clic la salta, y recibir un golpe también.
+## El jugador no puede moverse ni saltarla: recupera el control cuando la cámara ya está a su espalda. Solo un golpe la acorta.
 
 ## El protagonista está llegando y la cámara empieza a acomodarse.
 signal settling
 signal finished
 
 const WALK_SPEED: float = 1.8
-const CAMERA_BACK: float = 2.9
-const CORRIDOR_BACK: float = 3.5
+const CAMERA_BACK: float = 3.1
+## Sale de detrás de la cámara, a un paso de ella
+const WALK_FROM: float = 3.75
+const SIDE_START: float = 0.55
+const SIDE_CAMERA: float = 0.6
 const CAMERA_HEIGHT: float = 1.42
 const SETTLE_TIME: float = 0.95
 const SETTLE_DISTANCE: float = 0.95
@@ -65,18 +68,10 @@ func owner_scene() -> Node:
 	return get_tree().current_scene if get_tree().current_scene != null else get_tree().root
 
 
-## Pasa directamente a acomodar la cámara, rápido.
-func skip() -> void:
+## Le han pegado: pasa directamente a acomodar la cámara, rápido.
+func _cut_short() -> void:
 	if _walking and _settle < 0.0:
 		_start_settle(0.35)
-
-
-func _unhandled_input(event: InputEvent) -> void:
-	if not _walking or event.is_echo() or event.is_action(&"ui_cancel"):
-		return
-	if (event is InputEventKey or event is InputEventMouseButton or event is InputEventJoypadButton) and event.is_pressed():
-		get_viewport().set_input_as_handled()
-		skip()
 
 
 func _physics_process(delta: float) -> void:
@@ -141,7 +136,7 @@ func _finish() -> void:
 
 
 func _on_player_hit(_a: Node3D, _d: AttackData, _hp: float, _st: float, _b: bool) -> void:
-	skip()
+	_cut_short()
 
 
 ## Elige de dónde entra y dónde se planta la cámara; coloca a los dos. False si no hay sitio.
@@ -149,17 +144,12 @@ func _find_path() -> bool:
 	var right: Vector3 = _forward.cross(Vector3.UP).normalized()
 	var back: Vector3 = -_forward
 	var spawn: Vector3 = _mark
-	# [marca, inicio, cámara]. Primero de costado; si hay pared detrás, con la marca algo más adelante
+	# [marca, inicio, cámara]. Por la derecha; si ese lado está tapado, por la izquierda. Con pared detrás, la marca se adelanta
 	var options: Array = []
-	for advance: float in [0.0, 1.3]:
-		for side: float in [-1.0, 1.0]:
+	for side: float in [1.0, -1.0]:
+		for advance: float in [0.0, 0.7, 1.4, 2.1, 2.7]:
 			var mark: Vector3 = spawn + _forward * advance
-			options.append([mark, mark + right * side * 4.1 + back * 0.2, mark + back * CAMERA_BACK - right * side * 0.35])
-	# Pasillos: sale pegado a una pared, junto a la cámara, y cruza el plano hasta el centro
-	for advance: float in [0.0, 1.4, 2.0, 2.6]:
-		for side: float in [-1.0, 1.0]:
-			var mark: Vector3 = spawn + _forward * advance
-			options.append([mark, mark + right * side * 1.15 + back * CORRIDOR_BACK, mark + back * CORRIDOR_BACK - right * side * 0.85])
+			options.append([mark, mark + right * side * SIDE_START + back * WALK_FROM, mark + back * CAMERA_BACK - right * side * SIDE_CAMERA])
 	for opt: Array in options:
 		_mark = opt[0]
 		var start: Vector3 = opt[1]

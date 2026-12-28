@@ -194,12 +194,14 @@ func _run() -> void:
 	await _take_mandatory_hit(second)
 	_pc.cap_vitals(0.45, 0.60, 0.55)
 	await _wait(0.45)
+	_overlay.bars_spotlight = true
 	_overlay.highlight_bar(0)
 	await _freeze(&"dodge", ["ESPACIO"], "VIDA", "Ese te ha dolido. Si la barra blanca se vacía, caes.")
 	_overlay.highlight_bar(1)
 	await _freeze(&"dodge", ["ESPACIO"], "ESTAMINA", "Pegar, esquivar y contraatacar te cansa. Sin estamina pegas flojo y lento; se recupera si paras un momento.")
 	_overlay.highlight_bar(2)
 	await _freeze(&"dodge", ["ESPACIO"], "EQUILIBRIO", "Cada golpe te desestabiliza. Si llega a cero quedas vendido. A tus rivales les pasa lo mismo.")
+	_overlay.bars_spotlight = false
 	_overlay.highlight_bar(-1)
 
 	# 5. Romperle el equilibrio y rematar para curarse
