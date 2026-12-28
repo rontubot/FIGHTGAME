@@ -16,6 +16,11 @@ const PIER_Y: float = 0.0
 const DECK_Y: float = 2.40
 const BRIDGE_Y: float = 5.40
 const WATER_Y: float = -1.75
+## Alcance vertical de los cierres invisibles del recorrido
+const SEAL_TOP: float = 15.4
+const SEAL_BOTTOM: float = -3.2
+## Suelos con charcos que muestran el reflejo
+const FLOOR_SLABS: Array[String] = ["DockYard_Slab", "Pier_DeckSlab", "Shed_Floor"]
 
 var _player: Node3D = null
 var _enemies_container: Node = null
@@ -26,6 +31,9 @@ var _beacon_light: OmniLight3D = null
 var _neon_light: OmniLight3D = null
 var _flicker_played: bool = false
 var _time: float = 0.0
+var _rescue_left: float = 0.0
+## Último sitio firme del jugador dentro del recorrido
+var _dry_spot: Vector3 = Vector3(0.0, 0.1, 14.0)
 
 var _splash_mesh: QuadMesh = null
 var _splash_mat: Material = null
@@ -49,7 +57,9 @@ func _ready() -> void:
 	_build_drug_deal_setpiece_and_van()
 	_build_cargo_ship_ss_nocturno()
 	_build_docks_containment_and_stealth_routes()
+	_build_harbor_surroundings()
 	_build_lighting_and_towers()
+	_merge_static_boxes()
 	_build_reflection_probes()
 	_attach_planar_reflection()
 	_build_rain_system()
@@ -66,6 +76,7 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	_rescue_from_water(delta)
 
 	if _player != null and is_instance_valid(_player):
 		var p_pos: Vector3 = _player.global_position
@@ -96,9 +107,25 @@ func _process(delta: float) -> void:
 			_neon_light.light_energy = 3.8 + sin(_time * 16.0) * 0.12
 
 
+## Une las cajas quietas del decorado por material y por tramos de 16 m. Quedan sueltas las que tienen vida propia:
+## suelos que reflejan, puertas y cajas rompibles.
+func _merge_static_boxes() -> void:
+	var list: Array[MeshInstance3D] = []
+	for part: String in ["DocksArchitecture", "CargoShip_SS_Nocturno", "DrugDealSetpiece", "DocksContainmentAndStealth", "DocksLighting"]:
+		for mi: MeshInstance3D in get_node(part).find_children("*", "MeshInstance3D", true, false):
+			var owner_body: Node = mi.get_parent()
+			if not (mi.mesh is BoxMesh) or not mi.visible or owner_body.is_in_group(&"env_low_obstacle") or String(owner_body.name) in FLOOR_SLABS:
+				continue
+			list.append(mi)
+	var merged: Node3D = Node3D.new()
+	merged.name = "MergedBoxes"
+	add_child(merged)
+	MeshMerge.merge(list, merged, 16.0)
+
+
 func _attach_planar_reflection() -> void:
 	var floors: Array[MeshInstance3D] = []
-	for slab: String in ["DockYard_Slab", "Pier_DeckSlab", "Shed_Floor"]:
+	for slab: String in FLOOR_SLABS:
 		floors.append(get_node("DocksArchitecture/" + slab).find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D)
 	var ocean: MeshInstance3D = get_node("DocksArchitecture/HarborOcean") as MeshInstance3D
 	var water: Array[ShaderMaterial] = [ocean.get_active_material(0) as ShaderMaterial]
@@ -497,6 +524,7 @@ func _build_docks_containment_and_stealth_routes() -> void:
 	# Zona 5 & 6 (Escalera interior y Puente Superior de Don Moretti)
 	_add_invisible_boundary(seal_root, "Seal_BridgeStair_W", Vector3(-1.98, BRIDGE_Y + 4.5, -83.25), Vector3(0.36, 11.0, 7.2))
 	_add_invisible_boundary(seal_root, "Seal_BridgeStair_E", Vector3(1.98, BRIDGE_Y + 4.5, -83.25), Vector3(0.36, 11.0, 7.2))
+	_add_invisible_boundary(seal_root, "Seal_Stair_Head", Vector3(0.0, BRIDGE_Y + 4.9, -79.9), Vector3(4.30, 10.0, 0.30))
 	_add_invisible_boundary(seal_root, "Seal_Bridge_SouthW", Vector3(-4.02, BRIDGE_Y + 6.0, -86.5), Vector3(4.35, 12.0, 0.42))
 	_add_invisible_boundary(seal_root, "Seal_Bridge_SouthE", Vector3(4.02, BRIDGE_Y + 6.0, -86.5), Vector3(4.35, 12.0, 0.42))
 	_add_invisible_boundary(seal_root, "Seal_Bridge_West", Vector3(-6.05, BRIDGE_Y + 6.0, -96.0), Vector3(0.42, 12.0, 19.6))
@@ -529,7 +557,82 @@ func _build_docks_containment_and_stealth_routes() -> void:
 	deck_bridge.set_meta(&"env_climbable", true)
 
 
+## Ciudad, barcos y muelles que rodean el puerto, y el relleno visible del propio muelle.
+func _build_harbor_surroundings() -> void:
+	var backdrop: HarborBackdrop = HarborBackdrop.new()
+	backdrop.name = "HarborBackdrop"
+	add_child(backdrop)
+	var wire: ShaderMaterial = ShaderMaterial.new()
+	wire.shader = load("res://shaders/chain_link.gdshader") as Shader
+	var window: StandardMaterial3D = _make_mat(Color(1.0, 0.86, 0.58, 1.0), 0.4, 0.0, 0.0)
+	window.emission_enabled = true
+	window.emission = Color(1.0, 0.72, 0.32, 1.0)
+	window.emission_energy_multiplier = 1.8
+	var mats: Dictionary[StringName, Material] = {
+		&"steel": _make_gritty_dock_mat(2, Color(0.34, 0.38, 0.42, 1.0), Color(0.24, 0.12, 0.06, 1.0), 0.55, 0.60, 0.52, 0.42, 0.74),
+		&"rust": _make_gritty_dock_mat(0, Color(0.46, 0.28, 0.18, 1.0), Color(0.20, 0.09, 0.045, 1.0), 0.42, 0.76, 0.52, 0.66, 0.44),
+		&"red": _make_gritty_dock_mat(0, Color(0.68, 0.20, 0.18, 1.0), Color(0.24, 0.11, 0.055, 1.0), 0.42, 0.66, 0.56, 0.54, 0.52),
+		&"blue": _make_gritty_dock_mat(0, Color(0.18, 0.36, 0.58, 1.0), Color(0.22, 0.11, 0.055, 1.0), 0.42, 0.64, 0.56, 0.52, 0.52),
+		&"green": _make_gritty_dock_mat(0, Color(0.20, 0.42, 0.28, 1.0), Color(0.24, 0.12, 0.06, 1.0), 0.42, 0.66, 0.54, 0.56, 0.48),
+		&"wood": _make_gritty_dock_mat(1, Color(0.76, 0.64, 0.50, 1.0), Color(0.20, 0.14, 0.09, 1.0), 0.68, 0.58, 0.42, 0.74, 0.04),
+		&"cabin": _make_gritty_dock_mat(2, Color(0.46, 0.48, 0.50, 1.0), Color(0.22, 0.14, 0.09, 1.0), 0.45, 0.52, 0.46, 0.60, 0.24),
+		&"hull": _make_gritty_dock_mat(2, Color(0.18, 0.20, 0.23, 1.0), Color(0.24, 0.11, 0.05, 1.0), 0.38, 0.68, 0.55, 0.52, 0.62),
+		&"yellow": _make_gritty_dock_mat(2, Color(0.76, 0.56, 0.16, 1.0), Color(0.24, 0.12, 0.05, 1.0), 0.48, 0.55, 0.48, 0.52, 0.30),
+		&"orange": _make_mat(Color(0.72, 0.24, 0.07, 1.0), 0.55, 0.0, 0.25),
+		&"white": _make_mat(Color(0.62, 0.63, 0.62, 1.0), 0.55, 0.15, 0.2),
+		&"rubber": _make_mat(Color(0.035, 0.035, 0.04, 1.0), 0.82, 0.0, 0.0),
+		&"window": window,
+		&"mesh": wire,
+	}
+	var dressing: DocksDressing = DocksDressing.new()
+	dressing.name = "DocksDressing"
+	add_child(dressing)
+	dressing.build(self, mats, backdrop)
+
+
+## Nadie se queda en el agua: el jugador vuelve a su último suelo firme y los rivales al centro del recorrido.
+func _rescue_from_water(delta: float) -> void:
+	_rescue_left -= delta
+	if _rescue_left > 0.0:
+		return
+	_rescue_left = 0.25
+	if _player != null and is_instance_valid(_player):
+		var at: Vector3 = _player.global_position
+		if at.y < WATER_Y - 0.4:
+			spawn_water_splash(Vector3(at.x, WATER_Y + 0.1, at.z), 1.6)
+			_player.global_position = _dry_spot + Vector3(0.0, 0.2, 0.0)
+			if _player is CharacterBody3D:
+				(_player as CharacterBody3D).velocity = Vector3.ZERO
+		elif _player is CharacterBody3D and (_player as CharacterBody3D).is_on_floor() and at.y > PIER_Y - 0.1 and absf(at.x) < 5.6:
+			_dry_spot = at
+	if _enemies_container == null:
+		return
+	for child: Node in _enemies_container.get_children():
+		var body: CharacterBody3D = child as CharacterBody3D
+		if body == null or body.global_position.y > WATER_Y - 0.4:
+			continue
+		var z: float = clampf(body.global_position.z, -101.0, 16.0)
+		var floor_y: float = BRIDGE_Y if z < -87.0 else (DECK_Y if z < -48.6 else 0.0)
+		if z < -39.0 and z > -49.5:
+			z = -38.0
+			floor_y = 0.0
+		elif z < -76.0 and z > -88.0:
+			z = -74.0
+			floor_y = DECK_Y
+		spawn_water_splash(Vector3(body.global_position.x, WATER_Y + 0.1, body.global_position.z), 1.6)
+		body.global_position = Vector3(0.0, floor_y + 0.3, z)
+		body.velocity = Vector3.ZERO
+
+
 func _add_invisible_boundary(parent: Node3D, node_name: String, pos: Vector3, box_size: Vector3) -> StaticBody3D:
+	# Los cierres verticales van del fondo del agua hasta el techo invisible: sin rendijas por arriba ni por abajo
+	if box_size.y > 1.0:
+		var top: float = maxf(pos.y + box_size.y * 0.5, SEAL_TOP)
+		var bottom: float = pos.y - box_size.y * 0.5
+		if bottom < 1.2:
+			bottom = SEAL_BOTTOM
+		pos.y = (top + bottom) * 0.5
+		box_size.y = top - bottom
 	var body: StaticBody3D = StaticBody3D.new()
 	body.name = node_name
 	body.position = pos

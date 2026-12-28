@@ -82,6 +82,16 @@
 			"pitch_max": 1.12,
 			"max_distance": 38.0
 		},
+		"ship_horn": {
+			"files": [
+				"res://audio/ambience/ship_horn_01.wav",
+				"res://audio/ambience/ship_horn_02.wav"
+			],
+			"volume_db": -9.0,
+			"pitch_min": 0.82,
+			"pitch_max": 1.12,
+			"max_distance": 420.0
+		},
 		"alley_drip": {
 			"file": "",
 			"volume_db": -18.0,

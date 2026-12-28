@@ -25,3 +25,4 @@ All real combat, foley, vocal, and ambience audio files in `res://audio/` were s
   - riippumattog — frases en inglés (822676, 826398, 844206, 844208, 844725, 844727, 844732, 844733, 844740, 844741, 848383, 848611, 849235, 856155, 856158, 863405, 863410, 866516, 866629, 867188, 873713)
   - Kodack — "Male 'Fuck you' - Angry" (256635)
   - AdrianoAnjos — "Heavy breath male" (538870), ThabzMalik — "Young male's heavy breathing" (767046) y nicktermer — "Rough Breathing" (320258): respiración
+- **Sirenas de barco** — `audio/ambience/ship_horn_*.wav`: sintetizadas para este proyecto (`models/_originales_mixamo/hornear_sirena.gd`), sin material de terceros

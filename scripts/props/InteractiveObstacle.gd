@@ -500,6 +500,17 @@ func _upgrade_visuals() -> void:
 		_build_industrial_table_visual(_visual_pivot, base_color)
 	else:
 		_build_reinforced_crate_visual(_visual_pivot, base_color)
+	# Una caja son unas 30 piezas: se unen por material
+	var parts: Array[MeshInstance3D] = []
+	var worn: Dictionary[Material, bool] = {}
+	for child: Node in _visual_pivot.get_children():
+		parts.append(child as MeshInstance3D)
+	for mi: MeshInstance3D in _damage_tint_meshes:
+		worn[mi.get_active_material(0)] = true
+	_damage_tint_meshes.clear()
+	for mi: MeshInstance3D in MeshMerge.merge(parts, _visual_pivot):
+		if worn.has(mi.get_active_material(0)):
+			_damage_tint_meshes.append(mi)
 
 
 func _build_reinforced_crate_visual(parent: Node3D, base_color: Color) -> void:
