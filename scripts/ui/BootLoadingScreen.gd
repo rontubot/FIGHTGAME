@@ -9,6 +9,7 @@ const NEXT_SCENE_PATH: String = "res://scenes/ui/MainMenu.tscn"
 const MIN_DISPLAY_SEC: float = 2.4
 const BACK_COLOR: Color = Color(0.012, 0.016, 0.022, 1.0)
 const SPARK_EMITTERS: int = 8
+const HUM_VOLUME_DB: float = -14.0
 
 var _elapsed: float = 0.0
 var _display_progress: float = 0.0
@@ -20,6 +21,8 @@ var _sparks: Array[CPUParticles3D] = []
 var _next_spark: int = 0
 var _spark_cooldown: float = 0.0
 var _flash: OmniLight3D = null
+var _hum: AudioStreamPlayer = null
+var _hum_level: float = 0.0
 var _bar_fill: ColorRect = null
 var _bar_bg: Control = null
 var _status_lbl: Label = null
@@ -32,6 +35,7 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_build_neon_scene()
+	_start_hum()
 	_build_ui()
 	_begin_threaded_load()
 
@@ -151,7 +155,33 @@ func _on_tube_sparked(world_pos: Vector3) -> void:
 	p.restart()
 	_flash.global_position = p.global_position + Vector3(0.0, 0.0, 0.35)
 	_flash.light_energy = 2.4
-	SoundManager.play_sfx_3d(&"neon_flicker", world_pos, -4.0, randf_range(0.94, 1.10), 320)
+	# Sin posición 3D: la distancia a la cámara les quitaría los agudos y el chasquido quedaría bajo el zumbido.
+	# De vez en cuando se oye además el tartamudeo del tubo al cebarse
+	SoundManager.play_sfx(&"electric_spark_a" if randf() < 0.5 else &"electric_spark_b", randf_range(-4.0, 0.0), 1.0, 90)
+	SoundManager.play_sfx(&"neon_flicker", 2.0, 1.0, 420)
+
+
+## Zumbido del transformador: sube con las letras encendidas y se hunde cuando alguna falla.
+func _start_hum() -> void:
+	_hum = AudioStreamPlayer.new()
+	_hum.stream = SoundManager.get_stream(&"neon_hum")
+	_hum.volume_db = -60.0
+	# Vive fuera de esta escena: sigue sonando mientras se monta el menú y se apaga allí
+	SoundManager.add_child(_hum)
+	_hum.play()
+
+
+func _update_hum(delta: float) -> void:
+	_hum_level = lerpf(_hum_level, clampf(_sign.get_current_power(), 0.0, 1.1), minf(1.0, delta * 22.0))
+	_hum.volume_db = HUM_VOLUME_DB + linear_to_db(maxf(0.001, _hum_level))
+	_hum.pitch_scale = 0.97 + 0.03 * _hum_level
+
+
+func _release_hum() -> void:
+	var fade: Tween = _hum.create_tween()
+	fade.tween_interval(0.1)
+	fade.tween_property(_hum, "volume_db", -60.0, 0.9)
+	fade.tween_callback(_hum.queue_free)
 
 
 ## Acercamiento lento, apenas perceptible.
@@ -229,6 +259,7 @@ func _process(delta: float) -> void:
 	_spark_cooldown = maxf(0.0, _spark_cooldown - delta)
 	_flash.light_energy = move_toward(_flash.light_energy, 0.0, delta * 16.0)
 	_aim_camera()
+	_update_hum(delta)
 	if _transitioning:
 		_leave(delta)
 		return
@@ -297,6 +328,7 @@ func _leave(delta: float) -> void:
 
 
 func _finish_scene_change() -> void:
+	_release_hum()
 	if _load_started:
 		var packed: PackedScene = ResourceLoader.load_threaded_get(NEXT_SCENE_PATH) as PackedScene
 		if packed != null:

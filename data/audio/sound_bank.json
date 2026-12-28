@@ -50,6 +50,20 @@
 			"pitch_max": 1.12,
 			"max_distance": 14.0
 		},
+		"electric_spark_a": {
+			"file": "",
+			"volume_db": -7.0,
+			"pitch_min": 0.84,
+			"pitch_max": 1.26,
+			"max_distance": 16.0
+		},
+		"electric_spark_b": {
+			"file": "",
+			"volume_db": -7.0,
+			"pitch_min": 0.84,
+			"pitch_max": 1.26,
+			"max_distance": 16.0
+		},
 		"car_pass_wet": {
 			"files": [
 				"res://audio/ambience/car_pass_street.ogg"

@@ -16,6 +16,10 @@ static func synthesize(sound_id: StringName) -> AudioStreamWAV:
 			return _synth_neon_hum()
 		&"neon_flicker":
 			return _synth_neon_flicker()
+		&"electric_spark_a":
+			return _synth_electric_spark(0.52, 7101, 1.0)
+		&"electric_spark_b":
+			return _synth_electric_spark(0.70, 9343, 0.7)
 		&"car_pass_wet":
 			return _synth_car_pass_wet()
 		&"alley_drip":
@@ -240,6 +244,38 @@ static func _synth_neon_flicker() -> AudioStreamWAV:
 		var buzz: float = sin(TAU * 120.0 * sec) * 0.35 + sin(TAU * 240.0 * sec) * 0.25
 		var crackle: float = 1.0 if rng.randf() > 0.35 else 0.15
 		out[i] = (spark * crackle + buzz) * env * 0.82
+
+	return _build_wav(out, false)
+
+
+## Chispazo: chasquido seco del arco y, detrás, chispas sueltas que crepitan cada vez más espaciadas.
+static func _synth_electric_spark(duration: float, noise_seed: int, snap: float) -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * duration)
+	var out: PackedFloat32Array = PackedFloat32Array()
+	out.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = noise_seed
+
+	var prev_w: float = 0.0
+	var pop: float = 0.0
+	var pop_decay: float = 0.98
+	var pop_hz: float = 4000.0
+	for i: int in range(n):
+		var sec: float = float(i) / float(SAMPLE_RATE)
+		var u: float = float(i) / float(n)
+		var w: float = rng.randf_range(-1.0, 1.0)
+		var bright: float = (w - prev_w) * 0.5
+		prev_w = w
+		# Unas 130 chispas por segundo al principio, casi ninguna al final
+		if rng.randf() < 130.0 * pow(1.0 - u, 2.4) / float(SAMPLE_RATE):
+			pop = rng.randf_range(0.25, 0.95) * (1.0 - u * 0.6)
+			pop_decay = rng.randf_range(0.955, 0.988)
+			pop_hz = rng.randf_range(2600.0, 7200.0)
+		pop *= pop_decay
+		var crack: float = bright * exp(-sec * 85.0) * 1.7 * snap
+		var arc: float = signf(sin(TAU * 120.0 * sec)) * bright * exp(-sec * 13.0) * 0.55
+		var fizz: float = bright * pow(1.0 - u, 3.0) * 0.10
+		out[i] = crack + arc + fizz + pop * (bright * 0.75 + sin(TAU * pop_hz * sec) * 0.30)
 
 	return _build_wav(out, false)
 
