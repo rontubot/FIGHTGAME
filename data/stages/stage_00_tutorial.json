@@ -1,0 +1,16 @@
+{
+  "stage_id": "stage_00_tutorial",
+  "stage_name": "Tutorial: La Plaza",
+  "next_stage_scene": "res://scenes/stages/alley_stage_01.tscn",
+  "start_alert_banner": "TUTORIAL: LA PLAZA",
+  "camera": {
+    "exploration_spring_length": 2.6,
+    "combat_spring_length": 2.6,
+    "escalation_spring_length": 2.8,
+    "transition_duration": 0.7
+  },
+  "combat_director": {
+    "ignition_max_tokens": 1,
+    "escalation_max_tokens": 1
+  }
+}

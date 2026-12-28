@@ -2,6 +2,17 @@
   "catalog_version": "1.0",
   "stages": [
     {
+      "stage_id": "stage_00_tutorial",
+      "stage_number": 0,
+      "title": "La Plaza (Tutorial)",
+      "subtitle": "Aprende a pelear en una plaza de noche",
+      "description": "Una plaza a oscuras y gente con ganas de pelea. Aprende a esquivar, encadenar un K.O., contraatacar con el entorno, curarte rematando y moverte con el dash.",
+      "difficulty": "TUTORIAL",
+      "scene_path": "res://scenes/stages/tutorial_plaza_stage_00.tscn",
+      "config_path": "res://data/stages/stage_00_tutorial.json",
+      "unlocked": true
+    },
+    {
       "stage_id": "stage_01_alley",
       "stage_number": 1,
       "title": "El Callejón",

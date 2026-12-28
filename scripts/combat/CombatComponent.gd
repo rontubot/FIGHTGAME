@@ -5315,6 +5315,28 @@ func _set_state(new_state: CombatEnums.CombatState) -> void:
 	_refresh_damage_status()
 
 
+## Segundos que faltan para que salga el golpe en curso; -1 si no está armando ninguno.
+func get_startup_remaining() -> float:
+	return _state_timer if current_state == CombatEnums.CombatState.STARTUP else -1.0
+
+
+## Sube vida y equilibrio hasta como mínimo estas proporciones (0-1), sin tocar lesiones ni estado.
+func raise_vitals(hp_ratio: float, structure_ratio: float) -> void:
+	if not is_alive():
+		return
+	_set_hp(maxf(current_hp, max_hp * hp_ratio))
+	_set_structure(maxf(current_structure, max_structure * structure_ratio))
+
+
+## Baja las barras hasta como mucho estas proporciones (0-1). Para escenas guiadas; nunca cura ni mata.
+func cap_vitals(hp_ratio: float, stamina_ratio: float, structure_ratio: float) -> void:
+	if not is_alive():
+		return
+	_set_hp(minf(current_hp, maxf(1.0, max_hp * hp_ratio)))
+	_set_stamina(minf(current_stamina, max_stamina * stamina_ratio))
+	_set_structure(minf(current_structure, maxf(1.0, max_structure * structure_ratio)))
+
+
 func _set_hp(value: float) -> void:
 	current_hp = clampf(value, 0.0, max_hp)
 	hp_changed.emit(current_hp, max_hp)

@@ -33,6 +33,7 @@ var _noise_bar: ProgressBar = null
 var _noise_fill: StyleBoxFlat = null
 var _key_prompt_pill: PanelContainer = null
 var _key_prompt_label: Label = null
+var _key_prompt_suppressed: bool = false
 var _stealth_prompt_enemy: EnemyAIController = null
 var _f3_pill: PanelContainer = null
 var _hp_trail_value: float = 100.0
@@ -440,7 +441,16 @@ func _on_player_state_changed_blur(_old_state: CombatEnums.CombatState, new_stat
 		trigger_impact_vision_blur(0.96, 0.020, 0.90)
 
 
+## El tutorial ya enseña la tecla en grande: mientras tanto, la pastilla inferior se calla.
+func set_key_prompt_suppressed(suppressed: bool) -> void:
+	_key_prompt_suppressed = suppressed
+	if suppressed and _key_prompt_pill != null:
+		_key_prompt_pill.visible = false
+
+
 func _update_contextual_key_prompt(delta: float) -> void:
+	if _key_prompt_suppressed:
+		return
 	if _key_prompt_pill == null or _key_prompt_label == null or _player == null or not is_instance_valid(_player):
 		return
 	_interact_poll_timer -= delta
@@ -514,6 +524,11 @@ func _set_key_prompt(key_char: String, border_col: Color) -> void:
 	if sb != null:
 		sb.border_color = border_col
 	_key_prompt_pill.visible = true
+
+
+## Rectángulos en pantalla de vida, estamina y equilibrio (en ese orden), para señalarlos desde fuera.
+func get_vital_bar_rects() -> Array[Rect2]:
+	return [_hp_bar.get_global_rect(), _stamina_bar.get_global_rect(), _balance_bar.get_global_rect()]
 
 
 func _build_cinematic_top_left_hud() -> void:

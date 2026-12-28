@@ -59,6 +59,8 @@ res://
     │   ├── EnemySpawner.gd           # Punto de aparición parametrizable por arquetipo
     │   ├── SurvivalStageManager.gd   # La Jaula: entrada de rivales sin final, presión por tiempo, jefes y récord (reglas en stage_05_cage.json)
     │   ├── CageAtmosphereBuilder.gd  # La Jaula: octógono, portones con túnel, gradas y luces
+    │   ├── TutorialStageManager.gd   # La Plaza (tutorial): guion de lecciones; congela con `paused` y espera la tecla que enseña. Rivales con `set_scripted_pursuit`
+    │   ├── PlazaAtmosphereBuilder.gd # La Plaza: monumento, mercadillo, farolas y bocacalles por donde entran los rivales
     │   ├── ArenaCrowd.gd             # Público: cuerpos (MultiMesh) y sonido movidos por una emoción compartida
     │   └── StageTriggerZone.gd       # Area3D detonante de fases / encuentros
     └── ui/

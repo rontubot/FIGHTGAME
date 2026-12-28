@@ -69,6 +69,16 @@ func get_defeat_report() -> Dictionary:
 	return {}
 
 
+## Textos propios para la pantalla de final (`kicker`, `title`, `subtitle`); vacío = "zona despejada".
+func get_clear_texts() -> Dictionary:
+	return {}
+
+
+## Escena a la que lleva "saltar" desde la pausa; vacío = este stage no se puede saltar.
+func get_skip_scene() -> String:
+	return ""
+
+
 func _enter_phase_exploration() -> void:
 	current_phase = CombatEnums.StagePhase.EXPLORATION
 	if _player != null:

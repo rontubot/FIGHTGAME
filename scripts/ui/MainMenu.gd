@@ -61,6 +61,11 @@ var _bracket_cur_pos: Vector2 = Vector2.ZERO
 var _bracket_cur_size: Vector2 = Vector2(180.0, 48.0)
 var _bracket_ready: bool = false
 
+## Pregunta de JUGAR: tutorial o directo a la pelea
+var _choice_root: Control = null
+var _choice_buttons: Array[Button] = []
+var _choice_index: int = 0
+
 var _stage_drawer_root: Control = null
 var _stage_list_vbox: VBoxContainer = null
 var _stage_buttons: Array[Button] = []
@@ -136,7 +141,7 @@ func _process(delta: float) -> void:
 
 	# Sincronizar el brillo de los corchetes verde neón con el botón activo y el parpadeo real del cartel 3D
 	if _brackets != null and not _menu_buttons.is_empty():
-		var show_brackets: bool = not _stage_drawer_open
+		var show_brackets: bool = not _stage_drawer_open and not _is_choice_open()
 		_brackets.visible = show_brackets
 		if show_brackets:
 			var target_btn: Button = _menu_buttons[clampi(_selected_menu_index, 0, _menu_buttons.size() - 1)]
@@ -172,6 +177,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			_alley_backdrop.set_mouse_parallax(norm_uv)
 
 	if SettingsManager != null and SettingsManager.is_open():
+		return
+
+	if _is_choice_open():
+		if event.is_action_pressed(&"ui_cancel"):
+			_choice_root.visible = false
+			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed(&"ui_accept"):
+			get_viewport().set_input_as_handled()
+			_choice_buttons[_choice_index].pressed.emit()
+		else:
+			for action: StringName in [&"ui_left", &"ui_right", &"ui_up", &"ui_down"]:
+				if event.is_action_pressed(action):
+					_select_choice(1 - _choice_index)
+					get_viewport().set_input_as_handled()
 		return
 
 	if _stage_drawer_open:
@@ -623,19 +642,105 @@ func _on_open_practice_mode() -> void:
 
 
 func _on_quick_play_pressed() -> void:
-	if _stages.is_empty():
+	if _find_stage("tutorial").is_empty():
+		_launch_stage(_find_stage("alley"))
 		return
-	var stage: Dictionary = _stages[0]
-	var scene_path: String = str(stage.get("scene_path", ""))
-	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
+	if _choice_root == null:
+		_build_choice_dialog()
+	_select_choice(0)
+	_choice_root.visible = true
+
+
+func _is_choice_open() -> bool:
+	return _choice_root != null and _choice_root.visible
+
+
+## Primer escenario del catálogo cuyo id contiene `id_part` y cuya escena existe; vacío si no hay.
+func _find_stage(id_part: String) -> Dictionary:
+	for stage: Dictionary in _stages:
+		if str(stage.get("stage_id", "")).contains(id_part) and ResourceLoader.exists(str(stage.get("scene_path", ""))):
+			return stage
+	return {}
+
+
+func _launch_stage(stage: Dictionary) -> void:
+	if stage.is_empty():
 		return
 	CustomStageStorage.clear_pending()
 	_launch_scene(
-		scene_path,
+		str(stage.get("scene_path", "")),
 		str(stage.get("title", "Escenario")),
 		str(stage.get("subtitle", "Cargando mapa y combatientes...")),
 		Color(0.18, 0.96, 0.50, 1.0)
 	)
+
+
+func _build_choice_dialog() -> void:
+	_choice_root = Control.new()
+	_choice_root.name = "TutorialChoice"
+	_choice_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_choice_root)
+	var dim: ColorRect = ColorRect.new()
+	dim.color = Color(0.0, 0.008, 0.012, 0.66)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_choice_root.add_child(dim)
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_choice_root.add_child(center)
+	var panel: PanelContainer = _make_glass_panel(Color(0.03, 0.045, 0.055, 0.96), Color(0.18, 0.96, 0.50, 0.45))
+	center.add_child(panel)
+	var col: VBoxContainer = VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	panel.add_child(col)
+
+	var title: Label = Label.new()
+	title.text = "¿Quieres jugar el tutorial?"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 28)
+	col.add_child(title)
+	var body: Label = Label.new()
+	body.text = "Un par de minutos en una plaza de noche para aprender a esquivar,\nrematar, contraatacar y curarte."
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.add_theme_font_size_override("font_size", 15)
+	body.modulate = Color(0.82, 0.88, 0.88, 0.92)
+	col.add_child(body)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 16)
+	col.add_child(row)
+
+	for item: Array in [["JUGAR TUTORIAL", "tutorial"], ["SALTARLO", "alley"]]:
+		var btn: Button = Button.new()
+		btn.text = item[0]
+		btn.custom_minimum_size = Vector2(230.0, 52.0)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 17)
+		var idx: int = _choice_buttons.size()
+		btn.mouse_entered.connect(func() -> void: _select_choice(idx))
+		btn.pressed.connect(func() -> void:
+			_choice_root.visible = false
+			_launch_stage(_find_stage(item[1]))
+		)
+		row.add_child(btn)
+		_choice_buttons.append(btn)
+
+	var hint: Label = Label.new()
+	hint.text = "También está en ESCENARIOS por si quieres repetirlo.   ESC  volver"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.modulate = Color(0.66, 0.78, 0.72, 0.75)
+	col.add_child(hint)
+
+
+func _select_choice(index: int) -> void:
+	_choice_index = index
+	for i: int in range(_choice_buttons.size()):
+		var on: bool = i == index
+		_style_sleek_button(
+			_choice_buttons[i],
+			Color(0.07, 0.28, 0.17, 0.98) if on else Color(0.05, 0.07, 0.09, 0.85),
+			Color(0.18, 0.96, 0.50, 1.0) if on else Color(0.30, 0.38, 0.40, 0.50)
+		)
 
 
 func _on_open_settings() -> void:
@@ -784,6 +889,8 @@ func _select_stage(index: int) -> void:
 			_target_accent = Color(0.28, 0.86, 1.0, 1.0)
 	elif stage_id.contains("practice"):
 		_target_accent = Color(0.28, 0.86, 1.0, 1.0)
+	elif stage_id.contains("tutorial"):
+		_target_accent = Color(1.0, 0.78, 0.36, 1.0)
 	elif stage_id.contains("cage"):
 		_target_accent = Color(1.0, 0.44, 0.20, 1.0)
 	elif stage_id.contains("stairwell"):
@@ -798,6 +905,8 @@ func _select_stage(index: int) -> void:
 	if _detail_kicker != null:
 		if is_custom:
 			_detail_kicker.text = "MIS CREACIONES  //  NIVEL PERSONALIZADO"
+		elif stage_id.contains("tutorial"):
+			_detail_kicker.text = "PRIMEROS PASOS"
 		else:
 			_detail_kicker.text = "OPERACIÓN 0%d  //  %s" % [num, "DISPONIBLE" if playable else "BLOQUEADO"]
 		_detail_kicker.modulate = _target_accent.lightened(0.25)

@@ -77,6 +77,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_open_pause()
 
 
+func is_open() -> bool:
+	return _is_open
+
+
 func _open_pause() -> void:
 	_is_open = true
 	_is_end_screen = false
@@ -89,7 +93,11 @@ func _open_pause() -> void:
 	_refresh_character_dossier()
 	_resume_btn.visible = true
 	_settings_btn.visible = true
-	_next_stage_btn.visible = false
+	var skip_scene: String = _stage_mgr.get_skip_scene() if _stage_mgr != null else ""
+	_next_stage_btn.visible = not skip_scene.is_empty()
+	if _next_stage_btn.visible:
+		_next_stage_scene = skip_scene
+		_next_stage_btn.text = "SALTAR TUTORIAL  ▸"
 	_retry_btn.text = "REINICIAR STAGE"
 	_esc_hint_label.visible = true
 	_show_overlay_animated()
@@ -125,6 +133,12 @@ func _on_stage_completed(_stage_id: StringName, next_scene: String) -> void:
 		_title_label.text = "ZONA DESPEJADA"
 		_title_label.modulate = green_accent
 		_subtitle_label.text = "Todos los hostiles neutralizados. Continúa al siguiente escenario o repite este combate."
+		var own: Dictionary = _stage_mgr.get_clear_texts() if _stage_mgr != null else {}
+		if not own.is_empty():
+			_kicker_label.text = str(own.get("kicker", ""))
+			_title_label.text = str(own.get("title", ""))
+			_subtitle_label.text = str(own.get("subtitle", ""))
+		_next_stage_btn.text = str(own.get("next", "SIGUIENTE STAGE  ▸"))
 		_refresh_stats_line()
 		_refresh_character_dossier()
 		_resume_btn.visible = false

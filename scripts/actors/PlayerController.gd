@@ -76,6 +76,11 @@ var _combat_dash_lead_step_done: bool = false
 var _combat_dash_trail_step_done: bool = false
 var input_blocked_by_ui: bool = false
 var suppress_combat_actions: bool = false
+## Escenas guiadas (tutorial): con `input_blocked_by_ui` activo, el cuerpo camina solo a esta velocidad y sigue a la cámara.
+var scripted_walk_velocity: Vector3 = Vector3.ZERO
+var scripted_control: bool = false
+## Filtro opcional de acciones (`func(event) -> bool`): si devuelve false, esa pulsación se ignora. La cámara nunca se filtra.
+var input_gate: Callable = Callable()
 var _platform_push_timer: float = 0.0
 var _sprint_cam_phase: float = 0.0
 var _prev_visual_yaw_cam: float = 0.0
@@ -209,6 +214,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_try_start_shift_parkour()
 		return
 
+	if input_gate.is_valid() and not bool(input_gate.call(event)):
+		return
+
 	var aim_dir: Vector3 = _get_mouse_look_forward()
 
 	if event.is_action_pressed(&"attack_light"):
@@ -321,7 +329,11 @@ func _physics_process(delta: float) -> void:
 	if input_blocked_by_ui:
 		_force_release_sprint_state(true)
 		combat_component.set_guarding(false, false)
-		drive_planar(Vector3.ZERO, 14.0, delta)
+		if scripted_control:
+			_update_combat_readiness()
+			if combat_component.can_move():
+				_align_body_to_mouse(delta)
+		drive_planar(scripted_walk_velocity if scripted_control and combat_component.can_move() else Vector3.ZERO, 14.0, delta)
 		apply_gravity(delta)
 		move_and_slide()
 		update_locomotion_animation(velocity)
@@ -751,7 +763,12 @@ func _try_start_shift_parkour() -> bool:
 	return false
 
 
-func _try_start_combat_dash() -> bool:
+## `fallback_dir`: hacia dónde ir si no se pulsa ninguna dirección (por defecto, adelante).
+func start_combat_dash(fallback_dir: Vector3 = Vector3.ZERO) -> bool:
+	return _try_start_combat_dash(fallback_dir)
+
+
+func _try_start_combat_dash(fallback_dir: Vector3 = Vector3.ZERO) -> bool:
 	if _combat_dash_cooldown_timer > 0.0 or _combat_dash_timer > 0.0:
 		return false
 	if combat_component == null or not combat_component.is_alive():
@@ -763,7 +780,7 @@ func _try_start_combat_dash() -> bool:
 
 	var move_dir: Vector3 = _get_camera_relative_input()
 	var look_fwd: Vector3 = _get_mouse_look_forward()
-	var dash_dir: Vector3 = move_dir if move_dir.length_squared() > 0.01 else look_fwd
+	var dash_dir: Vector3 = move_dir if move_dir.length_squared() > 0.01 else (fallback_dir if fallback_dir.length_squared() > 0.01 else look_fwd)
 	dash_dir.y = 0.0
 	if dash_dir.length_squared() < 0.001:
 		dash_dir = Vector3.FORWARD
@@ -900,6 +917,19 @@ func _update_combat_readiness() -> void:
 			target_aggr = maxf(target_aggr, aggr_from_threat)
 
 	set_combat_readiness(target_ready, target_aggr)
+
+
+func is_combat_dashing() -> bool:
+	return _combat_dash_timer > 0.0
+
+
+## Gira la cámara (y con ella el cuerpo) hacia un punto del mundo. `weight` = 1 la coloca de golpe.
+func aim_camera_at(world_pos: Vector3, weight: float = 1.0) -> void:
+	var to: Vector3 = world_pos - global_position
+	to.y = 0.0
+	if camera_pivot == null or to.length_squared() < 0.04:
+		return
+	camera_pivot.rotation.y = lerp_angle(camera_pivot.rotation.y, atan2(-to.x, -to.z), clampf(weight, 0.0, 1.0))
 
 
 func set_exploration_mode(enabled: bool) -> void:

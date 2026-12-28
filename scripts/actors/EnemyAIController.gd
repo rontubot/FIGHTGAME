@@ -27,6 +27,11 @@ enum NPCPersonality {
 
 var is_combat_active: bool = false
 var is_practice_dummy: bool = false
+## Rival guiado por un guion (tutorial): se acerca a `_scripted_target` y espera; quien lleva el guion decide cuándo pega.
+var is_scripted: bool = false
+var _scripted_target: Node3D = null
+var _scripted_distance: float = 1.2
+var _scripted_speed: float = 2.4
 var is_boss_waiting: bool = false
 var alert_state: CombatEnums.NPCAlertState = CombatEnums.NPCAlertState.CONVERSING_IDLE
 var awareness: float = 0.0
@@ -479,6 +484,70 @@ func activate_combat(propagate_to_allies: bool = false) -> void:
 	_refresh_debug_label()
 
 
+## Pone al rival bajo guion: no decide nada por su cuenta, solo persigue a `target` hasta `distance` a `speed` m/s.
+func set_scripted_pursuit(target: Node3D, distance: float, speed: float) -> void:
+	is_scripted = true
+	is_practice_dummy = true
+	is_combat_active = false
+	is_unaware_for_stealth = false
+	_scripted_target = target
+	_scripted_distance = distance
+	_scripted_speed = speed
+	CombatDirector.register_enemy(self)
+
+
+## Fin del guion: pasa a pelear con su IA normal.
+func release_scripted() -> void:
+	is_scripted = false
+	is_practice_dummy = false
+	if stickman_animator != null:
+		stickman_animator.set_sprinting(false)
+	activate_combat()
+
+
+func _process_scripted(delta: float) -> void:
+	is_combat_active = false
+	is_unaware_for_stealth = false
+	_vault_cooldown = maxf(0.0, _vault_cooldown - delta)
+	_wall_slide_lock_timer = maxf(0.0, _wall_slide_lock_timer - delta)
+	_door_nav_refresh_timer = maxf(0.0, _door_nav_refresh_timer - delta)
+	_post_getup_recompose_timer = maxf(0.0, _post_getup_recompose_timer - delta)
+	if _scripted_target == null or not is_instance_valid(_scripted_target):
+		return
+	var to_t: Vector3 = _scripted_target.global_position - global_position
+	to_t.y = 0.0
+	var dist: float = to_t.length()
+	var dir: Vector3 = to_t / dist if dist > 0.01 else Vector3.FORWARD
+	var running: bool = false
+	var vaulting: bool = env_component != null and env_component.is_vaulting
+	if combat_component.can_move() and not vaulting:
+		var vel: Vector3 = Vector3.ZERO
+		var look: Vector3 = dir
+		if _post_getup_recompose_timer <= 0.0 and dist > _scripted_distance:
+			var nav: Vector3 = _compute_wall_aware_move_dir(_scripted_target.global_position, delta)
+			_try_ai_vault_low_obstacle(nav)
+			# Frena en el último metro para llegar plantado a distancia de golpeo
+			vel = nav * lerpf(minf(_scripted_speed, 1.4), _scripted_speed, clampf((dist - _scripted_distance) / 1.1, 0.0, 1.0))
+			if dist > 3.0:
+				look = nav
+		running = vel.length() > 3.4
+		set_combat_readiness(0.35 if running else 1.0, 0.7)
+		rotate_visual_toward(look, delta)
+		drive_planar(vel, 18.0, delta)
+	elif not combat_component.has_active_lunge() and not combat_component.has_active_knockback_or_rebound():
+		drive_planar(Vector3.ZERO, 22.0, delta)
+	if stickman_animator != null:
+		stickman_animator.set_sprinting(running)
+	var locked: bool = vaulting or combat_component.current_state in [
+		CombatEnums.CombatState.TAKEDOWN_VICTIM,
+		CombatEnums.CombatState.GRAPPLED_VICTIM,
+	]
+	if not locked:
+		move_and_slide()
+	update_locomotion_animation(velocity)
+	enforce_fighter_body_separation(delta, 0.88)
+
+
 func perform_opening_shove(target: Node3D) -> void:
 	if target == null or combat_component == null:
 		return
@@ -514,6 +583,10 @@ func _physics_process(delta: float) -> void:
 		is_unaware_for_stealth = false
 		drive_planar(Vector3.ZERO, 14.0, delta)
 		move_and_slide()
+		return
+
+	if is_scripted:
+		_process_scripted(delta)
 		return
 
 	if is_practice_dummy:

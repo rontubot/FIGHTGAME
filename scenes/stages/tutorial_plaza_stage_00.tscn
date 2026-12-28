@@ -1,0 +1,192 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/actors/Player.tscn" id="1_player_scene"]
+[ext_resource type="Script" path="res://scripts/stage/TutorialStageManager.gd" id="4_tutorial"]
+[ext_resource type="Script" path="res://scripts/stage/PlazaAtmosphereBuilder.gd" id="5_plaza"]
+[ext_resource type="Script" path="res://scripts/ui/CombatHUD.gd" id="7_combat_hud"]
+[ext_resource type="Script" path="res://scripts/ui/StagePauseMenu.gd" id="8_pause_menu"]
+[ext_resource type="Script" path="res://scripts/ui/TutorialOverlay.gd" id="9_overlay"]
+[ext_resource type="Shader" path="res://shaders/night_moon_sky.gdshader" id="10_moon_sky_shader"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_plaza_sky"]
+shader = ExtResource("10_moon_sky_shader")
+shader_parameter/zenith_color = Color(0.007, 0.010, 0.022, 1)
+shader_parameter/horizon_color = Color(0.022, 0.030, 0.052, 1)
+shader_parameter/moon_size = 0.02
+
+[sub_resource type="Sky" id="Sky_plaza"]
+sky_material = SubResource("ShaderMaterial_plaza_sky")
+
+[sub_resource type="Environment" id="Environment_plaza"]
+background_mode = 2
+sky = SubResource("Sky_plaza")
+ambient_light_source = 2
+ambient_light_color = Color(0.30, 0.36, 0.50, 1)
+ambient_light_energy = 0.46
+tonemap_mode = 3
+tonemap_exposure = 1.06
+tonemap_white = 6.0
+ssao_enabled = false
+ssao_radius = 0.62
+ssao_intensity = 1.8
+glow_enabled = true
+glow_intensity = 0.7
+glow_bloom = 0.0
+glow_blend_mode = 1
+glow_hdr_threshold = 1.0
+fog_enabled = true
+fog_light_color = Color(0.026, 0.034, 0.056, 1)
+fog_density = 0.016
+fog_sky_affect = 0.1
+glow_strength = 1.0
+ssao_power = 1.5
+ssao_detail = 0.5
+ssao_light_affect = 0.15
+volumetric_fog_enabled = true
+volumetric_fog_density = 0.016
+volumetric_fog_albedo = Color(0.66, 0.70, 0.80, 1)
+volumetric_fog_emission = Color(0, 0, 0, 1)
+volumetric_fog_anisotropy = 0.3
+volumetric_fog_length = 32.0
+volumetric_fog_ambient_inject = 0.0
+volumetric_fog_sky_affect = 0.0
+
+[node name="TutorialPlazaStage00" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_plaza")
+
+[node name="Environment" type="Node3D" parent="."]
+
+[node name="PlazaAtmosphereBuilder" type="Node3D" parent="Environment"]
+script = ExtResource("5_plaza")
+
+[node name="Actors" type="Node3D" parent="."]
+
+[node name="Player" parent="Actors" instance=ExtResource("1_player_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 14.4)
+
+[node name="Enemies" type="Node3D" parent="Actors"]
+
+[node name="StageSystems" type="Node3D" parent="."]
+
+[node name="TutorialStageManager" type="Node" parent="StageSystems"]
+script = ExtResource("4_tutorial")
+plaza_path = NodePath("../../Environment/PlazaAtmosphereBuilder")
+stage_config_path = "res://data/stages/stage_00_tutorial.json"
+player_path = NodePath("../../Actors/Player")
+enemies_container_path = NodePath("../../Actors/Enemies")
+overlay_path = NodePath("../../TutorialOverlay")
+
+[node name="CombatHUD" type="CanvasLayer" parent="."]
+script = ExtResource("7_combat_hud")
+player_path = NodePath("../Actors/Player")
+stage_manager_path = NodePath("../StageSystems/TutorialStageManager")
+
+[node name="MarginContainer" type="MarginContainer" parent="CombatHUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 16
+
+[node name="TopLeftVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 0
+
+[node name="HPLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "SALUD (HP)"
+
+[node name="HPBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 20)
+layout_mode = 2
+modulate = Color(0.25, 0.88, 0.42, 1)
+value = 100.0
+show_percentage = false
+
+[node name="StaminaLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "ESTAMINA"
+
+[node name="StaminaBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 16)
+layout_mode = 2
+modulate = Color(0.24, 0.8, 1, 1)
+value = 100.0
+show_percentage = false
+
+[node name="StructureLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "EQUILIBRIO (BALANCE)"
+
+[node name="StructureBar" type="ProgressBar" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+custom_minimum_size = Vector2(240, 16)
+layout_mode = 2
+modulate = Color(0.95, 0.78, 0.2, 1)
+value = 100.0
+show_percentage = false
+
+[node name="DamageStatusLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+modulate = Color(0.24, 0.92, 0.48, 1)
+text = "Estado Físico: COMO NUEVO"
+
+[node name="WeaponLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "Estilo: Boxeo Ortodoxo"
+
+[node name="ThreatLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+text = "Amenaza a la Vista: Ninguna"
+
+[node name="SituationLabel" type="Label" parent="CombatHUD/MarginContainer/TopLeftVBox"]
+layout_mode = 2
+modulate = Color(0.75, 0.92, 1, 0.92)
+text = "Situación: Sin rival fijado"
+
+[node name="TopCenterVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 4
+size_flags_vertical = 0
+
+[node name="PhaseLabel" type="Label" parent="CombatHUD/MarginContainer/TopCenterVBox"]
+layout_mode = 2
+text = "TUTORIAL: LA PLAZA"
+horizontal_alignment = 1
+
+[node name="FeedbackLabel" type="Label" parent="CombatHUD/MarginContainer/TopCenterVBox"]
+layout_mode = 2
+horizontal_alignment = 1
+
+[node name="TopRightVBox" type="VBoxContainer" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 8
+size_flags_vertical = 0
+
+[node name="DirectorLabel" type="Label" parent="CombatHUD/MarginContainer/TopRightVBox"]
+layout_mode = 2
+text = "CombatDirector Tokens: 0 / 2"
+horizontal_alignment = 2
+
+[node name="ControlsHint" type="Label" parent="CombatHUD/MarginContainer"]
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 8
+modulate = Color(0.85, 0.88, 0.95, 0.82)
+text = "[WASD] Mover | [Shift] Correr | [Espacio] Esquivar / Mantener Guardia | [Q] Bloqueo/Parry | [LMB/RMB] Boxeo | [MMB] Lanzar Arma | [E] Contra/Puerta | [C] Sigilo | [F] Remate | [ESC] Pausa"
+
+[node name="TutorialOverlay" type="CanvasLayer" parent="."]
+script = ExtResource("9_overlay")
+hud_path = NodePath("../CombatHUD")
+pause_menu_path = NodePath("../StagePauseMenu")
+
+[node name="StagePauseMenu" type="CanvasLayer" parent="."]
+script = ExtResource("8_pause_menu")
+player_path = NodePath("../Actors/Player")
+stage_manager_path = NodePath("../StageSystems/TutorialStageManager")
