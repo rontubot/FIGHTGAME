@@ -182,7 +182,10 @@ func _run() -> void:
 	_pc.try_arkham_counter()
 	_player.dodge_component.floating_prompt.muted = true
 	_allow([])
-	await _wait(1.2)
+	await _wait(0.5)
+	# Mientras el rival sigue aturdido, sin parar el tiempo; se quita cuando llega el siguiente golpe
+	_overlay.toast("ATURDIDO", "Si contraatacas a alguien contra un objeto o un muro, se queda aturdido unos segundos y no puede responder.", 8.0)
+	await _wait(0.7)
 	while _pc.current_state == CombatEnums.CombatState.COUNTERING:
 		await _tick
 	second.combat_component.raise_vitals(0.75, 0.6)
@@ -192,6 +195,7 @@ func _run() -> void:
 	_block_player(true)
 	await _wait_ready(second)
 	await _take_mandatory_hit(second)
+	_overlay.hide_toast()
 	_pc.cap_vitals(0.45, 0.60, 0.55)
 	await _wait(0.45)
 	_overlay.bars_spotlight = true

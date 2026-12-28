@@ -117,10 +117,14 @@ func set_guide_counts(counts: Array[int], goal: int) -> void:
 		_caps[i].set_state(counts[i] >= goal, false)
 
 
-func toast(title: String, body: String) -> void:
+func toast(title: String, body: String, seconds: float = 3.2) -> void:
 	_toast_title.text = title
 	_toast_body.text = body
-	_toast_left = 3.2
+	_toast_left = seconds
+
+
+func hide_toast() -> void:
+	_toast_left = 0.0
 
 
 func clear() -> void:
